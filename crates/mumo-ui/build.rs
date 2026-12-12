@@ -130,7 +130,7 @@ fn build_ui_text(out: &Path) {
     }
     generated.push_str("];\n\n");
 
-    generated.push_str("pub(crate) const TABLES: &[&[&'static str; KEY_COUNT]] = &[\n");
+    generated.push_str("pub(crate) const TABLES: &[&[&str; KEY_COUNT]] = &[\n");
     for (_, _, values) in &locale_entries {
         generated.push_str("    &[\n");
         for value in values {
