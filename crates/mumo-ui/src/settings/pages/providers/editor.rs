@@ -423,14 +423,11 @@ impl SettingsView {
         }
 
         let store = ProviderStore::new(&self.paths);
-        let provider_id = if let Some(id) = editing_id.clone() {
-            id
-        } else {
-            let base_id = logo_id.as_str();
-            if store.load(base_id).is_err() && base_id != "gateway" {
-                base_id.to_owned()
-            } else {
-                format!("{base_id}-{}", &Uuid::new_v4().to_string()[..8])
+        let provider_id = match ProviderPreset::resolve_id(&store, &logo_id, editing_id.clone()) {
+            Ok(id) => id,
+            Err(message) => {
+                self.error(message, cx);
+                return;
             }
         };
 
@@ -608,14 +605,11 @@ impl SettingsView {
         let editing_id = ed.editing_id.clone();
         let logo_id = ed.logo_id.clone();
         let preset_name = ed.preset_name.clone();
-        let provider_id = if let Some(id) = editing_id.clone() {
-            id
-        } else {
-            let base_id = logo_id.as_str();
-            if store.load(base_id).is_err() && base_id != "gateway" {
-                base_id.to_owned()
-            } else {
-                format!("{base_id}-{}", &Uuid::new_v4().to_string()[..8])
+        let provider_id = match ProviderPreset::resolve_id(&store, &logo_id, editing_id.clone()) {
+            Ok(id) => id,
+            Err(message) => {
+                self.error(message, cx);
+                return;
             }
         };
 

@@ -110,6 +110,8 @@
   "openai": "OpenAI / Anthropic / Gemini / Ollama 互換の API に接続します。",
   "openai_2": "OpenAI 互換",
   "openai_api": "OpenAI の API キーで接続します。",
+  "preset_choices.added": "追加済み",
+  "preset_choices.duplicate": "この接続方法は追加済みです。プロバイダー一覧から編集できます。",
   "preset_choices.label": "クラウド",
   "preset_choices.local": "ローカル",
   "preset_choices.other_options": "ほかの接続方法",

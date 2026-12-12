@@ -37,8 +37,8 @@ use crate::{
         ProviderPreset, RECOMMENDED_LOCAL_MODELS, SettingsChange, api_key_guide, format_byok_error,
         mark_chatgpt_welcome,
         parts::{
-            SETTINGS_CARD_RADIUS, field_label, group_surface, input_shell, logo_tile, row_copy,
-            surface_border,
+            SETTINGS_CARD_RADIUS, field_label, group_row, group_surface, input_shell, logo_tile,
+            row_copy, surface_border,
         },
         preferred_variant_file, render_api_key_guide, render_chatgpt_sign_in_button,
         render_chatgpt_usage_banner, render_chatgpt_welcome, render_download_progress,
@@ -233,21 +233,7 @@ fn collect_pairs(rows: &[PairInputRow], cx: &App) -> Vec<NameValuePair> {
         .collect()
 }
 
-fn resolve_onboarding_provider_id(
-    store: &ProviderStore,
-    preset_id: &str,
-    existing_id: Option<String>,
-) -> String {
-    if let Some(id) = existing_id {
-        id
-    } else if store.load(preset_id).is_err() && preset_id != "gateway" {
-        preset_id.to_owned()
-    } else {
-        format!("{preset_id}-{}", &Uuid::new_v4().to_string()[..8])
-    }
-}
-
-fn preset_is_ready(provider: &ProviderFile, preset: ProviderPreset) -> bool {
+fn preset_is_ready(provider: &ProviderFile) -> bool {
     provider.enabled
         && !provider.models.is_empty()
         && provider
@@ -255,12 +241,6 @@ fn preset_is_ready(provider: &ProviderFile, preset: ProviderPreset) -> bool {
             .get("lastConnectionStatus")
             .and_then(Value::as_str)
             != Some("failed")
-        && provider
-            .extra
-            .get("presetId")
-            .and_then(Value::as_str)
-            .unwrap_or(&provider.id)
-            == preset.preset_id
 }
 
 fn register_provider_id(settings: &mut mumo_core::storage::SettingsFile, provider_id: &str) {
@@ -302,10 +282,16 @@ impl OnboardingView {
             self.open_local_setup(window, cx);
             return;
         }
+        let saved = super::list_providers(&self.paths);
+        let existing = preset.existing(&saved);
+        if existing.is_some_and(preset_is_ready) && preset.default_auth_mode != AuthMode::OAuth {
+            return;
+        }
         let preset_name = (preset.name)().to_owned();
-        let name_input =
-            cx.new(|cx| InputState::new(window, cx).default_value(preset_name.clone()));
-        let url_input = cx.new(|cx| InputState::new(window, cx).default_value(preset.default_url));
+        let name = existing.map_or(&preset_name, |file| &file.name);
+        let url = existing.map_or(preset.default_url, |file| file.base_url.as_str());
+        let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name.clone()));
+        let url_input = cx.new(|cx| InputState::new(window, cx).default_value(url.to_owned()));
         let key_input = cx.new(|cx| InputState::new(window, cx).masked(true));
         let auth_header_name = cx.new(|cx| InputState::new(window, cx).placeholder("X-API-Key"));
         let auth_header_prefix = cx.new(|cx| {
@@ -323,24 +309,20 @@ impl OnboardingView {
             key_input.focus_handle(cx).focus(window, cx);
         }
 
-        // Reuse existing ChatGPT OAuth provider record if already present on disk so re-opening
-        // shows current status and avoids duplicate registrations.
-        let mut saved_provider_id = None;
+        let saved_provider_id = existing.map(|file| file.id.clone());
         let mut oauth_status = OAuthStatus::default();
         let mut models_fetch_failed = false;
-        if preset.default_auth_mode == AuthMode::OAuth {
-            let store = ProviderStore::new(&self.paths);
-            if let Ok(existing) = store.load(preset.preset_id) {
-                saved_provider_id = Some(existing.id.clone());
-                models_fetch_failed = existing.models.is_empty()
-                    || existing
-                        .extra
-                        .get("lastConnectionStatus")
-                        .and_then(Value::as_str)
-                        == Some("failed");
-                if let Ok(Some(status)) = mumo_core::byok::oauth::oauth_status(&existing.id) {
-                    oauth_status = status;
-                }
+        if preset.default_auth_mode == AuthMode::OAuth
+            && let Some(existing) = existing
+        {
+            models_fetch_failed = existing.models.is_empty()
+                || existing
+                    .extra
+                    .get("lastConnectionStatus")
+                    .and_then(Value::as_str)
+                    == Some("failed");
+            if let Ok(Some(status)) = mumo_core::byok::oauth::oauth_status(&existing.id) {
+                oauth_status = status;
             }
         }
 
@@ -605,7 +587,13 @@ impl OnboardingView {
         }
         let store = ProviderStore::new(&self.paths);
         let provider_id =
-            resolve_onboarding_provider_id(&store, &ed.preset_id, ed.saved_provider_id.clone());
+            match ProviderPreset::resolve_id(&store, &ed.preset_id, ed.saved_provider_id.clone()) {
+                Ok(id) => id,
+                Err(message) => {
+                    self.show_error(message, cx);
+                    return;
+                }
+            };
         let preset_id = ed.preset_id.clone();
         let preset_name = ed.preset_name.clone();
 
@@ -1022,7 +1010,13 @@ impl OnboardingView {
         let already_key_saved = ed.key_saved;
 
         let store = ProviderStore::new(&self.paths);
-        let provider_id = resolve_onboarding_provider_id(&store, &preset_id, existing_id);
+        let provider_id = match ProviderPreset::resolve_id(&store, &preset_id, existing_id) {
+            Ok(id) => id,
+            Err(message) => {
+                self.show_error(message, cx);
+                return;
+            }
+        };
 
         let mut file = store.load(&provider_id).unwrap_or_else(|_| {
             ProviderFile::new(
@@ -1829,14 +1823,14 @@ impl OnboardingView {
         }
 
         // Keep Ollama and LM Studio easily accessible from the local setup screen as well.
+        let saved = super::list_providers(&self.paths);
         let ollama_preset = OTHER_PRESETS
             .iter()
             .copied()
-            .find(|p| p.preset_id == "ollama");
-        let lmstudio_preset = OTHER_PRESETS
-            .iter()
-            .copied()
-            .find(|p| p.preset_id == "lmstudio");
+            .find(|p| p.preset_id == "ollama" && !p.existing(&saved).is_some_and(preset_is_ready));
+        let lmstudio_preset = OTHER_PRESETS.iter().copied().find(|p| {
+            p.preset_id == "lmstudio" && !p.existing(&saved).is_some_and(preset_is_ready)
+        });
         if ollama_preset.is_some() || lmstudio_preset.is_some() {
             root = root.child(
                 div()
@@ -2266,7 +2260,7 @@ impl OnboardingView {
             if preset.kind == ProviderKind::ManagedLocal {
                 local_count > 0
             } else {
-                saved.iter().any(|prov| preset_is_ready(prov, preset))
+                preset.existing(&saved).is_some_and(preset_is_ready)
             }
         };
 
@@ -2300,11 +2294,19 @@ impl OnboardingView {
                         surface_border(&p)
                     })
                     .bg(rgba_alpha(p.muted, 0.50))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_preset_editor(preset, window, cx);
-                    }))
+                    .when_else(
+                        is_conn
+                            && preset.kind != ProviderKind::ManagedLocal
+                            && preset.default_auth_mode != AuthMode::OAuth,
+                        |card| card.cursor_default(),
+                        |card| {
+                            card.cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_preset_editor(preset, window, cx);
+                                }))
+                        },
+                    )
                     .child(
                         div()
                             .flex()
@@ -2358,31 +2360,23 @@ impl OnboardingView {
         let other_list = reveal_lazy("ob-other-presets-reveal", other_open, move |_, cx| {
             weak_other
                 .update(cx, |this, cx| {
-                    let saved = super::list_providers(&this.paths);
                     let p = this.palette;
                     let hover = hover_bg(&p);
                     group_surface(&p)
                         .children(OTHER_PRESETS.into_iter().enumerate().map(|(i, preset)| {
-                            let is_conn = saved.iter().any(|prov| preset_is_ready(prov, preset));
-                            div()
+                            let is_conn = preset.existing(&saved).is_some_and(preset_is_ready);
+                            group_row(&p, i > 0)
                                 .id(SharedString::from(format!(
                                     "ob-preset-row-{}",
                                     preset.preset_id
                                 )))
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .min_h(px(56.))
-                                .px(px(16.))
-                                .py(px(10.))
-                                .when(i > 0, |row| {
-                                    row.border_t_1().border_color(surface_border(&p))
+                                .when(!is_conn, |row| {
+                                    row.cursor_pointer().hover(move |s| s.bg(hover)).on_click(
+                                        cx.listener(move |this, _, window, cx| {
+                                            this.open_preset_editor(preset, window, cx);
+                                        }),
+                                    )
                                 })
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_preset_editor(preset, window, cx);
-                                }))
                                 .child(logo_tile(preset.preset_id, preset.kind, &p))
                                 .child(row_copy((preset.name)(), Some((preset.description)()), &p))
                                 .child(if is_conn {
@@ -2464,7 +2458,7 @@ mod tests {
         let paths = AppPaths::new(root.join("config"), root.join("local"));
         let store = ProviderStore::new(&paths);
 
-        let first = resolve_onboarding_provider_id(&store, "gemini", None);
+        let first = ProviderPreset::resolve_id(&store, "gemini", None).unwrap();
         assert_eq!(first, "gemini");
 
         // Save provider once, then simulate retrying after model fetch failure with saved_provider_id.
@@ -2475,7 +2469,8 @@ mod tests {
             "https://generativelanguage.googleapis.com/v1beta".into(),
         );
         store.save(&file).expect("save provider");
-        let retry = resolve_onboarding_provider_id(&store, "gemini", Some(first.clone()));
+        assert!(ProviderPreset::resolve_id(&store, "gemini", None).is_err());
+        let retry = ProviderPreset::resolve_id(&store, "gemini", Some(first.clone())).unwrap();
         assert_eq!(retry, "gemini");
 
         // Registering the same provider ID twice must remain deduplicated in settings.extra.

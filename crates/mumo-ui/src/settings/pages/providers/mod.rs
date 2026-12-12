@@ -68,6 +68,54 @@ pub(crate) struct ProviderPreset {
     pub(crate) is_gateway: bool,
 }
 
+impl ProviderPreset {
+    pub(crate) fn existing(self, saved: &[ProviderFile]) -> Option<&ProviderFile> {
+        if self.is_gateway || self.kind == ProviderKind::ManagedLocal {
+            return None;
+        }
+        saved
+            .iter()
+            .find(|file| matches_preset(file, self.preset_id))
+    }
+
+    /// Check again at submission in case the chooser was opened before another save.
+    pub(crate) fn resolve_id(
+        store: &ProviderStore,
+        preset_id: &str,
+        editing_id: Option<String>,
+    ) -> Result<String, String> {
+        if let Some(id) = editing_id {
+            return Ok(id);
+        }
+        if preset_id == "gateway" {
+            return Ok(format!("gateway-{}", &Uuid::new_v4().to_string()[..8]));
+        }
+        let ids = store.list_ids().map_err(|err| {
+            ui_fmt!(
+                "settings.providers.save_provider_editor.save_error",
+                err = err
+            )
+        })?;
+        if ids.iter().any(|id| {
+            id == preset_id
+                || store
+                    .load(id)
+                    .is_ok_and(|file| matches_preset(&file, preset_id))
+        }) {
+            return Err(ui_text!("settings.providers.preset_choices.duplicate").into());
+        }
+        Ok(preset_id.to_owned())
+    }
+}
+
+fn matches_preset(file: &ProviderFile, preset_id: &str) -> bool {
+    file.extra
+        .get("presetId")
+        .and_then(Value::as_str)
+        .unwrap_or(&file.id)
+        == preset_id
+}
+
 /// Primary 3 connection options displayed as equal-sized cards in both Onboarding and Settings.
 pub(crate) const PRIMARY_PRESETS: [ProviderPreset; 3] = [
     ProviderPreset {
@@ -1197,6 +1245,74 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn added_presets_are_independent_of_names_status_and_api_kind() {
+        let mut saved = ProviderFile::new(
+            "chatgpt-oauth-12345678".into(),
+            "Personal".into(),
+            "openai".into(),
+            String::new(),
+        );
+        saved.enabled = false;
+        saved
+            .extra
+            .insert("presetId".into(), json!("chatgpt-oauth"));
+        let files = [saved];
+        let chatgpt = PRIMARY_PRESETS[1];
+        let openai = OTHER_PRESETS[0];
+        assert_eq!(chatgpt.existing(&files), Some(&files[0]));
+        assert!(openai.existing(&files).is_none());
+        assert!(chatgpt.existing(&[]).is_none());
+    }
+
+    #[test]
+    fn new_connections_check_stored_presets_but_gateways_get_distinct_ids() {
+        let root = std::env::temp_dir().join(format!("mumo-preset-{}", Uuid::new_v4()));
+        let store = ProviderStore::new(&AppPaths::new(root.clone(), root.clone()));
+        let mut saved = ProviderFile::new(
+            "openai-12345678".into(),
+            "Renamed".into(),
+            "openai".into(),
+            String::new(),
+        );
+        saved.extra.insert("presetId".into(), json!("openai"));
+        store.save(&saved).unwrap();
+        assert!(ProviderPreset::resolve_id(&store, "openai", None).is_err());
+        assert_eq!(
+            ProviderPreset::resolve_id(&store, "chatgpt-oauth", None).unwrap(),
+            "chatgpt-oauth"
+        );
+        let gateway = ProviderPreset::resolve_id(&store, "gateway", None).unwrap();
+        saved.id = gateway.clone();
+        saved.extra.insert("presetId".into(), json!("gateway"));
+        store.save(&saved).unwrap();
+        let next = ProviderPreset::resolve_id(&store, "gateway", None).unwrap();
+        assert_ne!(gateway, next);
+        assert_eq!(
+            ProviderPreset::resolve_id(&store, "gateway", Some(gateway.clone())).unwrap(),
+            gateway
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_gateway_and_local_models_remain_addable() {
+        for preset in PRIMARY_PRESETS.into_iter().chain(OTHER_PRESETS) {
+            let file = ProviderFile::new(
+                preset.preset_id.into(),
+                "Renamed".into(),
+                String::new(),
+                String::new(),
+            );
+            assert_eq!(
+                preset.existing(&[file]).is_none(),
+                matches!(preset.preset_id, "gateway" | "mumo-local"),
+                "{}",
+                preset.preset_id,
+            );
+        }
+    }
 
     #[test]
     fn chatgpt_welcome_is_shown_only_once() {

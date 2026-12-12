@@ -110,6 +110,8 @@
   "openai": "OpenAI / Anthropic / Gemini / Ollama compatible endpoint",
   "openai_2": "OpenAI-compatible",
   "openai_api": "Connect with an OpenAI API key",
+  "preset_choices.added": "Already added",
+  "preset_choices.duplicate": "This connection is already added. Edit it in the provider list.",
   "preset_choices.label": "Cloud",
   "preset_choices.local": "Local",
   "preset_choices.other_options": "Other connection options",

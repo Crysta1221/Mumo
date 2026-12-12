@@ -1,7 +1,5 @@
 use super::*;
-use crate::{
-    components::button::row_button, motion::hover_bg, settings::parts::SETTINGS_CARD_RADIUS,
-};
+use crate::{components::button::row_button, settings::parts::SETTINGS_CARD_RADIUS};
 use gpui_kit::Hsla;
 
 impl SettingsView {
@@ -17,10 +15,6 @@ impl SettingsView {
         if self.providers.editor.is_some() {
             return self.provider_editor_subpage(window, cx);
         }
-        if self.providers.choosing_preset {
-            return self.preset_chooser_subpage(window, cx);
-        }
-
         let p = self.palette;
         let scheme = self.scheme;
         let active = crate::motion::hover_strong_bg(&p);
@@ -31,9 +25,12 @@ impl SettingsView {
             .filter_map(|id| store.load(id).ok())
             .filter(|file| parse_kind(&file.kind) != ProviderKind::ManagedLocal)
             .collect();
+        if self.providers.choosing_preset {
+            return self.preset_chooser_subpage(&saved, window, cx);
+        }
         let local_count = local_models::installed_count(&self.paths);
         if saved.is_empty() && local_count == 0 {
-            return self.preset_choices(window, cx).into_any_element();
+            return self.preset_choices(&saved, window, cx).into_any_element();
         }
 
         let heading = section_heading()
@@ -232,9 +229,13 @@ impl SettingsView {
         settings_group(heading, card).into_any_element()
     }
 
-    fn preset_choices(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn preset_choices(
+        &self,
+        saved: &[ProviderFile],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
         let p = self.palette;
-        let hover = hover_bg(&p);
         let narrow = window.viewport_size().width < px(640.);
 
         // 3 equal-sized primary cards matching Onboarding: Gemini, ChatGPT, このPCで翻訳.
@@ -244,51 +245,63 @@ impl SettingsView {
             .gap(px(12.))
             .w_full()
             .children(PRIMARY_PRESETS.into_iter().map(|preset| {
-                div()
-                    .id(SharedString::from(format!(
-                        "preset-primary-card-{}",
-                        preset.preset_id
-                    )))
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .gap(px(10.))
-                    .h_full()
-                    .min_h(px(144.))
-                    .p(px(16.))
-                    .rounded(px(SETTINGS_CARD_RADIUS))
-                    .border_1()
-                    .border_color(surface_border(&p))
-                    .bg(rgba_alpha(p.muted, 0.50))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_provider_preset(preset, window, cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(10.))
-                            .child(logo_tile(preset.preset_id, preset.kind, &p))
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(p.foreground.rgb()))
-                                    .child((preset.name)()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .line_height(px(17.))
-                                    .text_color(rgb(p.muted_foreground.rgb()))
-                                    .child((preset.description)()),
-                            ),
-                    )
+                let added = preset.existing(saved).is_some();
+                row_button(
+                    SharedString::from(format!("preset-primary-card-{}", preset.preset_id)),
+                    rgba_alpha(p.muted, 0.50),
+                    rgb(p.foreground.rgb()).into(),
+                    &p,
+                    window,
+                    cx,
+                )
+                .disabled(added)
+                .accessibility_label((preset.name)())
+                .flex()
+                .flex_col()
+                .justify_start()
+                .w_full()
+                .h_full()
+                .min_h(px(144.))
+                .p(px(16.))
+                .rounded(px(SETTINGS_CARD_RADIUS))
+                .border_1()
+                .border_color(surface_border(&p))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_provider_preset(preset, window, cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(logo_tile(preset.preset_id, preset.kind, &p))
+                                .when(added, |row| row.child(added_label(&p))),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(p.foreground.rgb()))
+                                .child((preset.name)()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .line_height(px(17.))
+                                .text_color(rgb(p.muted_foreground.rgb()))
+                                .child((preset.description)()),
+                        ),
+                )
             }));
 
         let other_open = self.providers.other_presets_open;
+        let added = OTHER_PRESETS.map(|preset| preset.existing(saved).is_some());
         let weak = cx.entity().downgrade();
         let other_list = reveal_lazy(
             "settings-other-presets-reveal",
@@ -300,6 +313,7 @@ impl SettingsView {
                     group_surface(&p)
                         .children(OTHER_PRESETS.into_iter().enumerate().map(
                             |(position, preset)| {
+                                let added = added[position];
                                 let row = row_button(
                                     ("preset-other-choice", position),
                                     Hsla::transparent_black(),
@@ -309,20 +323,27 @@ impl SettingsView {
                                     cx,
                                 )
                                 .w_full()
-                                .min_h(px(52.))
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .px(px(16.))
-                                .py(px(8.))
+                                .disabled(added)
+                                .accessibility_label((preset.name)())
                                 .when(position == 0, |row| row.rounded_t(px(SETTINGS_CARD_RADIUS)))
                                 .when(position + 1 == OTHER_PRESETS.len(), |row| {
                                     row.rounded_b(px(SETTINGS_CARD_RADIUS))
                                 })
-                                .cursor_pointer()
-                                .child(logo_tile(preset.preset_id, preset.kind, &p))
-                                .child(row_copy((preset.name)(), Some((preset.description)()), &p))
-                                .child(div().text_color(muted).child(icon(I::Plus, 16.)))
+                                .child(
+                                    group_row(&p, false)
+                                        .w_full()
+                                        .child(logo_tile(preset.preset_id, preset.kind, &p))
+                                        .child(row_copy(
+                                            (preset.name)(),
+                                            Some((preset.description)()),
+                                            &p,
+                                        ))
+                                        .child(if added {
+                                            added_label(&p)
+                                        } else {
+                                            div().text_color(muted).child(icon(I::Plus, 16.))
+                                        }),
+                                )
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| {
                                         this.open_provider_preset(preset, window, cx);
@@ -379,11 +400,12 @@ impl SettingsView {
 
     fn preset_chooser_subpage(
         &mut self,
+        saved: &[ProviderFile],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
-        let card = self.preset_choices(window, cx);
+        let card = self.preset_choices(saved, window, cx);
         let header = div()
             .flex()
             .items_center()
@@ -413,4 +435,13 @@ impl SettingsView {
             None,
         )
     }
+}
+
+fn added_label(p: &ThemePalette) -> gpui_kit::Div {
+    div()
+        .flex_shrink_0()
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(p.foreground.rgb()))
+        .child(ui_text!("settings.providers.preset_choices.added"))
 }
