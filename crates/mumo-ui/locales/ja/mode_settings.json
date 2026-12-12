@@ -1,0 +1,22 @@
+{
+  "kind": "種類",
+  "level": "レベル",
+  "mode_content.add_settings": "{}の追加設定",
+  "mode_content.back_translation": "自動で戻し訳",
+  "mode_content.detail": "解説の詳しさ",
+  "mode_content.example": "例文カード",
+  "mode_content.label": "訳注を添える",
+  "mode_content.label_2": "コード・変数の保持",
+  "mode_content.label_3": "表現の提案数",
+  "mode_content.label_4": "より自然な提案",
+  "mode_content.label_5": "訳し方",
+  "mode_content.label_6": "読みやすく自然な言い回し優先",
+  "mode_content.label_7": "文脈でモードを自動切替",
+  "mode_content.model_translation_settings_error": "このモデルは翻訳専用です。一部の設定が利用できません。",
+  "mode_content.output": "登録した訳語を出力に反映",
+  "mode_content.pronunciation": "発音・読みの補足",
+  "mode_content.settings": "共通設定",
+  "mode_content.source": "原文の構造・語句に忠実",
+  "mode_content.support_input_translation": "対応AIで入力内容から翻訳・トーク・学習を判定",
+  "mode_content.term": "用語集を使う"
+}

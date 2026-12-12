@@ -1,0 +1,20 @@
+{
+  "make_display.model_style_error": "Style selection is not supported for this model",
+  "make_display.model_style_translation": "Style selection for this model is available when translating into Japanese",
+  "make_display.translation": "{} (Translation only)",
+  "starters.clipboard": "Paste from clipboard",
+  "starters.etymology": "Ask about a phrase's origin",
+  "starters.etymology_prompt": "Please explain the origin and etymology of the following phrase.\n",
+  "starters.natural_reply": "Draft a natural reply",
+  "starters.natural_reply_prompt": "Please suggest a natural reply to the following message.\n",
+  "starters.nuance": "Compare nuances",
+  "starters.nuance_prompt": "Please explain the difference in nuance between the following expressions.\n",
+  "starters.proofreading": "Proofread my writing",
+  "starters.proofreading_prompt": "Please proofread the following text.\n",
+  "starters.situation": "Ask for situational phrasing",
+  "starters.situation_prompt": "Please suggest natural expressions for the following situation.\n",
+  "starters.translation_exercise": "Give me a translation exercise",
+  "starters.translation_exercise_prompt": "Please give me one translation exercise on the following topic.\n",
+  "translate_image": "Translate image",
+  "translate_pdf": "Translate document"
+}

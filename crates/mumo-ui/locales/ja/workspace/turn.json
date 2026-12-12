@@ -1,0 +1,5 @@
+{
+  "new_conversation": "新しい会話",
+  "retry_message.retry_model_select_required": "再試行するにはモデルを選択してください。",
+  "start_turn.history_save_error": "履歴を保存できませんでした。{error}"
+}

@@ -1,0 +1,19 @@
+{
+  "add_term": "Add Term",
+  "begin_glossary.placeholder": "Filter by source or target term",
+  "delete_all": "Delete All",
+  "edit_glossary.label": "Source",
+  "edit_glossary.label_2": "Target",
+  "edit_glossary.label_3": "Note",
+  "glossary_form.label": "Note (optional)",
+  "glossary_page.label": "Try a different filter.",
+  "glossary_page.term": "Saved Terms ({})",
+  "glossary_page.term_add": "No terms saved yet. Click \"Add Term\" to create one.",
+  "glossary_page.term_error": "No matching terms found",
+  "glossary_page.term_item_delete": "Delete all glossary entries?",
+  "glossary_page.translation_chat_settings_term": "Applied when \"Use glossary\" is enabled in Translate or Chat settings.",
+  "glossary_row.term_delete": "Delete this term?",
+  "save_glossary.input_required": "Please enter a source term.",
+  "save_glossary.input_required_2": "Please enter a target term.",
+  "save_glossary.label": "This source term already exists."
+}

@@ -1,0 +1,5 @@
+{
+  "render.chat_delete": "チャットを削除しますか？",
+  "render.chat_delete_history": "チャット「{title}」を削除しようとしています。チャット履歴を含むデータがデバイス上から削除されます。",
+  "render.settings": "{}の設定"
+}

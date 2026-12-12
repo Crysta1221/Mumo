@@ -1,0 +1,11 @@
+{
+  "card_action.label": "次の問題を出して",
+  "finish_reply_save.history_save_error": "履歴を保存できませんでした。{error}",
+  "make_quiz_input.input": "答えを入力",
+  "open_document_modal.pdf_error": "元の PDF が見つかりません。",
+  "open_document_modal.pdf_error_2": "PDF を開けませんでした。{e}",
+  "open_document_modal.pdf_load_error": "元の PDF を読み込めませんでした。{e}",
+  "open_document_modal.pdf_translation_load_error": "PDF 翻訳データを読み込めませんでした。",
+  "translated_document": "翻訳文書",
+  "verify_back.translation_model_back_translation": "この翻訳には使用モデルが記録されていません。翻訳し直すと戻し訳を実行できます。"
+}

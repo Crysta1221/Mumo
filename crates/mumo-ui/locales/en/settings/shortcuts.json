@@ -1,0 +1,15 @@
+{
+  "conversation": "Conversation & Input",
+  "global_snapshot": "Snapshot (Global)",
+  "learn_mode": "Learn mode",
+  "mode_switching": "Mode Switching",
+  "navigation": "Navigation",
+  "new_translation": "New translation",
+  "newline": "Newline",
+  "send": "Send",
+  "talk_mode": "Chat mode",
+  "toggle_sidebar": "Toggle sidebar",
+  "toggle_snapshot_view": "Toggle source / translation",
+  "translate_mode": "Translate mode",
+  "translate_region": "Select region to translate"
+}

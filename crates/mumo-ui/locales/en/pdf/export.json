@@ -1,0 +1,6 @@
+{
+  "export_dialog.export": "Exporting PDF",
+  "export_dialog.label": "Cancelling…",
+  "export_dialog.page": "{done} / {total} pages",
+  "export_succeeded": "PDF exported."
+}

@@ -1,0 +1,10 @@
+{
+  "quiz_card.done": "Regenerated with a hint.",
+  "quiz_card.label": "Quiz",
+  "quiz_card.label_2": "Correct",
+  "quiz_card.label_3": "Close! Off by 1 character. Answer: {prefix}{answer_text}",
+  "quiz_card.label_4": "Incorrect. Answer: {prefix}{answer_text}",
+  "quiz_card.label_5": "Next question",
+  "quiz_card.label_6": "Hint",
+  "quiz_card.label_7": "Submit"
+}

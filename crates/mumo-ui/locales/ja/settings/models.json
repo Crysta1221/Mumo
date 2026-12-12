@@ -1,0 +1,15 @@
+{
+  "model": "モデル",
+  "chat": "会話",
+  "description.model_settings": "割り当てなしのときは共通のモデル設定に従います",
+  "description.translation_model": "割り当てなしのときは翻訳と同じモデルを使います",
+  "models_page.model": "利用可能なモデルがありません",
+  "models_page.provider_settings": "プロバイダーを設定",
+  "new.model_search": "モデルを検索",
+  "render.model": "一致するモデルがありません",
+  "role_row.label": "割り当てを解除",
+  "role_row.model": "{}のモデル",
+  "role_row.model_2": "割り当てたモデルは現在使えません",
+  "unassigned_label.label": "割り当てなし",
+  "unassigned_label.translation_model": "翻訳モデルを使用"
+}

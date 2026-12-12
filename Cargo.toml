@@ -1,0 +1,144 @@
+[workspace]
+members = ["crates/*"]
+default-members = ["crates/mumo-app"]
+exclude = ["backup/src-tauri", "backup/src-tauri/src/tts/com/engine"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
+open = "5.4.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "macros", "net", "sync", "time"] }
+tokio-util = "0.7"
+ttf-parser = { version = "0.25", default-features = false }
+unicode-segmentation = "1"
+uuid = { version = "1", features = ["v4"] }
+windows = "0.62"
+
+# Retain source locations in workspace backtraces without full debug information.
+[profile.dev]
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+debug = 0
+
+# OCR inference runs these kernels in every debug session; unoptimized they take minutes per capture.
+[profile.dev.package.rten]
+opt-level = 3
+
+[profile.dev.package.rten-base]
+opt-level = 3
+
+[profile.dev.package.rten-gemm]
+opt-level = 3
+
+[profile.dev.package.rten-onnx]
+opt-level = 3
+
+[profile.dev.package.rten-parallel]
+opt-level = 3
+
+[profile.dev.package.rten-shape-inference]
+opt-level = 3
+
+[profile.dev.package.rten-simd]
+opt-level = 3
+
+[profile.dev.package.rten-tensor]
+opt-level = 3
+
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+
+# PDF decoding, interpretation, typesetting, and rasterization run in development builds too.
+[profile.dev.package.vello_cpu]
+opt-level = 3
+
+[profile.dev.package.vello_common]
+opt-level = 3
+
+[profile.dev.package.kurbo]
+opt-level = 3
+
+[profile.dev.package.fearless_simd]
+opt-level = 3
+
+[profile.dev.package.hayro]
+opt-level = 3
+
+[profile.dev.package.hayro-interpret]
+opt-level = 3
+
+[profile.dev.package.hayro-syntax]
+opt-level = 3
+
+[profile.dev.package.hayro-font]
+opt-level = 3
+
+[profile.dev.package.hayro-cmap]
+opt-level = 3
+
+[profile.dev.package.hayro-ccitt]
+opt-level = 3
+
+[profile.dev.package.hayro-jbig2]
+opt-level = 3
+
+[profile.dev.package.hayro-jpeg2000]
+opt-level = 3
+
+[profile.dev.package.hayro-postscript]
+opt-level = 3
+
+[profile.dev.package.pic-scale]
+opt-level = 3
+
+[profile.dev.package.ab_glyph_rasterizer]
+opt-level = 3
+
+[profile.dev.package.skrifa]
+opt-level = 3
+
+[profile.dev.package.read-fonts]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-inflate]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
+opt-level = 3
+
+[profile.dev.package.lopdf]
+opt-level = 3
+
+[profile.dev.package.krilla]
+opt-level = 3
+
+[profile.dev.package.subsetter]
+opt-level = 3
+
+[profile.dev.package.rustybuzz]
+opt-level = 3
+
+[profile.dev.package.ttf-parser]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+panic = "abort"
+strip = true

@@ -1,0 +1,6 @@
+{
+  "export_dialog.export": "PDFを書き出し中",
+  "export_dialog.label": "キャンセルしています…",
+  "export_dialog.page": "{done} / {total} ページ",
+  "export_succeeded": "PDFを書き出しました。"
+}

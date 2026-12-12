@@ -1,0 +1,20 @@
+{
+  "make_display.model_style_error": "このモデルでは文体を指定できません",
+  "make_display.model_style_translation": "このモデルの文体指定は日本語への翻訳で使えます",
+  "make_display.translation": "{}（翻訳専用）",
+  "starters.clipboard": "クリップボードから貼り付け",
+  "starters.etymology": "フレーズの成り立ち・語源を聞く",
+  "starters.etymology_prompt": "次のフレーズの成り立ちと語源を教えてください。\n",
+  "starters.natural_reply": "受け取った文への返信を考える",
+  "starters.natural_reply_prompt": "次のメッセージへの自然な返信を教えてください。\n",
+  "starters.nuance": "ニュアンスの違いを聞く",
+  "starters.nuance_prompt": "次の表現のニュアンスの違いを教えてください。\n",
+  "starters.proofreading": "書いた英文を添削してもらう",
+  "starters.proofreading_prompt": "次の英文を添削してください。\n",
+  "starters.situation": "状況に合う表現を相談",
+  "starters.situation_prompt": "次の状況に合う表現を教えてください。\n",
+  "starters.translation_exercise": "和文英訳を1問出してもらう",
+  "starters.translation_exercise_prompt": "次のテーマで和文英訳の問題を1問出してください。\n",
+  "translate_image": "画像を翻訳",
+  "translate_pdf": "文書を翻訳"
+}

@@ -1,0 +1,21 @@
+{
+  "about_page.copy": "Copy build number",
+  "about_page.copy_done": "Build number copied.",
+  "about_page.download_update": "Download & Update",
+  "about_page.downloading": "Downloading update…",
+  "about_page.downloading_pct": "Downloading update… {percent}%",
+  "about_page.installing": "Launching installer…",
+  "about_page.label": "Build Number",
+  "about_page.release": "Open Release",
+  "about_page.restart_to_update": "Restart to Update",
+  "about_page.update": "Checking for updates…",
+  "about_page.version": "Current version: {version} (Latest)",
+  "about_page.version_2": "Current version: {version}",
+  "about_page.version_3": "Version {} is available",
+  "check_updates": "Check for Updates",
+  "check_updates.release_error": "No release information found.",
+  "for_translators": "for translators.",
+  "made_with": "Made with",
+  "repository_description": "Source code and contributing",
+  "updates": "Updates"
+}

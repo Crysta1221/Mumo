@@ -1,0 +1,12 @@
+[alias]
+dev = "run --locked -p xtask -- dev"
+xtask = "run --locked -p xtask --"
+
+[build]
+jobs = 8
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+
+[target.aarch64-pc-windows-msvc]
+linker = "rust-lld"

@@ -1,0 +1,22 @@
+{
+  "kind": "Type",
+  "level": "Level",
+  "mode_content.add_settings": "Additional {} settings",
+  "mode_content.back_translation": "Automatic back-translation",
+  "mode_content.detail": "Explanation detail",
+  "mode_content.example": "Example cards",
+  "mode_content.label": "Include translator notes",
+  "mode_content.label_2": "Preserve code & variables",
+  "mode_content.label_3": "Number of alternatives",
+  "mode_content.label_4": "More natural suggestions",
+  "mode_content.label_5": "Translation approach",
+  "mode_content.label_6": "Prioritize natural, readable phrasing",
+  "mode_content.label_7": "Auto-switch mode by context",
+  "mode_content.model_translation_settings_error": "This is a translation-only model. Some settings are unavailable.",
+  "mode_content.output": "Apply saved glossary terms to output",
+  "mode_content.pronunciation": "Pronunciation & reading notes",
+  "mode_content.settings": "General Settings",
+  "mode_content.source": "Stay faithful to source structure and wording",
+  "mode_content.support_input_translation": "Automatically detect Translate, Chat, or Learn from your input",
+  "mode_content.term": "Use glossary"
+}

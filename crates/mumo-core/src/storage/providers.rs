@@ -1,0 +1,303 @@
+use crate::paths::AppPaths;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+use super::{atomic, invalid_data};
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderFile {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub base_url: String,
+    pub enabled: bool,
+    pub models: Vec<Value>,
+    // The legacy provider format writes `apiKey: null`; credentials stay in the keyring.
+    #[serde(default, skip_deserializing)]
+    api_key: Option<()>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl ProviderFile {
+    pub fn new(id: String, name: String, kind: String, base_url: String) -> Self {
+        Self {
+            id,
+            name,
+            kind,
+            base_url,
+            enabled: true,
+            ..Self::default()
+        }
+    }
+}
+
+// ProviderStore handles for the same data directory can be opened independently.
+static PROVIDER_WRITES: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Debug)]
+pub struct ProviderStore {
+    directory: PathBuf,
+}
+
+impl ProviderStore {
+    pub fn new(paths: &AppPaths) -> Self {
+        Self {
+            directory: paths.providers_dir(),
+        }
+    }
+
+    pub fn list_ids(&self) -> io::Result<Vec<String>> {
+        let files = match fs::read_dir(&self.directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            result => result?,
+        };
+        let mut ids = Vec::new();
+        for file in files {
+            let file = file?;
+            let name = file.file_name();
+            if let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".json"))
+                && valid_id(id)
+                && file.file_type()?.is_file()
+            {
+                ids.push(id.to_owned());
+            }
+        }
+        ids.sort();
+        Ok(ids)
+    }
+
+    pub fn load(&self, id: &str) -> io::Result<ProviderFile> {
+        let mut file: ProviderFile = atomic::read_json(&self.path(id)?)?;
+        if file.id != id {
+            return Err(invalid_data("Provider ID does not match its file name"));
+        }
+        // Credentials belong to the operating system keyring.
+        file.extra.remove("apiKey");
+        Ok(file)
+    }
+
+    pub fn save(&self, file: &ProviderFile) -> io::Result<()> {
+        let _guard = PROVIDER_WRITES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.save_locked(file)
+    }
+
+    /// Saves an editor submission and returns false if the display name is in use.
+    pub fn save_with_unique_name(&self, file: &ProviderFile, creating: bool) -> io::Result<bool> {
+        let _guard = PROVIDER_WRITES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let name = file.name.trim().to_lowercase();
+        if !creating
+            && self
+                .load(&file.id)
+                .is_ok_and(|previous| previous.name.trim().to_lowercase() == name)
+        {
+            // Existing duplicates may still be edited without renaming them.
+            self.save_locked(file)?;
+            return Ok(true);
+        }
+        for id in self.list_ids()? {
+            if !creating && id == file.id {
+                continue;
+            }
+            match self.load(&id) {
+                Ok(saved) if saved.name.trim().to_lowercase() == name => return Ok(false),
+                Ok(_) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                    ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if creating && self.path(&file.id)?.try_exists()? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Provider ID is already in use",
+            ));
+        }
+        self.save_locked(file)?;
+        Ok(true)
+    }
+
+    /// Installs a refreshed catalog only while the provider still matches the
+    /// configuration used for the network request.
+    pub fn replace_models_if_unchanged(
+        &self,
+        previous: &ProviderFile,
+        models: Vec<Value>,
+    ) -> io::Result<bool> {
+        let _guard = PROVIDER_WRITES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut current = match self.load(&previous.id) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if current != *previous || current.models == models {
+            return Ok(false);
+        }
+        current.models = models;
+        self.save_locked(&current)?;
+        Ok(true)
+    }
+
+    fn save_locked(&self, file: &ProviderFile) -> io::Result<()> {
+        let mut file = file.clone();
+        file.extra.remove("apiKey");
+        atomic::write_json(&self.path(&file.id)?, &file)
+    }
+
+    pub fn delete(&self, id: &str) -> io::Result<()> {
+        let _guard = PROVIDER_WRITES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        atomic::ignore_missing(fs::remove_file(self.path(id)?))
+    }
+
+    fn path(&self, id: &str) -> io::Result<PathBuf> {
+        if !valid_id(id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid provider ID",
+            ));
+        }
+        Ok(self.directory.join(format!("{id}.json")))
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+    {
+        return false;
+    }
+    // Windows interprets these basenames as devices even with a file extension.
+    let name = id.to_ascii_uppercase();
+    !matches!(name.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        && !(name.len() == 4
+            && (name.starts_with("COM") || name.starts_with("LPT"))
+            && name.as_bytes()[3].is_ascii_digit())
+        && Path::new(id).file_name().is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn editor_rejects_duplicate_names_without_overwriting_providers() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path(), directory.path());
+        let store = ProviderStore::new(&paths);
+        let provider = ProviderFile::new(
+            "first".into(),
+            "Example".into(),
+            "openai".into(),
+            String::new(),
+        );
+        store.save(&provider).unwrap();
+        let mut other = ProviderFile {
+            id: "second".into(),
+            name: " example ".into(),
+            ..provider.clone()
+        };
+        assert!(!store.save_with_unique_name(&other, true).unwrap());
+        assert_eq!(store.list_ids().unwrap(), ["first"]);
+
+        store.save(&other).unwrap();
+        other.enabled = false;
+        assert!(store.save_with_unique_name(&other, false).unwrap());
+        other.name = "Distinct".into();
+        assert!(store.save_with_unique_name(&other, false).unwrap());
+        let mut renamed = provider.clone();
+        renamed.name = "distinct".into();
+        assert!(!store.save_with_unique_name(&renamed, false).unwrap());
+        assert_eq!(store.load("first").unwrap(), provider);
+        assert_eq!(store.load("second").unwrap(), other);
+    }
+
+    #[test]
+    fn a_stale_catalog_cannot_overwrite_or_recreate_a_provider() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path(), directory.path());
+        let store = ProviderStore::new(&paths);
+        let provider = ProviderFile::new(
+            "example".into(),
+            "Example".into(),
+            "openai".into(),
+            "https://example.com".into(),
+        );
+        store.save(&provider).unwrap();
+
+        let refreshed = vec![serde_json::json!({"id": "new-model"})];
+        assert!(
+            store
+                .replace_models_if_unchanged(&provider, refreshed.clone())
+                .unwrap()
+        );
+        let previous = store.load("example").unwrap();
+        let mut edited = previous.clone();
+        edited.enabled = false;
+        store.save(&edited).unwrap();
+
+        assert!(
+            !store
+                .replace_models_if_unchanged(&previous, Vec::new())
+                .unwrap()
+        );
+        assert_eq!(store.load("example").unwrap(), edited);
+        store.delete("example").unwrap();
+        assert!(
+            !store
+                .replace_models_if_unchanged(&edited, refreshed)
+                .unwrap()
+        );
+        assert!(store.list_ids().unwrap().is_empty());
+    }
+
+    #[test]
+    fn preserves_provider_metadata_and_keeps_credentials_out_of_json() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path(), directory.path());
+        let store = ProviderStore::new(&paths);
+        let path = paths.providers_dir().join("openai.json");
+        let mut original = json!({
+            "id": "openai",
+            "name": "OpenAI",
+            "kind": "openai",
+            "baseUrl": "https://api.openai.com/v1",
+            "enabled": true,
+            "models": [{"id": "model", "contextWindow": null, "futureDetail": "keep"}],
+            "apiKey": null,
+            "futureDetail": {"include": true}
+        });
+        atomic::write_json(&path, &original).unwrap();
+        let provider = store.load("openai").unwrap();
+        store.save(&provider).unwrap();
+        assert_eq!(atomic::read_json::<Value>(&path).unwrap(), original);
+        original["apiKey"] = json!("secret");
+        atomic::write_json(&path, &original).unwrap();
+        store.save(&store.load("openai").unwrap()).unwrap();
+        assert_eq!(
+            atomic::read_json::<Value>(&path).unwrap()["apiKey"],
+            Value::Null
+        );
+        assert!(store.load("../openai").is_err());
+    }
+}

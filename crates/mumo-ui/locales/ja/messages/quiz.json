@@ -1,0 +1,10 @@
+{
+  "quiz_card.done": "ヒント付きで出し直しました。",
+  "quiz_card.label": "出題",
+  "quiz_card.label_2": "正解です",
+  "quiz_card.label_3": "惜しい。1 文字違います。正解は {prefix}{answer_text}",
+  "quiz_card.label_4": "不正解です。正解は {prefix}{answer_text}",
+  "quiz_card.label_5": "次の問題",
+  "quiz_card.label_6": "ヒント",
+  "quiz_card.label_7": "回答する"
+}

@@ -1,0 +1,19 @@
+{
+  "bitmap.done": "プレビューを中止しました。",
+  "bitmap_image.page_image_disabled": "ページ画像のサイズが無効です。",
+  "compare_translation": "翻訳の比較",
+  "export": "書き出し",
+  "exporting": "書き出し中…",
+  "fit_page": "ページ全体を表示",
+  "normal_tool": "通常モードに戻す",
+  "page_list": "ページ一覧",
+  "page_number": "移動先のページ番号",
+  "pan_tool": "手のひらツールで移動",
+  "render.accessible_name": "ズームを100%に戻す",
+  "render.export": "書き出し中… {done}/{total}",
+  "rendering_page": "レンダリング中",
+  "translated_document": "翻訳文書",
+  "translation_only_view": "結果のみ",
+  "zoom_in": "拡大",
+  "zoom_out": "縮小"
+}

@@ -1,0 +1,13 @@
+{
+  "day_group.date": "{year}-{month}-{day}",
+  "day_group.label": "Today",
+  "day_group.label_2": "Yesterday",
+  "day_group.label_3": "Last 7 Days",
+  "day_group.label_4": "Last 30 Days",
+  "day_group.label_5": "Older",
+  "history_row.chat_action": "Chat actions",
+  "history_row.name": "Rename",
+  "load_session.history_error": "Could not open conversation. {error}",
+  "reload_history.history_load_error": "Could not load history. {error}",
+  "sidebar.translation": "New Translation"
+}

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="800" viewBox="0 0 1200 400">
+  <title>Mumo</title>
+  <desc>Mumo's blue ghost beside the wordmark, with a speech bubble forming the final o.</desc>
+  <rect width="1200" height="400" fill="#EAF1FF"/>
+
+  <g id="ghost" transform="translate(258 199) rotate(10) scale(4.8) translate(-32 -32)">
+    <path fill="#A1BBE9" d="M32 6.5C45.4 6.5 55 17.1 55 30.5V51C55 56.7 48.7 58.7 45.2 54.8L43.3 52.8C41.8 51.2 39.2 51.4 37.8 53.1L36.7 54.5C34.4 57.5 29.6 57.5 27.3 54.5L26.2 53.1C24.8 51.4 22.2 51.2 20.7 52.8L18.8 54.8C15.3 58.7 9 56.7 9 51V30.5C9 17.1 18.6 6.5 32 6.5Z"/>
+    <g fill="#263952">
+      <ellipse cx="27" cy="31" rx="3.2" ry="4.1"/>
+      <ellipse cx="43" cy="31" rx="3.2" ry="4.1"/>
+    </g>
+  </g>
+
+  <g id="wordmark" fill="#21365A" transform="translate(432 122) scale(1.13)">
+    <path id="M" d="M0 134V0H36L72 57 108 0H144V134H108V57L76 106H68L36 57V134Z"/>
+    <path id="u" d="M161 34H195V90Q195 107 211 107C222 107 229 99 229 86V34H263V134H230V121C224 130 214 137 199 137C175 137 161 122 161 96Z"/>
+    <path id="m" d="M280 134V34H313V47C319 38 329 31 343 31C358 31 368 37 374 49C382 38 393 31 408 31C431 31 444 46 444 71V134H410V79Q410 61 396 61Q379 61 379 81V134H345V79Q345 61 331 61Q314 61 314 81V134Z"/>
+    <path id="o" fill-rule="evenodd" d="M515 31C549 31 574 53 574 84S549 137 515 137H511Q493 154 467 157C463 157 462 154 464 151Q475 137 475 123C463 114 456 100 456 84C456 53 481 31 515 31ZM515 59C494 59 482 68 482 84S494 109 515 109 548 100 548 84 536 59 515 59Z"/>
+    <circle cx="497" cy="84" r="6"/>
+    <circle cx="515" cy="84" r="6"/>
+    <circle cx="533" cy="84" r="6"/>
+  </g>
+
+  <path id="voice" fill="none" stroke="#6993DA" stroke-width="10" stroke-linecap="round" d="M363 89l12 -23M382 109l25 -9"/>
+</svg>

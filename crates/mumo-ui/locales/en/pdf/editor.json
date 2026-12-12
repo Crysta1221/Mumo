@@ -1,0 +1,15 @@
+{
+  "ai_suggestion": "AI Suggestion",
+  "alternative_translation": "Alternative",
+  "apply_translation": "Apply translation",
+  "cancel_edit": "Cancel edit",
+  "edit_translation": "Edit translation",
+  "edit_translation_directly": "Edit translation directly",
+  "render_editor.edit": "Close editor panel",
+  "render_editor.label": "Retranslating…",
+  "request_passage.translation": "Translation was empty.",
+  "request_passage.translation_model_select_required": "Please select a translation model.",
+  "request_passage.translation_result": "Result matched the current translation.",
+  "retranslate": "Retranslate",
+  "use_translation": "Use this translation"
+}

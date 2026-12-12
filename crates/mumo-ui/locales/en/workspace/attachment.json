@@ -1,0 +1,20 @@
+{
+  "attach_file": "Attach file",
+  "file_dialog.pdf_image": "PDF & Images",
+  "file_drop_overlay.attachment": "attach",
+  "file_drop_overlay.label": "Drop {label} to {verb}",
+  "files": "files",
+  "from_clipboard_image.clipboard_image_load_error": "Could not read image from clipboard.",
+  "from_clipboard_image.image_select_required": "Please select an image under {} MB.",
+  "from_saved.attachment_file_error": "Could not verify attached file format.",
+  "from_saved.image_error": "Original image data not found.",
+  "from_saved.image_load_error": "Could not load original image. {error}",
+  "from_saved.pdf_load_error": "Could not load original PDF. {error}",
+  "images": "images",
+  "load_path.attachment_file": "Attached file",
+  "load_path.file_attachment_error": "This file format cannot be attached.",
+  "load_path.file_read_size": "File exceeded size limit while reading.",
+  "load_path.file_select_required": "Please select a file under {} MB.",
+  "paste_image.clipboard_image": "No image in clipboard.",
+  "run.pdf_error": "Could not open PDF. {error}"
+}

@@ -1,0 +1,15 @@
+{
+  "model": "Model",
+  "chat": "Chat",
+  "description.model_settings": "Uses the default model when unassigned",
+  "description.translation_model": "Uses the Translate model when unassigned",
+  "models_page.model": "No models available",
+  "models_page.provider_settings": "Configure Providers",
+  "new.model_search": "Search models",
+  "render.model": "No matching models",
+  "role_row.label": "Unassign",
+  "role_row.model": "{} model",
+  "role_row.model_2": "Assigned model is currently unavailable",
+  "unassigned_label.label": "Unassigned",
+  "unassigned_label.translation_model": "Use Translate model"
+}

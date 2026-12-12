@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64 Installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          targets: i686-pc-windows-msvc
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install WiX 4.0.6 and extensions
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 4.0.6
+          wix extension add -g WixToolset.UI.wixext/4.0.6
+          wix extension add -g WixToolset.Bal.wixext/4.0.6
+          wix extension add -g WixToolset.Netfx.wixext/4.0.6
+
+      - name: Verify tag matches workspace version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $expected = "v$version"
+          if ($tag -ne $expected) {
+            throw "Tag '$tag' does not match Cargo.toml workspace version '$expected'."
+          }
+
+      - name: Build Mumo and Windows installer
+        shell: pwsh
+        run: cargo xtask package
+
+      - name: Verify installer outputs
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path installer/output -Filter "Mumo_*_x64-setup.exe"
+          $sha = Get-ChildItem -Path installer/output -Filter "Mumo_*_x64-setup.exe.sha256"
+          if (-not $exe -or -not $sha) {
+            throw "Expected installer and .sha256 checksum under installer/output."
+          }
+          Get-Content $sha.FullName
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mumo-windows-x64-installer
+          path: |
+            installer/output/Mumo_*_x64-setup.exe
+            installer/output/Mumo_*_x64-setup.exe.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            installer/output/Mumo_*_x64-setup.exe
+            installer/output/Mumo_*_x64-setup.exe.sha256

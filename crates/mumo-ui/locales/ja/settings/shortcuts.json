@@ -1,0 +1,15 @@
+{
+  "conversation": "会話・入力",
+  "global_snapshot": "スナップショット（グローバル）",
+  "learn_mode": "学習モード",
+  "mode_switching": "モード切替",
+  "navigation": "ナビゲーション",
+  "new_translation": "新しく翻訳",
+  "newline": "改行",
+  "send": "送信",
+  "talk_mode": "チャットモード",
+  "toggle_sidebar": "サイドバーを開閉",
+  "toggle_snapshot_view": "原文と訳文を切り替え",
+  "translate_mode": "翻訳モード",
+  "translate_region": "範囲を選んで翻訳"
+}

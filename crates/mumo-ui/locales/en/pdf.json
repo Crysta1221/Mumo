@@ -1,0 +1,19 @@
+{
+  "bitmap.done": "Preview cancelled.",
+  "bitmap_image.page_image_disabled": "Invalid page image dimensions.",
+  "compare_translation": "Compare",
+  "export": "Export",
+  "exporting": "Exporting…",
+  "fit_page": "Fit to page",
+  "normal_tool": "Normal tool",
+  "page_list": "Page list",
+  "page_number": "Go to page number",
+  "pan_tool": "Pan tool",
+  "render.accessible_name": "Reset zoom to 100%",
+  "render.export": "Exporting… {done}/{total}",
+  "rendering_page": "Rendering",
+  "translated_document": "Translated Document",
+  "translation_only_view": "Translation only",
+  "zoom_in": "Zoom in",
+  "zoom_out": "Zoom out"
+}

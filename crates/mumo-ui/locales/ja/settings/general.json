@@ -1,0 +1,15 @@
+{
+  "auto_check_updates": "更新を自動で確認",
+  "auto_check_updates_description": "Mumo の起動時に新しいリリースを確認",
+  "auto_copy.description": "翻訳モードで翻訳が完了したらクリップボードへコピー",
+  "auto_copy.label": "翻訳結果を自動でコピー",
+  "enter_behavior.label": "チャットのEnterキーの動作",
+  "enter_behavior.newline": "新しい行",
+  "enter_behavior.newline_hint": "Enterで改行、Ctrl + Enterで送信",
+  "enter_behavior.send": "テキストを送信",
+  "enter_behavior.send_hint": "Enterで送信、Shift + Enterで改行",
+  "minimize_to_tray.description": "アプリを閉じてもタスクに常駐し、いつでも呼び出すことができます。",
+  "minimize_to_tray.label": "ウィンドウを閉じたときにトレイに常駐する",
+  "ui_language.description": "アプリの画面表示に使用する言語を選択します。",
+  "ui_language.label": "表示言語"
+}

@@ -1,0 +1,15 @@
+{
+  "ai_suggestion": "AIの提案",
+  "alternative_translation": "別の訳",
+  "apply_translation": "訳文を確定",
+  "cancel_edit": "編集を取り消す",
+  "edit_translation": "訳文を編集",
+  "edit_translation_directly": "訳文を直接編集",
+  "render_editor.edit": "編集パネルを閉じる",
+  "render_editor.label": "訳し直しています…",
+  "request_passage.translation": "訳文が空でした。",
+  "request_passage.translation_model_select_required": "翻訳モデルを選択してください。",
+  "request_passage.translation_result": "現在の訳文と同じ結果でした。",
+  "retranslate": "訳しなおす",
+  "use_translation": "この訳を使う"
+}

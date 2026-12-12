@@ -1,0 +1,513 @@
+<Window
+    x:Class="Mumo.Setup.InstallerWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="{Binding Text[title]}"
+    Width="600"
+    Height="400"
+    MinHeight="400"
+    MaxHeight="500"
+    AllowsTransparency="True"
+    Background="Transparent"
+    FontFamily="Yu Gothic UI"
+    ResizeMode="NoResize"
+    ShowInTaskbar="True"
+    WindowStartupLocation="CenterScreen"
+    WindowStyle="None">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
+
+        <Style x:Key="WindowButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="42" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="#EAF5FF" />
+            <Setter Property="FontFamily" Value="Segoe UI Symbol" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#35FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#55FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PrimaryButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="170" />
+            <Setter Property="Height" Value="44" />
+            <Setter Property="Foreground" Value="#06172A" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border
+                            x:Name="Root"
+                            CornerRadius="22"
+                            Opacity="{TemplateBinding Opacity}">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Offset="0" Color="#C6D8F5" />
+                                    <GradientStop Offset="1" Color="#A1BBE9" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Border.Effect>
+                                <DropShadowEffect
+                                    BlurRadius="18"
+                                    Color="#8FA9D8"
+                                    Opacity="0.42"
+                                    ShadowDepth="0" />
+                            </Border.Effect>
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.92" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.78" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.42" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="LinkButtonStyle" TargetType="Button">
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="#DDEAF8" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="#A1BBE9" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="TermsCheckBoxStyle" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#E6F0FA" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid Background="Transparent" MinHeight="32">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="18" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border
+                                x:Name="CheckBoxBorder"
+                                Width="18"
+                                Height="18"
+                                Background="#8C071629"
+                                BorderBrush="#91A8C0"
+                                BorderThickness="1"
+                                CornerRadius="4">
+                                <Path
+                                    x:Name="CheckMark"
+                                    Width="11"
+                                    Height="8"
+                                    Data="M 1,4 L 4.5,7 L 10,1"
+                                    SnapsToDevicePixels="True"
+                                    Stroke="#06172A"
+                                    StrokeEndLineCap="Round"
+                                    StrokeLineJoin="Round"
+                                    StrokeStartLineCap="Round"
+                                    StrokeThickness="2"
+                                    Stretch="Fill"
+                                    Visibility="Collapsed" />
+                            </Border>
+
+                            <ContentPresenter
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                RecognizesAccessKey="True" />
+                        </Grid>
+
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#D9E9FF" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#D9E9FF" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="CheckBoxBorder" Property="Background" Value="#A1BBE9" />
+                                <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#A1BBE9" />
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.48" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="InstallPathTextBoxStyle" TargetType="TextBox">
+            <Setter Property="Height" Value="34" />
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="#B90B2239" />
+            <Setter Property="BorderBrush" Value="#4365809A" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="#F4F8FC" />
+            <Setter Property="CaretBrush" Value="#62E7FF" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border
+                            x:Name="TextBoxBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="0">
+                            <ScrollViewer
+                                x:Name="PART_ContentHost"
+                                Margin="10,0"
+                                VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="TextBoxBorder" Property="BorderBrush" Value="#62E7FF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="BrowseButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="88" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Background" Value="#122B43" />
+            <Setter Property="BorderBrush" Value="#55718BA4" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="#F0F6FC" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border
+                            x:Name="BrowseButtonBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="0">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BrowseButtonBorder" Property="Background" Value="#1A3854" />
+                                <Setter TargetName="BrowseButtonBorder" Property="BorderBrush" Value="#62E7FF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BrowseButtonBorder" Property="Background" Value="#0D2236" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="StatusTextStyle" TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Visible" />
+            <Style.Triggers>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <Border
+        Background="#071426"
+        BorderBrush="#334A6285"
+        BorderThickness="1"
+        CornerRadius="12">
+        <Grid ClipToBounds="True">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="400" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Image
+                Grid.RowSpan="2"
+                Width="600"
+                Height="500"
+                VerticalAlignment="Top"
+                Source="/Mumo.Setup;component/Assets/installer-background.png"
+                Stretch="Fill" />
+
+            <Rectangle Grid.RowSpan="2">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Offset="0" Color="#25000000" />
+                        <GradientStop Offset="0.58" Color="#05000000" />
+                        <GradientStop Offset="1" Color="#66000000" />
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+
+            <Grid Grid.Row="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="40" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="54" />
+                    </Grid.RowDefinitions>
+
+                    <Grid
+                        Grid.Row="0"
+                        Background="#18020A17"
+                        MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                        <Grid
+                            Margin="16,0,0,0"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="18" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="7" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Image
+                                Width="18"
+                                Height="18"
+                                SnapsToDevicePixels="True"
+                                Source="/Mumo.Setup;component/Assets/app-128.png" />
+
+                            <TextBlock
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Foreground="#F3F8FF"
+                                LineHeight="18"
+                                LineStackingStrategy="BlockLineHeight"
+                                Text="Mumo" />
+
+                            <TextBlock
+                                Grid.Column="4"
+                                VerticalAlignment="Center"
+                                FontSize="10"
+                                Foreground="#91A8C0"
+                                LineHeight="18"
+                                LineStackingStrategy="BlockLineHeight"
+                                Text="{Binding Text[setup]}" />
+                        </Grid>
+
+                        <Button
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,-1,-1,0"
+                            Click="CloseButton_Click"
+                            Content="✕"
+                            AutomationProperties.Name="{Binding Text[close]}"
+                            IsEnabled="{Binding CanClose}"
+                            Style="{StaticResource WindowButtonStyle}" />
+                    </Grid>
+
+                    <Grid Grid.Row="1">
+                        <StackPanel
+                            Margin="0,42,0,0"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top">
+                            <Border
+                                Width="92"
+                                Height="92"
+                                CornerRadius="24">
+                                <Border.Effect>
+                                    <DropShadowEffect
+                                        BlurRadius="26"
+                                        Color="#A1BBE9"
+                                        Opacity="0.32"
+                                        ShadowDepth="0" />
+                                </Border.Effect>
+                                <Image
+                                    Margin="2"
+                                    Source="/Mumo.Setup;component/Assets/app-128.png"
+                                    Stretch="Uniform" />
+                            </Border>
+
+                            <Grid Margin="0,28,0,0">
+                                <StackPanel Visibility="{Binding ReadyContentVisibility}">
+                                    <Button
+                                        Click="PrimaryAction_Click"
+                                        Content="{Binding PrimaryActionText}"
+                                        IsEnabled="{Binding CanRunPrimaryAction}"
+                                        Style="{StaticResource PrimaryButtonStyle}" />
+
+                                    <TextBlock
+                                        Width="350"
+                                        Margin="0,12,0,0"
+                                        HorizontalAlignment="Center"
+                                        FontSize="11"
+                                        Foreground="#C6D5E6"
+                                        Style="{StaticResource StatusTextStyle}"
+                                        Text="{Binding StatusText}"
+                                        TextAlignment="Center"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <StackPanel Visibility="{Binding BusyContentVisibility}">
+                                    <TextBlock
+                                        Width="380"
+                                        HorizontalAlignment="Center"
+                                        FontSize="14"
+                                        FontWeight="SemiBold"
+                                        Foreground="#EAF5FF"
+                                        Text="{Binding StatusText}"
+                                        TextAlignment="Center"
+                                        TextWrapping="Wrap" />
+
+                                    <ProgressBar
+                                        Width="340"
+                                        Height="8"
+                                        Margin="0,20,0,0"
+                                        Background="#3AFFFFFF"
+                                        BorderThickness="0"
+                                        Foreground="#A1BBE9"
+                                        Maximum="100"
+                                        Value="{Binding Progress, Mode=OneWay}" />
+                                </StackPanel>
+
+                                <StackPanel Visibility="{Binding CompleteContentVisibility}">
+                                    <TextBlock
+                                        Width="380"
+                                        HorizontalAlignment="Center"
+                                        FontSize="17"
+                                        FontWeight="SemiBold"
+                                        Foreground="#F2F8FF"
+                                        Text="{Binding StatusText}"
+                                        TextAlignment="Center"
+                                        TextWrapping="Wrap" />
+
+                                    <Button
+                                        Margin="0,24,0,0"
+                                        Click="PrimaryAction_Click"
+                                        Content="{Binding PrimaryActionText}"
+                                        IsEnabled="{Binding CanRunPrimaryAction}"
+                                        Style="{StaticResource PrimaryButtonStyle}" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Grid.Row="2" Margin="16,0" Visibility="{Binding InstallOptionsVisibility}">
+                        <CheckBox
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            Content="{Binding Text[accept_terms]}"
+                            IsChecked="{Binding TermsAccepted, Mode=TwoWay}"
+                            Style="{StaticResource TermsCheckBoxStyle}" />
+
+                        <Button
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Click="CustomSettingsButton_Click"
+                            Content="{Binding Text[custom]}"
+                            Style="{StaticResource LinkButtonStyle}" />
+                    </Grid>
+                </Grid>
+            </Grid>
+
+            <Border
+                Grid.Row="1"
+                Padding="24,12"
+                Background="Transparent"
+                BorderThickness="0"
+                Visibility="{Binding CustomSettingsVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock
+                        FontSize="11"
+                        FontWeight="SemiBold"
+                        Foreground="#F2F7FC"
+                        Text="{Binding Text[folder]}" />
+
+                    <Grid Grid.Row="1" Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="88" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBox
+                            Text="{Binding InstallFolder, UpdateSourceTrigger=PropertyChanged}"
+                            Style="{StaticResource InstallPathTextBoxStyle}" />
+
+                        <Button
+                            Grid.Column="2"
+                            Click="BrowseButton_Click"
+                            Style="{StaticResource BrowseButtonStyle}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path
+                                    Width="13"
+                                    Height="11"
+                                    Margin="0,0,7,0"
+                                    Data="M 1,3 L 5,3 L 6.5,5 L 12,5 L 12,10 L 1,10 Z"
+                                    SnapsToDevicePixels="True"
+                                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                    StrokeLineJoin="Round"
+                                    StrokeThickness="1.2"
+                                    Stretch="Fill" />
+                                <TextBlock Text="{Binding Text[browse]}" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

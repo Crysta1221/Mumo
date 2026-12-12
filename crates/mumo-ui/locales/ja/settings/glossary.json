@@ -1,0 +1,19 @@
+{
+  "add_term": "用語を追加",
+  "begin_glossary.placeholder": "原語・訳語で絞り込む",
+  "delete_all": "すべて削除",
+  "edit_glossary.label": "原語",
+  "edit_glossary.label_2": "訳語",
+  "edit_glossary.label_3": "メモ",
+  "glossary_form.label": "メモ（任意）",
+  "glossary_page.label": "別の言葉で絞り込んでください。",
+  "glossary_page.term": "登録用語（{}）",
+  "glossary_page.term_add": "用語が登録されていません。「用語を追加」ボタンから追加してください。",
+  "glossary_page.term_error": "一致する用語が見つかりません",
+  "glossary_page.term_item_delete": "用語集の項目をすべて削除しますか？",
+  "glossary_page.translation_chat_settings_term": "翻訳とチャットの設定で「用語集を使う」がオンのとき、訳語として使われます。",
+  "glossary_row.term_delete": "この用語を削除しますか？",
+  "save_glossary.input_required": "原語を入力してください。",
+  "save_glossary.input_required_2": "訳語を入力してください。",
+  "save_glossary.label": "同じ原語が登録されています。"
+}

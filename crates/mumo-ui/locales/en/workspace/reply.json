@@ -1,0 +1,11 @@
+{
+  "card_action.label": "Give me the next question",
+  "finish_reply_save.history_save_error": "Could not save history. {error}",
+  "make_quiz_input.input": "Enter your answer",
+  "open_document_modal.pdf_error": "Original PDF not found.",
+  "open_document_modal.pdf_error_2": "Could not open PDF. {e}",
+  "open_document_modal.pdf_load_error": "Could not load original PDF. {e}",
+  "open_document_modal.pdf_translation_load_error": "Could not load PDF translation data.",
+  "translated_document": "Translated Document",
+  "verify_back.translation_model_back_translation": "No model was recorded for this translation. Retranslate to run back-translation."
+}

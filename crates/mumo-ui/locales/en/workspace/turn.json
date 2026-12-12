@@ -1,0 +1,5 @@
+{
+  "new_conversation": "New Conversation",
+  "retry_message.retry_model_select_required": "Please select a model to retry.",
+  "start_turn.history_save_error": "Could not save history. {error}"
+}

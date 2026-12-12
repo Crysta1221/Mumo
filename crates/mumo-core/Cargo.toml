@@ -1,0 +1,74 @@
+[package]
+name = "mumo-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+directories = "6"
+fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hayro = "0.9"
+icu_segmenter = "2.4"
+keyring = "4.2.0"
+krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
+lopdf = { version = "0.47", default-features = false }
+open.workspace = true
+percent-encoding = "2"
+pulldown-cmark = { version = "0.13", default-features = false }
+rayon = "1.12"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "http2", "system-proxy"] }
+rustybuzz = "0.20"
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tempfile = "3"
+tokio.workspace = true
+tokio-util.workspace = true
+ttf-parser = { workspace = true, features = ["default"] }
+unicode-normalization = "0.1"
+unicode-segmentation.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+whatlang = "0.18"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(windows)'.dependencies]
+mumo-tts-com = { path = "../mumo-tts-com" }
+rodio = { version = "0.23", default-features = false, features = ["playback", "hound"] }
+rten = "0.28"
+rten-tensor = "0.28"
+windows-numerics = "0.3"
+windows = { workspace = true, features = [
+    "Foundation_Collections",
+    "Media_Core",
+    "Media_SpeechSynthesis",
+    "Storage_Streams",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Speech",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+fontdb = { version = "0.24", default-features = false, features = ["fontconfig"] }

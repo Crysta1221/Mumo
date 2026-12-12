@@ -1,0 +1,16 @@
+[package]
+name = "mumo-tts-com"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+serde.workspace = true
+serde_json.workspace = true
+windows = { workspace = true, features = [
+  "Win32_Globalization",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Registry",
+  "Win32_System_Variant",
+] }
