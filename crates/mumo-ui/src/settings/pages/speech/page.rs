@@ -9,6 +9,7 @@ impl SettingsView {
     ) -> AnyElement {
         if self.speech_state.is_none() {
             self.speech_state = Some(SpeechState::new(window, cx));
+            self.refresh_os_voices(false, cx);
         }
 
         let p = self.palette;
@@ -224,7 +225,7 @@ impl SettingsView {
         let lang_heading = section_heading()
             .child(row_copy(
                 ui_text!("settings.speech.speech_page.language_voice"),
-                None,
+                Some(ui_text!("settings.speech.speech_page.language_voice_desc")),
                 &p,
             ))
             .child(
@@ -281,7 +282,14 @@ impl SettingsView {
             let status = ctrl_read.status(&slot_id);
             let busy = status.is_some_and(SpeechPlaybackState::is_busy);
 
-            let os_voices = voices_for_lang(ctrl_read.system_voices(), code);
+            let effective_os_voices: &[Voice] = match &st.os_voices {
+                OsVoicesStatus::Loaded(voices) => voices.as_slice(),
+                OsVoicesStatus::Loading => ctrl_read.system_voices(),
+                OsVoicesStatus::Failed => &[],
+            };
+            let os_voices = voices_for_lang(effective_os_voices, code);
+            let os_availability =
+                classify_os_voice_availability(&st.os_voices, ctrl_read.system_voices(), code);
             let sample_preset = sample_text(code);
             let test_text = if !sample_preset.is_empty() {
                 sample_preset.to_owned()
@@ -299,7 +307,7 @@ impl SettingsView {
                             .is_some_and(|v| !v.trim().is_empty())
                         || engine_controls
                 }
-                None => !os_voices.is_empty(),
+                None => os_availability == VoiceAvailability::Available,
             };
             let can_test = busy || (!test_text.trim().is_empty() && has_usable_route);
             let code_play = code.clone();
@@ -328,6 +336,7 @@ impl SettingsView {
                         )
                         .size(SelectSize::Sm)
                         .w_full(true)
+                        .disabled(busy)
                         .accessibility_label(ui_fmt!("settings.speech.speech_page.accessible_name",
                             lang_name = lang_name
                         ))
@@ -341,8 +350,57 @@ impl SettingsView {
             }
 
             if active_conn.is_none() {
-                let voice_control = if os_voices.is_empty() {
-                    div()
+                let voice_control = match os_availability {
+                    VoiceAvailability::Loading => div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .h(px(32.))
+                        .rounded_full()
+                        .border_1()
+                        .border_dashed()
+                        .border_color(crate::motion::rgba_alpha(p.foreground, 0.25))
+                        .px(px(12.))
+                        .text_size(px(12.))
+                        .text_color(rgb(p.muted_foreground.rgb()))
+                        .child(
+                            div()
+                                .truncate()
+                                .child(ui_text!("settings.speech.speech_page.os_voice_loading")),
+                        )
+                        .into_any_element(),
+                    VoiceAvailability::FetchFailed => div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .h(px(32.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(crate::motion::rgba_alpha(p.destructive, 0.45))
+                        .px(px(12.))
+                        .text_size(px(12.))
+                        .text_color(rgb(p.destructive.rgb()))
+                        .child(
+                            div()
+                                .truncate()
+                                .child(ui_text!("settings.speech.speech_page.os_voice_error")),
+                        )
+                        .child(
+                            mumo_button(
+                                ("speech-os-retry", index),
+                                ButtonVariant::Ghost,
+                                ButtonSize::Xs,
+                                &p,
+                            )
+                            .child(ui_text!("settings.speech.speech_page.os_voice_retry"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.refresh_os_voices(true, cx);
+                            })),
+                        )
+                        .into_any_element(),
+                    VoiceAvailability::NotInstalled => div()
                         .flex()
                         .items_center()
                         .justify_between()
@@ -366,35 +424,37 @@ impl SettingsView {
                                 .text_color(rgb(p.status.warn.color.rgb()))
                                 .child(icon(I::Warning, 16.)),
                         )
-                        .into_any_element()
-                } else {
-                    let default_voice = SelectOption::new(
-                        "__os_default__",
-                        ui_text!("settings.speech.speech_page.label"),
-                    );
-                    let selected = os_voices_map
-                        .get(code)
-                        .filter(|id| os_voices.iter().any(|voice| &voice.id == *id))
-                        .map_or(default_voice.value.as_str(), String::as_str)
-                        .to_owned();
-                    let options = std::iter::once(default_voice)
-                        .chain(
-                            os_voices
-                                .iter()
-                                .map(|voice| SelectOption::new(&voice.id, &voice.label)),
-                        )
-                        .collect();
-                    let code_voice = code.clone();
-                    mumo_select(("speech-os-voice", index), options, selected, &p, scheme)
-                        .size(SelectSize::Sm)
-                        .w_full(true)
-                        .accessibility_label(ui_fmt!("settings.speech.speech_page.voice_3",
-                            lang_name = lang_name
-                        ))
-                        .on_change(cx.listener(move |this, id: &String, _, cx| {
-                            this.speech_set_row_voice(&code_voice, id, cx);
-                        }))
-                        .into_any_element()
+                        .into_any_element(),
+                    VoiceAvailability::Available => {
+                        let default_voice = SelectOption::new(
+                            "__os_default__",
+                            ui_text!("settings.speech.speech_page.label"),
+                        );
+                        let selected = os_voices_map
+                            .get(code)
+                            .filter(|id| os_voices.iter().any(|voice| &voice.id == *id))
+                            .map_or(default_voice.value.as_str(), String::as_str)
+                            .to_owned();
+                        let options = std::iter::once(default_voice)
+                            .chain(
+                                os_voices
+                                    .iter()
+                                    .map(|voice| SelectOption::new(&voice.id, &voice.label)),
+                            )
+                            .collect();
+                        let code_voice = code.clone();
+                        mumo_select(("speech-os-voice", index), options, selected, &p, scheme)
+                            .size(SelectSize::Sm)
+                            .w_full(true)
+                            .accessibility_label(ui_fmt!(
+                                "settings.speech.speech_page.voice_3",
+                                lang_name = lang_name
+                            ))
+                            .on_change(cx.listener(move |this, id: &String, _, cx| {
+                                this.speech_set_row_voice(&code_voice, id, cx);
+                            }))
+                            .into_any_element()
+                    }
                 };
                 choices = choices.child(voice_select_slot().child(voice_control));
             }
@@ -507,6 +567,10 @@ impl SettingsView {
                     );
                 }
                 let loading = ctrl_read.is_loading_voices(&conn.id);
+                let fetch_error = ctrl_read.voice_error(&conn.id);
+                let cached = ctrl_read.cached_voices(&conn.id);
+                let availability =
+                    classify_connection_voice_availability(loading, fetch_error, cached, code);
                 let conn_fetch = conn.clone();
                 let ctrl_fetch = speech_ctrl.clone();
                 voice_row = voice_row.child(
@@ -518,7 +582,7 @@ impl SettingsView {
                     )
                     .child(if loading {
                         ui_text!("settings.speech.speech_page.label_6")
-                    } else if ctrl_read.voice_error(&conn.id).is_some() {
+                    } else if fetch_error.is_some() {
                         ui_text!("settings.speech.speech_page.voice_4")
                     } else {
                         ui_text!("settings.speech.speech_page.voice_5")
@@ -529,6 +593,21 @@ impl SettingsView {
                     }),
                 );
                 controls_col = controls_col.child(voice_row);
+                if availability == VoiceAvailability::FetchFailed {
+                    controls_col = controls_col.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(p.destructive.rgb()))
+                            .child(ui_text!("settings.speech.speech_page.voice_fetch_error")),
+                    );
+                } else if cached.is_some() && availability == VoiceAvailability::NotInstalled {
+                    controls_col = controls_col.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(p.muted_foreground.rgb()))
+                            .child(ui_text!("settings.speech.speech_page.voice_none_for_lang")),
+                    );
+                }
             } else if engine_controls {
                 controls_col = controls_col.child(
                     div()

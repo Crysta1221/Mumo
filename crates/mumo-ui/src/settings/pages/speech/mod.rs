@@ -15,7 +15,8 @@ use mumo_core::{
     language::{LANGUAGES, find_language},
     storage::SettingsFile,
     tts::{
-        self, Voice, tts_detect_executable, tts_has_key, tts_store_key, tts_validate_executable,
+        self, Connection, Engine, Voice, tts_detect_executable, tts_has_key, tts_list_voices,
+        tts_store_key, tts_validate_executable,
     },
 };
 use serde_json::Value;
@@ -182,12 +183,72 @@ pub(in crate::settings) struct SpeechConnectionEditor {
     pub(in crate::settings) scroll: ScrollHandle,
 }
 
+pub(in crate::settings) enum OsVoicesStatus {
+    Loading,
+    Loaded(Vec<Voice>),
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::settings) enum VoiceAvailability {
+    Loading,
+    FetchFailed,
+    NotInstalled,
+    Available,
+}
+
+pub(in crate::settings) fn classify_os_voice_availability(
+    status: &OsVoicesStatus,
+    fallback_system_voices: &[Voice],
+    lang_code: &str,
+) -> VoiceAvailability {
+    match status {
+        OsVoicesStatus::Loading => {
+            if !voices_for_lang(fallback_system_voices, lang_code).is_empty() {
+                VoiceAvailability::Available
+            } else {
+                VoiceAvailability::Loading
+            }
+        }
+        OsVoicesStatus::Failed => VoiceAvailability::FetchFailed,
+        OsVoicesStatus::Loaded(voices) => {
+            if voices_for_lang(voices, lang_code).is_empty() {
+                VoiceAvailability::NotInstalled
+            } else {
+                VoiceAvailability::Available
+            }
+        }
+    }
+}
+
+pub(in crate::settings) fn classify_connection_voice_availability(
+    loading: bool,
+    fetch_error: Option<&str>,
+    cached_voices: Option<&[Voice]>,
+    lang_code: &str,
+) -> VoiceAvailability {
+    if loading {
+        VoiceAvailability::Loading
+    } else if fetch_error.is_some() {
+        VoiceAvailability::FetchFailed
+    } else if let Some(voices) = cached_voices {
+        if voices_for_lang(voices, lang_code).is_empty() {
+            VoiceAvailability::NotInstalled
+        } else {
+            VoiceAvailability::Available
+        }
+    } else {
+        VoiceAvailability::NotInstalled
+    }
+}
+
 pub(in crate::settings) struct SpeechState {
     pub(in crate::settings) add_conn_list: Entity<ListPopoverList>,
     pub(in crate::settings) add_lang_list: Entity<ListPopoverList>,
     pub(in crate::settings) row_voice_lists: HashMap<String, Entity<ListPopoverList>>,
     pub(in crate::settings) manual_voice_inputs: HashMap<String, Entity<InputState>>,
     pub(in crate::settings) sample_inputs: HashMap<String, Entity<InputState>>,
+    pub(in crate::settings) os_voices: OsVoicesStatus,
     pub(in crate::settings) editor: Option<SpeechConnectionEditor>,
     _subs: Vec<Subscription>,
 }
@@ -225,6 +286,7 @@ impl SpeechState {
             row_voice_lists: HashMap::new(),
             manual_voice_inputs: HashMap::new(),
             sample_inputs: HashMap::new(),
+            os_voices: OsVoicesStatus::Loading,
             editor: None,
             _subs: subs,
         }
@@ -438,6 +500,48 @@ impl SettingsView {
         );
     }
 
+    pub(in crate::settings) fn refresh_os_voices(&mut self, notify_error: bool, cx: &mut Context<Self>) {
+        if let Some(st) = &mut self.speech_state {
+            st.os_voices = OsVoicesStatus::Loading;
+        }
+        if let Some(ctrl) = &self.speech {
+            ctrl.update(cx, |c, cx| c.load_system_voices(cx));
+        }
+        cx.notify();
+
+        let connection = Connection {
+            id: "system".into(),
+            name: ui_text!("speech_controller.load_system_voices.voice").into(),
+            kind: Engine::System,
+            url: None,
+            model: None,
+            executable: None,
+        };
+        let task = self
+            .runtime
+            .spawn(async move { tts_list_voices(connection).await });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(st) = &mut this.speech_state {
+                    match result {
+                        Ok(voices) => {
+                            st.os_voices = OsVoicesStatus::Loaded(voices);
+                        }
+                        Err(err) => {
+                            st.os_voices = OsVoicesStatus::Failed;
+                            if notify_error {
+                                this.error(err, cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::settings) fn speech_remove_language(
         &mut self,
         code: &str,
@@ -457,6 +561,71 @@ impl SettingsView {
                     .insert("ttsLanguages".into(), Value::Array(extra));
             },
             cx,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn voice(id: &str, lang: &str) -> Voice {
+        Voice {
+            id: id.into(),
+            label: id.into(),
+            language: Some(lang.into()),
+        }
+    }
+
+    #[test]
+    fn speech_distinguishes_os_voice_fetch_error_from_not_installed() {
+        let failed = OsVoicesStatus::Failed;
+        assert_eq!(
+            classify_os_voice_availability(&failed, &[], "ja"),
+            VoiceAvailability::FetchFailed
+        );
+
+        let loaded_only_en = OsVoicesStatus::Loaded(vec![voice("en-1", "en-US")]);
+        assert_eq!(
+            classify_os_voice_availability(&loaded_only_en, &[], "ja"),
+            VoiceAvailability::NotInstalled
+        );
+        assert_eq!(
+            classify_os_voice_availability(&loaded_only_en, &[], "en"),
+            VoiceAvailability::Available
+        );
+
+        let loading = OsVoicesStatus::Loading;
+        assert_eq!(
+            classify_os_voice_availability(&loading, &[], "ja"),
+            VoiceAvailability::Loading
+        );
+        // Existing controller voices allow immediate OS voice audition while refreshing.
+        let cached = vec![voice("ja-1", "ja-JP")];
+        assert_eq!(
+            classify_os_voice_availability(&loading, &cached, "ja"),
+            VoiceAvailability::Available
+        );
+    }
+
+    #[test]
+    fn speech_distinguishes_remote_voice_fetch_error_from_not_installed() {
+        assert_eq!(
+            classify_connection_voice_availability(true, None, None, "ja"),
+            VoiceAvailability::Loading
+        );
+        assert_eq!(
+            classify_connection_voice_availability(false, Some("connection refused"), None, "ja"),
+            VoiceAvailability::FetchFailed
+        );
+        let en_only = vec![voice("en-1", "en-US")];
+        assert_eq!(
+            classify_connection_voice_availability(false, None, Some(&en_only), "ja"),
+            VoiceAvailability::NotInstalled
+        );
+        assert_eq!(
+            classify_connection_voice_availability(false, None, Some(&en_only), "en"),
+            VoiceAvailability::Available
         );
     }
 }

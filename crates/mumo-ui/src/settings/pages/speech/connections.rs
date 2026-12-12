@@ -2,6 +2,19 @@ use crate::components::dialog::confirm_delete_dialog;
 
 use super::*;
 
+impl SpeechConnectionEditor {
+    fn set_inputs_disabled(&self, disabled: bool, cx: &mut Context<SettingsView>) {
+        self.name_input
+            .update(cx, |input, cx| input.set_disabled(disabled, cx));
+        self.url_input
+            .update(cx, |input, cx| input.set_disabled(disabled, cx));
+        self.model_input
+            .update(cx, |input, cx| input.set_disabled(disabled, cx));
+        self.key_input
+            .update(cx, |input, cx| input.set_disabled(disabled, cx));
+    }
+}
+
 impl SettingsView {
     pub(in crate::settings) fn speech_pick_preset(
         &mut self,
@@ -140,10 +153,20 @@ impl SettingsView {
         let Some(editor) = &st.editor else {
             return;
         };
+        if editor.saving {
+            return;
+        }
         let kind_str = editor.initial.kind.clone();
         let Ok(kind) = serde_json::from_value::<tts::Engine>(Value::String(kind_str)) else {
             return;
         };
+        if let Some(st) = &mut self.speech_state
+            && let Some(ed) = &mut st.editor
+        {
+            ed.saving = true;
+            ed.set_inputs_disabled(true, cx);
+        }
+        cx.notify();
         let task = self.runtime.spawn_blocking(move || {
             let file = rfd::FileDialog::new()
                 .add_filter(
@@ -154,11 +177,14 @@ impl SettingsView {
             Some(tts_validate_executable(kind, file).map(|p| p.to_string_lossy().into_owned()))
         });
         cx.spawn(async move |weak, cx| {
-            if let Ok(Some(outcome)) = task.await {
-                let _ = weak.update(cx, |this, cx| {
-                    if let Some(st) = &mut this.speech_state
-                        && let Some(editor) = &mut st.editor
-                    {
+            let outcome = task.await.ok().flatten();
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(st) = &mut this.speech_state
+                    && let Some(editor) = &mut st.editor
+                {
+                    editor.saving = false;
+                    editor.set_inputs_disabled(false, cx);
+                    if let Some(outcome) = outcome {
                         match outcome {
                             Ok(path) => {
                                 let same_as_detected =
@@ -171,15 +197,19 @@ impl SettingsView {
                             }
                             Err(err) => this.error(err, cx),
                         }
-                        cx.notify();
                     }
-                });
-            }
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
 
-    pub(in crate::settings) fn save_speech_editor(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::settings) fn save_speech_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(meta) = self.speech_state.as_ref().and_then(|st| {
             let ed = st.editor.as_ref()?;
             self.speech
@@ -192,6 +222,10 @@ impl SettingsView {
         let (
             initial,
             existing,
+            name_input,
+            url_input,
+            model_input,
+            key_input,
             clean_name,
             clean_url,
             clean_model,
@@ -209,6 +243,10 @@ impl SettingsView {
             (
                 ed.initial.clone(),
                 ed.existing,
+                ed.name_input.clone(),
+                ed.url_input.clone(),
+                ed.model_input.clone(),
+                ed.key_input.clone(),
                 ed.name_input.read(cx).value().trim().to_owned(),
                 ed.url_input.read(cx).value().trim().to_owned(),
                 ed.model_input.read(cx).value().trim().to_owned(),
@@ -220,7 +258,14 @@ impl SettingsView {
             )
         };
 
-        let set_err = |this: &mut Self, msg: &str, cx: &mut Context<Self>| {
+        let set_err = |this: &mut Self,
+                       msg: &str,
+                       focus_field: Option<Entity<InputState>>,
+                       window: &mut Window,
+                       cx: &mut Context<Self>| {
+            if let Some(field) = focus_field {
+                field.focus_handle(cx).focus(window, cx);
+            }
             this.error(msg, cx);
         };
 
@@ -228,6 +273,8 @@ impl SettingsView {
             set_err(
                 self,
                 ui_text!("settings.speech.save_speech_editor.connection_input_required"),
+                Some(name_input),
+                window,
                 cx,
             );
             return;
@@ -240,13 +287,15 @@ impl SettingsView {
                 "local-http" => ui_text!("settings.speech.save_speech_editor.http_input_required"),
                 _ => ui_text!("settings.speech.save_speech_editor.http_url_input_required"),
             };
-            set_err(self, msg, cx);
+            set_err(self, msg, Some(url_input), window, cx);
             return;
         }
         if meta.api_key_required.is_some() && clean_model.is_empty() {
             set_err(
                 self,
                 ui_text!("settings.speech.save_speech_editor.model_input_required"),
+                Some(model_input),
+                window,
                 cx,
             );
             return;
@@ -258,6 +307,8 @@ impl SettingsView {
                 meta.api_key_missing_message.as_deref().unwrap_or(ui_text!(
                     "settings.speech.save_speech_editor.api_key_input_required"
                 )),
+                Some(key_input),
+                window,
                 cx,
             );
             return;
@@ -266,6 +317,8 @@ impl SettingsView {
             set_err(
                 self,
                 ui_text!("settings.speech.save_speech_editor.file_select_required"),
+                None,
+                window,
                 cx,
             );
             return;
@@ -287,6 +340,7 @@ impl SettingsView {
             && let Some(ed) = &mut st.editor
         {
             ed.saving = true;
+            ed.set_inputs_disabled(true, cx);
         }
         cx.notify();
 
@@ -309,7 +363,7 @@ impl SettingsView {
                     if let Some(ctrl) = &this.speech {
                         ctrl.update(cx, |c, _| c.invalidate_voices(&id));
                     }
-                    this.change(
+                    let wrote = this.change(
                         SettingsChange::Speech,
                         |settings| {
                             let mut conns = load_connections(settings);
@@ -326,13 +380,20 @@ impl SettingsView {
                         },
                         cx,
                     );
-                    if let Some(st) = &mut this.speech_state {
-                        st.editor = None;
+                    if wrote {
+                        if let Some(st) = &mut this.speech_state {
+                            st.editor = None;
+                        }
+                        this.status(
+                            ui_text!("settings.speech.save_speech_editor.speech_connection_save_done"),
+                            cx,
+                        );
+                    } else if let Some(st) = &mut this.speech_state
+                        && let Some(ed) = &mut st.editor
+                    {
+                        ed.saving = false;
+                        ed.set_inputs_disabled(false, cx);
                     }
-                    this.status(
-                        ui_text!("settings.speech.save_speech_editor.speech_connection_save_done"),
-                        cx,
-                    );
                     cx.notify();
                 }
                 Err(err) => {
@@ -340,6 +401,7 @@ impl SettingsView {
                         && let Some(ed) = &mut st.editor
                     {
                         ed.saving = false;
+                        ed.set_inputs_disabled(false, cx);
                     }
                     this.error(err, cx);
                 }
@@ -365,6 +427,7 @@ impl SettingsView {
             && let Some(ed) = &mut st.editor
         {
             ed.saving = true;
+            ed.set_inputs_disabled(true, cx);
         }
         let id_clone = id.clone();
         let task = self.runtime.spawn_blocking(move || {
@@ -380,7 +443,7 @@ impl SettingsView {
                     if let Some(ctrl) = &this.speech {
                         ctrl.update(cx, |c, _| c.invalidate_voices(&id));
                     }
-                    this.change(
+                    let wrote = this.change(
                         SettingsChange::Speech,
                         |settings| {
                             let conns: Vec<Value> = load_connections(settings)
@@ -401,15 +464,23 @@ impl SettingsView {
                         },
                         cx,
                     );
-                    if let Some(st) = &mut this.speech_state {
-                        st.editor = None;
+                    if wrote {
+                        if let Some(st) = &mut this.speech_state {
+                            st.editor = None;
+                        }
+                        this.status(
+                            ui_fmt!("settings.speech.delete_speech_editor.delete_done",
+                                name = name
+                            ),
+                            cx,
+                        );
+                    } else if let Some(st) = &mut this.speech_state
+                        && let Some(ed) = &mut st.editor
+                    {
+                        ed.saving = false;
+                        ed.confirm_delete = false;
+                        ed.set_inputs_disabled(false, cx);
                     }
-                    this.status(
-                        ui_fmt!("settings.speech.delete_speech_editor.delete_done",
-                            name = name
-                        ),
-                        cx,
-                    );
                     cx.notify();
                 }
                 Err(err) => {
@@ -418,6 +489,7 @@ impl SettingsView {
                     {
                         ed.saving = false;
                         ed.confirm_delete = false;
+                        ed.set_inputs_disabled(false, cx);
                     }
                     this.error(err, cx);
                 }
@@ -599,6 +671,7 @@ impl SettingsView {
                                                 ButtonSize::Xs,
                                                 &p,
                                             )
+                                            .disabled(busy)
                                             .child(ui_text!("settings.speech.speech_editor_subpage.save_key_delete"))
                                             .on_click(
                                                 cx.listener(|this, _, _, cx| {
@@ -705,7 +778,7 @@ impl SettingsView {
                 } else {
                     ui_text!("common.save")
                 })
-                .on_click(cx.listener(|this, _, _, cx| this.save_speech_editor(cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.save_speech_editor(window, cx))),
             )
             .into_any_element();
 
