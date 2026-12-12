@@ -189,6 +189,7 @@ mod imp {
     });
     static THREAD: Mutex<Option<HotkeyThread>> = Mutex::new(None);
     static HOTKEY_HWND: AtomicIsize = AtomicIsize::new(0);
+    static FAILED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     pub(crate) fn hwnd_raw() -> isize {
         HOTKEY_HWND.load(Ordering::Relaxed)
@@ -196,29 +197,39 @@ mod imp {
 
     fn apply_hotkeys(hwnd: HWND) {
         let desired = DESIRED.lock().expect("hotkey desired lock").clone();
+        let mut failed = Vec::new();
         unsafe {
             let _ = UnregisterHotKey(Some(hwnd), HK_CAPTURE);
             let _ = UnregisterHotKey(Some(hwnd), HK_PEEK);
-            if !desired.enabled || desired.recording {
+            if desired.recording {
                 return;
             }
-            if let Some(spec) = parse_hotkey(&desired.capture) {
-                let _ = RegisterHotKey(
-                    Some(hwnd),
-                    HK_CAPTURE,
-                    HOT_KEY_MODIFIERS(spec.mods) | MOD_NOREPEAT,
-                    spec.vk,
-                );
-            }
-            if let Some(spec) = parse_hotkey(&desired.peek) {
-                let _ = RegisterHotKey(
-                    Some(hwnd),
-                    HK_PEEK,
-                    HOT_KEY_MODIFIERS(spec.mods) | MOD_NOREPEAT,
-                    spec.vk,
-                );
+            if desired.enabled {
+                for (id, key) in [(HK_CAPTURE, desired.capture), (HK_PEEK, desired.peek)] {
+                    if !parse_hotkey(&key).is_some_and(|spec| {
+                        RegisterHotKey(
+                            Some(hwnd),
+                            id,
+                            HOT_KEY_MODIFIERS(spec.mods) | MOD_NOREPEAT,
+                            spec.vk,
+                        )
+                        .is_ok()
+                    }) {
+                        failed.push(key);
+                    }
+                }
             }
         }
+        let mut previous = FAILED.lock().expect("hotkey failures lock");
+        if !failed.is_empty()
+            && failed != *previous
+            && let Some(app) = super::super::ACTIVE.get()
+        {
+            let _ = app.send(super::super::UiEvent::ShortcutUnavailable(
+                failed.join(", "),
+            ));
+        }
+        *previous = failed;
     }
 
     fn apply_esc(hwnd: HWND) {

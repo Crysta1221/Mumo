@@ -1,4 +1,4 @@
-use crate::settings::{SettingsChange, SettingsView, flag, format_bytes, parts};
+use crate::settings::{SettingsChange, SettingsSection, SettingsView, flag, format_bytes, parts};
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, flag_image, icon, icon_weighted, spinning_svg},
     components::{
@@ -64,7 +64,7 @@ enum DownloadDialogPhase {
         cancelling: bool,
     },
     Complete,
-    Error(String),
+    Error,
 }
 
 impl SettingsView {
@@ -76,12 +76,14 @@ impl SettingsView {
             .runtime
             .spawn(async move { models::snapshot_ocr_status(&snapshot).await });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(status)) = task.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.ocr = Some(status);
-                    cx.notify();
-                });
-            }
+            let result = task.await.unwrap_or_else(|error| Err(error.to_string()));
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(status) => this.ocr = Some(status),
+                    Err(error) => this.error(error, cx),
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -150,9 +152,7 @@ impl SettingsView {
         }
         self.snapshot_ui.dialog = Some(DownloadDialog {
             pack_id,
-            title: ui_fmt!("settings.snapshot.dialog.title_download",
-                label = label
-            ),
+            title: ui_fmt!("settings.snapshot.dialog.title_download", label = label),
             auto_enable: false,
             started_from_toggle: false,
             phase: DownloadDialogPhase::Confirm,
@@ -191,9 +191,9 @@ impl SettingsView {
 
         let (sender, mut progress) = tokio::sync::mpsc::unbounded_channel::<OcrDownloadProgress>();
         let pack_owned = pack_id.to_owned();
-        let task = self
-            .runtime
-            .spawn(async move { models::snapshot_ocr_install(&snapshot, pack_owned, id, sender).await });
+        let task = self.runtime.spawn(async move {
+            models::snapshot_ocr_install(&snapshot, pack_owned, id, sender).await
+        });
         cx.spawn(async move |this, cx| {
             while let Some(update) = progress.recv().await {
                 let _ = this.update(cx, |this, cx| {
@@ -258,17 +258,19 @@ impl SettingsView {
                     Ok(Err(error)) => {
                         this.snapshot_ui.pending_enable_base = false;
                         this.snapshot_ui.pending_enable_inpaint = false;
+                        this.error(error, cx);
                         if let Some(dialog) = &mut this.snapshot_ui.dialog {
                             dialog.auto_enable = false;
-                            dialog.phase = DownloadDialogPhase::Error(error);
+                            dialog.phase = DownloadDialogPhase::Error;
                         }
                     }
                     Err(error) => {
                         this.snapshot_ui.pending_enable_base = false;
                         this.snapshot_ui.pending_enable_inpaint = false;
+                        this.error(error.to_string(), cx);
                         if let Some(dialog) = &mut this.snapshot_ui.dialog {
                             dialog.auto_enable = false;
-                            dialog.phase = DownloadDialogPhase::Error(error.to_string());
+                            dialog.phase = DownloadDialogPhase::Error;
                         }
                     }
                 }
@@ -324,7 +326,8 @@ impl SettingsView {
                             );
                         }
                         this.status(
-                            ui_fmt!("settings.snapshot.remove_ocr.model_delete_done",
+                            ui_fmt!(
+                                "settings.snapshot.remove_ocr.model_delete_done",
                                 label = label
                             ),
                             cx,
@@ -359,6 +362,29 @@ impl SettingsView {
             .is_some_and(|status| status.base_installed);
         let available = cfg!(windows) && self.snapshot.is_some();
         let locked = self.snapshot_ui.is_locked();
+        let has_translation_model = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.has_translation_model());
+        let readiness_notice = if available && self.ocr.is_some() {
+            match (base_installed, has_translation_model) {
+                (true, true) => None,
+                (false, true) => Some((
+                    ui_text!("settings.snapshot.snapshot_page.readiness_missing_ocr"),
+                    false,
+                )),
+                (true, false) => Some((
+                    ui_text!("settings.snapshot.snapshot_page.readiness_missing_model"),
+                    true,
+                )),
+                (false, false) => Some((
+                    ui_text!("settings.snapshot.snapshot_page.readiness_missing_both"),
+                    true,
+                )),
+            }
+        } else {
+            None
+        };
 
         let toggles = parts::group_surface(&p)
             .opacity(if available { 1.0 } else { 0.55 })
@@ -429,7 +455,11 @@ impl SettingsView {
                     )
                     .child(parts::row_copy(
                         ui_text!("settings.snapshot.snapshot_page.inpaint_enabled"),
-                        Some(ui_text!("settings.snapshot.snapshot_page.inpaint_desc")),
+                        Some(&format!(
+                            "{} {}",
+                            ui_text!("settings.snapshot.snapshot_page.inpaint_desc"),
+                            ui_text!("settings.snapshot.snapshot_page.inpaint_optional")
+                        )),
                         &p,
                     ))
                     .child(
@@ -539,7 +569,9 @@ impl SettingsView {
                                     .text_size(px(12.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(p.muted_foreground.rgb()))
-                                    .child(ui_text!("settings.snapshot.snapshot_page.add_language")),
+                                    .child(ui_text!(
+                                        "settings.snapshot.snapshot_page.add_language"
+                                    )),
                             )
                             .children(status.packs.iter().enumerate().map(|(index, pack)| {
                                 self.ocr_row(
@@ -578,8 +610,13 @@ impl SettingsView {
                     None,
                     &p,
                 )),
-                parts::group_surface(&p)
-                    .child(self.ocr_row(models::INPAINT_PACK_ID, false, 0, false, cx)),
+                parts::group_surface(&p).child(self.ocr_row(
+                    models::INPAINT_PACK_ID,
+                    false,
+                    0,
+                    false,
+                    cx,
+                )),
             )),
             None => None,
         };
@@ -594,6 +631,55 @@ impl SettingsView {
                         .text_size(px(13.))
                         .text_color(rgb(p.muted_foreground.rgb()))
                         .child(ui_text!("settings.snapshot.snapshot_page.label")),
+                )
+            })
+            .when_some(readiness_notice, |body, (notice, needs_model)| {
+                body.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .px(px(16.))
+                        .py(px(12.))
+                        .rounded(px(14.))
+                        .border_1()
+                        .border_color(rgba_alpha(p.status.warn.color, 0.35))
+                        .bg(rgba_alpha(p.status.warn.color, 0.08))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w(px(180.))
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(px(13.))
+                                .text_color(rgb(p.foreground.rgb()))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(rgb(p.status.warn.color.rgb()))
+                                        .child(icon(I::WarningCircle, 16.)),
+                                )
+                                .child(notice),
+                        )
+                        .when(needs_model, |row| {
+                            row.child(
+                                mumo_button(
+                                    "snapshot-readiness-open-models",
+                                    ButtonVariant::Outline,
+                                    ButtonSize::Sm,
+                                    &p,
+                                )
+                                .child(ui_text!("settings.snapshot.snapshot_page.open_models"))
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.navigate(SettingsSection::Models, true, window, cx);
+                                    },
+                                )),
+                            )
+                        }),
                 )
             })
             .child(toggles)
@@ -618,15 +704,18 @@ impl SettingsView {
                 ui_text!("settings.snapshot.ocr_row.confirm_remove")
             };
             let description = if pack_id == "base" && snapshot_enabled {
-                ui_fmt!("settings.snapshot.ocr_row.confirm_remove_base_active",
+                ui_fmt!(
+                    "settings.snapshot.ocr_row.confirm_remove_base_active",
                     label = label
                 )
             } else if pack_id == models::INPAINT_PACK_ID && inpaint_enabled {
-                ui_fmt!("settings.snapshot.ocr_row.confirm_remove_inpaint_active",
+                ui_fmt!(
+                    "settings.snapshot.ocr_row.confirm_remove_inpaint_active",
                     label = label
                 )
             } else {
-                ui_fmt!("settings.snapshot.ocr_row.confirm_remove_desc",
+                ui_fmt!(
+                    "settings.snapshot.ocr_row.confirm_remove_desc",
                     label = label
                 )
             };
@@ -739,10 +828,12 @@ impl SettingsView {
                                     &p,
                                 )
                                 .child(ui_text!("common.cancel"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.close_snapshot_download_dialog();
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.close_snapshot_download_dialog();
+                                        cx.notify();
+                                    },
+                                )),
                             )
                             .child(
                                 mumo_button(
@@ -753,9 +844,11 @@ impl SettingsView {
                                 )
                                 .child(icon(I::DownloadSimple, 16.))
                                 .child(ui_text!("settings.snapshot.ocr_row.label_5"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.begin_dialog_download(cx);
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.begin_dialog_download(cx);
+                                    },
+                                )),
                             ),
                     )
                     .into_any_element();
@@ -785,39 +878,37 @@ impl SettingsView {
                         None => base_label.to_owned(),
                     }
                 };
-                let body = div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(140.))
-                    .items_center()
-                    .justify_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(rgb(p.muted_foreground.rgb()))
-                            .child(status_label),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(256.))
-                            .child(mumo_progress("snapshot-dialog-progress", fraction, &p).height(6.)),
-                    )
-                    .when(*total > 0, |col| {
-                        col.child(
+                let body =
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(140.))
+                        .items_center()
+                        .justify_center()
+                        .gap(px(12.))
+                        .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(px(13.))
                                 .text_color(rgb(p.muted_foreground.rgb()))
-                                .child(format!(
-                                    "{} / {}",
-                                    format_bytes(*received),
-                                    format_bytes(*total)
-                                )),
+                                .child(status_label),
                         )
-                    })
-                    .into_any_element();
+                        .child(div().w_full().max_w(px(256.)).child(
+                            mumo_progress("snapshot-dialog-progress", fraction, &p).height(6.),
+                        ))
+                        .when(*total > 0, |col| {
+                            col.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(p.muted_foreground.rgb()))
+                                    .child(format!(
+                                        "{} / {}",
+                                        format_bytes(*received),
+                                        format_bytes(*total)
+                                    )),
+                            )
+                        })
+                        .into_any_element();
                 let footer = div()
                     .flex()
                     .items_center()
@@ -848,11 +939,11 @@ impl SettingsView {
                     .items_center()
                     .justify_center()
                     .gap(px(12.))
-                    .child(
-                        div()
-                            .text_color(rgb(good.rgb()))
-                            .child(icon_weighted(I::CheckCircle, 36., PhosphorWeight::Fill)),
-                    )
+                    .child(div().text_color(rgb(good.rgb())).child(icon_weighted(
+                        I::CheckCircle,
+                        36.,
+                        PhosphorWeight::Fill,
+                    )))
                     .child(
                         div()
                             .text_size(px(14.))
@@ -881,46 +972,10 @@ impl SettingsView {
                     .into_any_element();
                 (body, footer)
             }
-            DownloadDialogPhase::Error(message) => {
+            DownloadDialogPhase::Error => {
                 let body = div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(120.))
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap(px(10.))
-                            .p(px(12.))
-                            .rounded(px(12.))
-                            .border_1()
-                            .border_color(rgba_alpha(p.destructive, 0.35))
-                            .bg(rgba_alpha(p.destructive, 0.08))
-                            .text_color(rgb(p.destructive.rgb()))
-                            .child(icon(I::WarningCircle, 18.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(4.))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(ui_text!("settings.snapshot.dialog.failed")),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .line_height(px(18.))
-                                            .child(SharedString::from(message.clone())),
-                                    ),
-                            ),
-                    )
+                    .text_size(px(14.))
+                    .child(ui_text!("settings.snapshot.dialog.failed"))
                     .into_any_element();
                 let footer = div()
                     .flex()
@@ -1094,18 +1149,16 @@ impl SettingsView {
             let delete_label = if primary_model {
                 label.to_owned()
             } else {
-                format!("{label}パック")
+                ui_fmt!("settings.snapshot.ocr_row.pack_suffix", label = label)
             };
             mumo_button(
                 format!("ocr-remove-{id}"),
-                ButtonVariant::Ghost,
+                ButtonVariant::Destructive,
                 ButtonSize::IconSm,
                 &p,
             )
             .disabled(!cfg!(windows) || self.snapshot.is_none() || locked)
-            .accessibility_label(ui_fmt!("settings.snapshot.ocr_row.remove",
-                model = label
-            ))
+            .accessibility_label(ui_fmt!("settings.snapshot.ocr_row.remove", model = label))
             .child(icon(I::Trash, 16.))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.snapshot_ui.is_locked() {
@@ -1122,7 +1175,7 @@ impl SettingsView {
             let download_label = if primary_model {
                 label.to_owned()
             } else {
-                format!("{label}パック")
+                ui_fmt!("settings.snapshot.ocr_row.pack_suffix", label = label)
             };
             let blocked = !cfg!(windows)
                 || self.snapshot.is_none()
@@ -1151,7 +1204,8 @@ impl SettingsView {
 }
 
 fn estimated_download_size(pack_id: &str) -> String {
-    ui_fmt!("settings.snapshot.ocr_row.label_4",
+    ui_fmt!(
+        "settings.snapshot.ocr_row.label_4",
         format_bytes(models::approx_ocr_bytes(pack_id))
     )
 }

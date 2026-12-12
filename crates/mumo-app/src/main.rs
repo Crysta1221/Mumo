@@ -154,6 +154,7 @@ fn install_capture_hud(
     let selected = move |selection, cx: &mut App| {
         let _ = weak.update(cx, |workspace, cx| match selection {
             Selection::Model(reference) => workspace.set_snapshot_model(&reference, cx),
+            Selection::ShortcutUnavailable(keys) => workspace.snapshot_shortcut_error(keys, cx),
             Selection::Languages { source, target } => {
                 workspace.set_snapshot_languages(&source, &target, cx)
             }

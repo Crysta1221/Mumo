@@ -1,4 +1,7 @@
 {
   "render.sidebar": "サイドバーを開閉",
-  "render.snapshot": "スナップショット  {hotkey}"
+  "render.snapshot": "スナップショット  {hotkey}",
+  "snapshot_preflight.missing_ocr": "文字認識（OCR）モデルが未インストールです。スナップショット設定からダウンロードしてください。",
+  "snapshot_preflight.missing_model": "スナップショットで使用する翻訳モデルが未設定です。モデル設定から選んでください。",
+  "snapshot_preflight.missing_both": "文字認識（OCR）モデルと翻訳モデルが未設定です。先に設定してください。"
 }

@@ -31,6 +31,7 @@ use windows::Win32::Foundation::HWND;
 type Colors = Rc<dyn Fn(&App) -> ThemePalette>;
 pub(crate) enum Selection {
     Model(String),
+    ShortcutUnavailable(String),
     Languages { source: String, target: String },
 }
 
@@ -90,8 +91,34 @@ pub(crate) fn install(
     cx.spawn(async move |cx| {
         let mut bar: Option<Entity<Hud>> = None;
         while let Some(event) = events.recv().await {
+            let event = match event {
+                UiEvent::SetupRequired {
+                    missing_ocr,
+                    missing_model,
+                } => {
+                    let message = match (missing_ocr, missing_model) {
+                        (true, true) => {
+                            mumo_ui::ui_text!("workspace.window.snapshot_preflight.missing_both")
+                        }
+                        (true, false) => {
+                            mumo_ui::ui_text!("workspace.window.snapshot_preflight.missing_ocr")
+                        }
+                        _ => mumo_ui::ui_text!("workspace.window.snapshot_preflight.missing_model"),
+                    };
+                    let mut state = snapshot::snapshot_hud_state(&snapshot);
+                    state.error = Some(SnapshotHudError::Message(message.to_owned()));
+                    UiEvent::ShowSelection {
+                        state,
+                        preserve_position: false,
+                    }
+                }
+                event => event,
+            };
             match event {
                 UiEvent::MainThread(job) => job(),
+                UiEvent::ShortcutUnavailable(keys) => {
+                    cx.update(|cx| selected(Selection::ShortcutUnavailable(keys), cx))
+                }
                 UiEvent::CopySelectedText(text) => {
                     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
                 }
@@ -234,7 +261,9 @@ impl Hud {
         if state.translated_text != self.state.translated_text
             && let Some(panel) = &self.panel
         {
-            panel.view.update(cx, |view, cx| view.sync_translation(&state.translated_text, cx));
+            panel.view.update(cx, |view, cx| {
+                view.sync_translation(&state.translated_text, cx)
+            });
         }
         self.state = state;
     }
@@ -298,7 +327,11 @@ impl Hud {
                 }
                 resized
             }
-            UiEvent::MainThread(_) | UiEvent::ModelSelected(_) | UiEvent::CopySelectedText(_) => {
+            UiEvent::MainThread(_)
+            | UiEvent::ModelSelected(_)
+            | UiEvent::CopySelectedText(_)
+            | UiEvent::SetupRequired { .. }
+            | UiEvent::ShortcutUnavailable(_) => {
                 unreachable!()
             }
         };
@@ -342,9 +375,9 @@ impl Hud {
         match opened {
             Ok(panel) => {
                 if !self.state.translated_text.is_empty() {
-                    panel
-                        .view
-                        .update(cx, |view, cx| view.sync_translation(&self.state.translated_text, cx));
+                    panel.view.update(cx, |view, cx| {
+                        view.sync_translation(&self.state.translated_text, cx)
+                    });
                 }
                 self.panel = Some(panel);
                 true
@@ -379,7 +412,8 @@ impl Hud {
                 (width, height)
             });
             if let Ok(size) = size {
-                match native::present_popup(panel.native, self.native, anchor, size, true, activate) {
+                match native::present_popup(panel.native, self.native, anchor, size, true, activate)
+                {
                     Ok(()) => {
                         if activate {
                             let _ = panel.window.update(cx, |_, window, cx| {
@@ -542,7 +576,10 @@ impl Hud {
     }
 
     fn invoke(&mut self, command: Command, cx: &mut Context<Self>) {
-        if matches!(command, Command::Model | Command::Languages | Command::Translation) {
+        if matches!(
+            command,
+            Command::Model | Command::Languages | Command::Translation
+        ) {
             self.open_picker(command, true, cx);
             return;
         }

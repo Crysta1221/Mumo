@@ -53,6 +53,11 @@ pub enum UiEvent {
     CopySelectedText(String),
     Updated(SnapshotHudState),
     ModelSelected(String),
+    ShortcutUnavailable(String),
+    SetupRequired {
+        missing_ocr: bool,
+        missing_model: bool,
+    },
 }
 
 #[derive(Clone)]
@@ -108,6 +113,10 @@ fn hud_hwnd() -> isize {
 }
 
 impl Snapshot {
+    pub fn has_translation_model(&self) -> bool {
+        self.inner.state.lock().target.is_some()
+    }
+
     fn send(&self, event: UiEvent) -> Result<(), String> {
         self.inner
             .events
@@ -171,6 +180,9 @@ async fn start_selection_flow(app: Snapshot, is_reselect: bool) -> Result<(), St
     }
     if !models::is_base_installed_in(&app.inner.paths.ocr_dir()) {
         return Err("文字認識（OCR）の基本モデルがダウンロードされていません。".into());
+    }
+    if !app.has_translation_model() {
+        return Err("翻訳モデルが設定されていません。".into());
     }
 
     {
@@ -942,6 +954,15 @@ pub(crate) fn on_hotkey_capture() {
                 on_select_cancelled();
             })
             .await;
+            return;
+        }
+        let missing_ocr = !models::is_base_installed_in(&app.inner.paths.ocr_dir());
+        let missing_model = !app.has_translation_model();
+        if missing_ocr || missing_model {
+            let _ = app.send(UiEvent::SetupRequired {
+                missing_ocr,
+                missing_model,
+            });
             return;
         }
         if let Err(message) = start_selection_flow(app.clone(), false).await {

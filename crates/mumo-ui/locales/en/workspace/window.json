@@ -1,4 +1,7 @@
 {
   "render.sidebar": "Toggle sidebar",
-  "render.snapshot": "Snapshot  {hotkey}"
+  "render.snapshot": "Snapshot  {hotkey}",
+  "snapshot_preflight.missing_ocr": "The OCR base model is not installed. Download it from Snapshot settings.",
+  "snapshot_preflight.missing_model": "No translation model is configured for Snapshot. Choose one in Model settings.",
+  "snapshot_preflight.missing_both": "Both the OCR model and a translation model are required. Set them up first."
 }

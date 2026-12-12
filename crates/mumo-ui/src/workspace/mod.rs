@@ -496,6 +496,17 @@ impl Workspace {
         .detach();
     }
 
+    pub fn snapshot_shortcut_error(&mut self, keys: String, cx: &mut Context<Self>) {
+        let message = ui_fmt!("settings.snapshot.snapshot_page.hotkey_conflict_hint", keys = keys);
+        if let Some(settings) = &self.settings_view
+            && settings.read(cx).is_open()
+        {
+            settings.update(cx, |settings, cx| settings.error(message, cx));
+        } else {
+            self.show_error(message, cx);
+        }
+    }
+
     pub fn minimize_to_tray(&self) -> bool {
         self.settings
             .extra
