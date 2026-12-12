@@ -22,6 +22,8 @@ use state::{
 };
 
 pub(crate) mod hotkey;
+#[cfg(windows)]
+pub use hotkey::HotkeyRecording;
 pub(crate) mod inpaint;
 pub mod models;
 pub(crate) mod ocr;

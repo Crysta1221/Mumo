@@ -1,4 +1,7 @@
 {
+  "edit": "Change shortcut for {action} (currently {keys})",
+  "recording": "Press keys (Esc to cancel)",
+  "unavailable": "This shortcut is unavailable. Press a different key.",
   "conversation": "Conversation & Input",
   "global_snapshot": "Snapshot (Global)",
   "learn_mode": "Learn mode",

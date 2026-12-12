@@ -1,4 +1,7 @@
 {
+  "edit": "{action}のショートカットを変更（現在は{keys}）",
+  "recording": "キーを押してください（Escでキャンセル）",
+  "unavailable": "このショートカットは使えません。別のキーを押してください。",
   "conversation": "会話・入力",
   "global_snapshot": "スナップショット（グローバル）",
   "learn_mode": "学習モード",

@@ -110,6 +110,8 @@ pub struct SettingsView {
     form: Option<Form>,
     ocr: Option<OcrStatus>,
     snapshot_ui: SnapshotUiState,
+    #[cfg(windows)]
+    shortcut_recording: Option<pages::shortcuts::Recording>,
     toast: Option<ToastMessage>,
     toast_seq: u64,
     appearance: Option<appearance::AppearanceState>,
@@ -163,6 +165,8 @@ impl SettingsView {
             form: None,
             ocr: None,
             snapshot_ui: SnapshotUiState::default(),
+            #[cfg(windows)]
+            shortcut_recording: None,
             toast: None,
             toast_seq: 0,
             appearance: None,
@@ -322,6 +326,8 @@ impl SettingsView {
     ) {
         self.dismiss_confirmation();
         self.search_item = None;
+        #[cfg(windows)]
+        self.shortcut_recording.take();
         self.active = section;
         self.narrow_detail = detail;
         if detail && window.viewport_size().width < px(768.) {
@@ -358,6 +364,8 @@ impl SettingsView {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        self.shortcut_recording.take();
         self.cancel_theme_refresh(cx);
         self.opened = false;
         self.toast = None;
@@ -701,7 +709,7 @@ impl SettingsView {
             SettingsSection::Models => self.models_page(_window, cx),
             SettingsSection::Styles => self.styles_page(settings, cx),
             SettingsSection::Glossary => self.glossary_page(cx),
-            SettingsSection::Shortcuts => self.shortcuts(settings),
+            SettingsSection::Shortcuts => self.shortcuts(settings, cx),
             SettingsSection::About => self.about_page(cx),
         }
     }

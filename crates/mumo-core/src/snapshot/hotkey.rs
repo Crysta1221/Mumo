@@ -54,6 +54,18 @@ pub(crate) fn parse_hotkey(spec: &str) -> Option<HotkeySpec> {
 
 #[cfg(any(windows, test))]
 fn parse_vk(token: &str) -> Option<u32> {
+    #[cfg(windows)]
+    if let Some(ch) = token.chars().next()
+        && token.len() == ch.len_utf8()
+        && !ch.is_ascii_alphanumeric()
+        && let Ok(code) = u16::try_from(ch)
+    {
+        // OEM virtual keys differ between layouts, including Japanese and US keyboards.
+        let scan = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW(code) };
+        if (0..=255).contains(&scan) {
+            return Some(scan as u32);
+        }
+    }
     let lower = token.to_ascii_lowercase();
     if lower.len() == 1 {
         let ch = lower.as_bytes()[0];
@@ -82,7 +94,19 @@ fn parse_vk(token: &str) -> Option<u32> {
         return Some(0x70 + num - 1);
     }
 
+    if let Some(digit) = lower.strip_prefix("num")
+        && digit.len() == 1
+        && let Ok(num) = digit.parse::<u32>()
+    {
+        return Some(0x60 + num);
+    }
+
     match lower.as_str() {
+        "nummultiply" => Some(0x6A),
+        "numadd" => Some(0x6B),
+        "numsubtract" => Some(0x6D),
+        "numdecimal" => Some(0x6E),
+        "numdivide" => Some(0x6F),
         "space" => Some(0x20),
         "enter" | "return" => Some(0x0D),
         "tab" => Some(0x09),
@@ -98,6 +122,9 @@ fn parse_vk(token: &str) -> Option<u32> {
         "down" | "arrowdown" => Some(0x28),
         "left" | "arrowleft" => Some(0x25),
         "right" | "arrowright" => Some(0x27),
+        "menu" => Some(0x5D),
+        "back" => Some(0xA6),
+        "forward" => Some(0xA7),
         "comma" => Some(0xBC),
         "period" => Some(0xBE),
         "plus" => Some(0xBB),
@@ -116,7 +143,8 @@ mod imp {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
+        GetKeyState, HOT_KEY_MODIFIERS, MAPVK_VK_TO_CHAR, MOD_NOREPEAT, MapVirtualKeyW,
+        RegisterHotKey, UnregisterHotKey, VK_ESCAPE, VkKeyScanW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
@@ -132,6 +160,7 @@ mod imp {
     const HK_CAPTURE: i32 = 1;
     const HK_PEEK: i32 = 2;
     const HK_ESC: i32 = 3;
+    const HK_PROBE: i32 = 4;
 
     const WM_APP_SYNC: u32 = WM_APP + 1;
     const WM_APP_ESC: u32 = WM_APP + 2;
@@ -143,6 +172,7 @@ mod imp {
         capture: String,
         peek: String,
         esc_active: bool,
+        recording: bool,
     }
 
     struct HotkeyThread {
@@ -155,6 +185,7 @@ mod imp {
         capture: String::new(),
         peek: String::new(),
         esc_active: false,
+        recording: false,
     });
     static THREAD: Mutex<Option<HotkeyThread>> = Mutex::new(None);
     static HOTKEY_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -168,7 +199,7 @@ mod imp {
         unsafe {
             let _ = UnregisterHotKey(Some(hwnd), HK_CAPTURE);
             let _ = UnregisterHotKey(Some(hwnd), HK_PEEK);
-            if !desired.enabled {
+            if !desired.enabled || desired.recording {
                 return;
             }
             if let Some(spec) = parse_hotkey(&desired.capture) {
@@ -191,7 +222,10 @@ mod imp {
     }
 
     fn apply_esc(hwnd: HWND) {
-        let esc_active = DESIRED.lock().expect("hotkey desired lock").esc_active;
+        let esc_active = {
+            let desired = DESIRED.lock().expect("hotkey desired lock");
+            desired.esc_active && !desired.recording
+        };
         unsafe {
             let _ = UnregisterHotKey(Some(hwnd), HK_ESC);
             if esc_active {
@@ -222,6 +256,7 @@ mod imp {
             }
             WM_APP_SYNC => {
                 apply_hotkeys(hwnd);
+                apply_esc(hwnd);
                 LRESULT(0)
             }
             WM_APP_ESC => {
@@ -318,6 +353,86 @@ mod imp {
         }
     }
 
+    /// Release Snapshot's own bindings while the settings button receives keyboard input.
+    pub struct HotkeyRecording(());
+
+    impl HotkeyRecording {
+        pub fn begin() -> Self {
+            set_recording(true);
+            Self(())
+        }
+
+        /// GPUI reports characters for the keypad and folds Shift into punctuation.
+        pub fn character_key(&self, key: &str) -> Option<(String, bool)> {
+            let ch = key.chars().next()?;
+            if key.len() != ch.len_utf8() || ch.is_ascii_alphabetic() {
+                return None;
+            }
+            let keypad = match ch {
+                '0'..='9' => Some(format!("Num{ch}")),
+                '+' => Some("NumAdd".into()),
+                '-' => Some("NumSubtract".into()),
+                '*' => Some("NumMultiply".into()),
+                '/' => Some("NumDivide".into()),
+                '.' | ',' => Some("NumDecimal".into()),
+                _ => None,
+            };
+            if let Some(name) = keypad
+                && let Some(vk) = super::parse_vk(&name)
+                && unsafe { GetKeyState(vk as i32) } < 0
+            {
+                return Some((name, false));
+            }
+            if ch.is_ascii_digit() {
+                return None;
+            }
+            let scan = unsafe { VkKeyScanW(u16::try_from(ch).ok()?) };
+            if scan < 0 {
+                return None;
+            }
+            let vk = (scan & 0xff) as u32;
+            let base = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) };
+            let base = char::from_u32(base & 0xffff)?;
+            let name = if base == '+' {
+                "Plus".into()
+            } else {
+                base.to_string()
+            };
+            Some((name, scan & 0x100 != 0))
+        }
+
+        pub fn available(&self, candidate: &str, other: &str) -> bool {
+            let Some(spec) = parse_hotkey(candidate) else {
+                return false;
+            };
+            if Some(spec) == parse_hotkey(other) {
+                return false;
+            }
+            // Probe on the UI thread before replacing a working shortcut.
+            unsafe {
+                RegisterHotKey(
+                    None,
+                    HK_PROBE,
+                    HOT_KEY_MODIFIERS(spec.mods) | MOD_NOREPEAT,
+                    spec.vk,
+                )
+                .is_ok()
+                    && UnregisterHotKey(None, HK_PROBE).is_ok()
+            }
+        }
+    }
+
+    impl Drop for HotkeyRecording {
+        fn drop(&mut self) {
+            set_recording(false);
+        }
+    }
+
+    fn set_recording(recording: bool) {
+        DESIRED.lock().expect("hotkey desired lock").recording = recording;
+        request_sync(false);
+    }
+
     pub(crate) fn sync(enabled: bool, capture: &str, peek: &str) {
         {
             let mut desired = DESIRED.lock().expect("hotkey desired lock");
@@ -325,6 +440,10 @@ mod imp {
             desired.capture = capture.to_string();
             desired.peek = peek.to_string();
         }
+        request_sync(enabled);
+    }
+
+    fn request_sync(enabled: bool) {
         let hwnd = if enabled {
             ensure_thread_hwnd()
         } else {
@@ -408,6 +527,8 @@ mod imp {
 }
 
 #[cfg(windows)]
+pub use imp::HotkeyRecording;
+#[cfg(windows)]
 pub(crate) use imp::hwnd_raw;
 pub(crate) use imp::{set_esc_active, shutdown, sync};
 
@@ -446,5 +567,23 @@ mod tests {
         assert_eq!(parse_hotkey("Ctrl+Alt"), None);
         assert_eq!(parse_hotkey("Ctrl+A+B"), None);
         assert_eq!(parse_hotkey("Ctrl+"), None);
+    }
+
+    #[test]
+    fn distinguishes_keypad_keys_from_the_main_keyboard() {
+        assert_eq!(parse_hotkey("Num0").unwrap().vk, 0x60);
+        assert_eq!(parse_hotkey("Ctrl+Num9").unwrap().vk, 0x69);
+        assert_eq!(parse_hotkey("NumAdd").unwrap().vk, 0x6B);
+        assert_ne!(parse_hotkey("Num1"), parse_hotkey("1"));
+        assert_eq!(parse_hotkey("Num10"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_duplicates_even_with_aliases_or_reordered_modifiers() {
+        let recording = HotkeyRecording::begin();
+        assert!(!recording.available("Alt+Ctrl+Esc", "Control+Alt+Escape"));
+        assert!(!recording.available("Ctrl+Alt+Space", "alt + ctrl + space"));
+        assert!(!recording.available("Ctrl+Shift", "F1"));
     }
 }
