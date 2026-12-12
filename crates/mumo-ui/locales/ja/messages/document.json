@@ -3,5 +3,6 @@
   "document_card.pdf_page_2": "PDF · {target} · {pages}ページ",
   "document_card.translation_source": "訳文を取得できなかった{count}箇所は原文のままです。",
   "pdf_translation_failed": "PDFを翻訳できませんでした。",
+  "repick_pdf": "PDFを選び直す",
   "translated_document": "翻訳文書"
 }

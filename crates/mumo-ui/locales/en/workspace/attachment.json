@@ -1,4 +1,7 @@
 {
+  "blocked.busy": "Wait for the current request to finish before attaching a file.",
+  "run.no_text": "Choose a PDF with horizontal text. For scanned pages, try screen translation.",
+  "run.save_failed": "The PDF could not be saved. Check available space and choose the file again.",
   "attach_file": "Attach file",
   "file_dialog.pdf_image": "PDF & Images",
   "file_drop_overlay.attachment": "attach",
@@ -16,5 +19,8 @@
   "load_path.file_read_size": "File exceeded size limit while reading.",
   "load_path.file_select_required": "Please select a file under {} MB.",
   "paste_image.clipboard_image": "No image in clipboard.",
-  "run.pdf_error": "Could not open PDF. {error}"
+  "run.pdf_error": "Could not open PDF. {error}",
+  "blocked.unsupported_image": "Choose a model that supports images.",
+  "blocked.unsupported_pdf": "PDF files can be attached in Translate mode once a model is selected.",
+  "blocked.learn_mode": "File attachments are not supported in Learn mode."
 }

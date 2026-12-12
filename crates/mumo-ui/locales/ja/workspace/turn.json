@@ -1,5 +1,10 @@
 {
   "new_conversation": "新しい会話",
   "retry_message.retry_model_select_required": "再試行するにはモデルを選択してください。",
-  "start_turn.history_save_error": "履歴を保存できませんでした。{error}"
+  "start_turn.history_save_error": "履歴を保存できませんでした。{error}",
+  "setup_required.no_provider": "送信するには接続先を追加してください。",
+  "setup_required.choose_model": "送信するには使用するモデルを選んでください。",
+  "setup_required.reauth": "ChatGPT の再認証が必要です。接続先設定から再サインインしてください。",
+  "setup_required.mode_unavailable": "{mode}に対応するモデルがありません。対応モデルを追加するか、翻訳モードをご利用ください。",
+  "usage_limit_hint": "ChatGPT プランの利用上限に達しました。使用量の確認（chatgpt.com/settings/usage）または別モデルへの切り替えをお試しください。"
 }

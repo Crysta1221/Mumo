@@ -17,19 +17,33 @@ impl Composer {
         let palette = &self.display.palette;
         let is_translate = self.display.mode == Mode::Translate;
         let quote_active = self.display.quote_text.is_some();
-        let enabled = self.display.mode != Mode::Learn
+        let enabled = !self.display.busy
+            && self.display.mode != Mode::Learn
             && !(is_translate && quote_active)
             && self.display.model_ready
             && (self.display.can_attach_image || (is_translate && self.display.can_attach_pdf));
-        let tip: &'static str = if self.display.mode == Mode::Learn {
+        let tip: &'static str = if self.display.busy {
+            ui_text!("workspace.attachment.blocked.busy")
+        } else if self.display.mode == Mode::Learn {
             ui_text!("composer.attach_control.translation_chat_attachment")
         } else if is_translate && quote_active {
             ui_text!("composer.attach_control.translation_attachment_error")
         } else if !self.display.model_ready {
-            if is_translate {
-                ui_text!("composer.attach_control.translation_model_select_required")
-            } else {
-                ui_text!("composer.attach_control.pdf_image_support_model")
+            match &self.display.setup_state {
+                super::ComposerSetupState::NoProvider => ui_text!("composer.setup.no_provider_tip"),
+                super::ComposerSetupState::ReauthRequired { .. } => {
+                    ui_text!("composer.setup.reauth_tip")
+                }
+                super::ComposerSetupState::ModeNeedsCompatibleModel => {
+                    ui_text!("composer.setup.add_compatible_model")
+                }
+                _ => {
+                    if is_translate {
+                        ui_text!("composer.attach_control.translation_model_select_required")
+                    } else {
+                        ui_text!("composer.attach_control.pdf_image_support_model")
+                    }
+                }
             }
         } else if !enabled {
             ui_text!("composer.attach_control.pdf_image_support_model")
@@ -63,8 +77,15 @@ impl Composer {
         let weak = cx.weak_entity();
         let upload_label = if is_translate && can_pdf && !can_image {
             ui_text!("composer.attach_control.upload")
+        } else if is_translate {
+            ui_text!("composer.attach_control.translate_file")
         } else {
             ui_text!("composer.attach_control.file_upload")
+        };
+        let paste_label = if is_translate {
+            ui_text!("composer.attach_control.translate_clipboard")
+        } else {
+            ui_text!("composer.attach_control.image")
         };
 
         MumoPopover::new("attach-menu-popover")
@@ -156,11 +177,7 @@ impl Composer {
                                 .text_size(px(14.))
                                 .hover(move |s| s.bg(hover).text_color(fg))
                                 .child(div().text_color(muted_fg).child(icon(I::Clipboard, 16.)))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .child(ui_text!("composer.attach_control.image")),
-                                )
+                                .child(div().flex_1().child(paste_label))
                                 .child(
                                     div()
                                         .text_size(px(12.))

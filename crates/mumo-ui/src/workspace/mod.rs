@@ -160,6 +160,8 @@ pub struct Workspace {
     loading: Option<String>,
     session_request: u64,
     models: Vec<Model>,
+    has_any_provider: bool,
+    reauth_provider_id: Option<String>,
     models_request: u64,
     model_override: Option<ModelOverride>,
     jobs: HashMap<String, turn::RunningTurn>,
@@ -258,7 +260,16 @@ impl Workspace {
             ob.update(cx, |v, cx| v.start_welcome_intro(cx));
         }
 
-        let display = make_display(mode, scheme, &palette, &settings, &[], None, None);
+        let display = make_display(
+            mode,
+            scheme,
+            &palette,
+            &settings,
+            &[],
+            None,
+            None,
+            crate::composer::ComposerSetupState::Ready,
+        );
         let composer = cx.new(|cx| Composer::new(display, window, cx));
         if onboarding_view.is_none() {
             composer.update(cx, |composer, cx| composer.focus(window, cx));
@@ -318,9 +329,14 @@ impl Workspace {
                         crate::settings::SettingsEvent::ThemePreviewChanged => {
                             this.refresh_palette(window, cx);
                         }
-                        crate::settings::SettingsEvent::Closed => this
-                            .composer
-                            .update(cx, |composer, cx| composer.focus(window, cx)),
+                        crate::settings::SettingsEvent::Closed => {
+                            // Reload models/auth readiness on return from Settings (completed OR cancelled),
+                            // preserving the user's draft text and restoring composer focus without auto-sending.
+                            this.settings = this.services.settings();
+                            this.reload_models(window, cx);
+                            this.composer
+                                .update(cx, |composer, cx| composer.focus(window, cx));
+                        }
                     }
                     cx.notify();
                 },
@@ -422,6 +438,8 @@ impl Workspace {
             loading: None,
             session_request: 0,
             models: Vec::new(),
+            has_any_provider: false,
+            reauth_provider_id: None,
             models_request: 0,
             model_override: None,
             jobs: HashMap::new(),
@@ -553,12 +571,18 @@ impl Workspace {
     fn reload_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.models_request = self.models_request.wrapping_add(1);
         let request = self.models_request;
-        let task = self.services.preload_models.take().unwrap_or_else(|| {
-            let paths = self.services.paths.clone();
-            let settings = self.settings.clone();
-            self.services
-                .runtime
-                .spawn_blocking(move || turn_config::load_models(&paths, &settings))
+        let preloaded = self.services.preload_models.take();
+        let paths = self.services.paths.clone();
+        let settings = self.settings.clone();
+        let task = self.services.runtime.spawn_blocking(move || {
+            let models = match preloaded {
+                Some(handle) => tokio::runtime::Handle::current()
+                    .block_on(handle)
+                    .unwrap_or_else(|_| turn_config::load_models(&paths, &settings)),
+                None => turn_config::load_models(&paths, &settings),
+            };
+            let (has_provider, reauth_provider) = inspect_provider_readiness(&paths, &settings);
+            (models, has_provider, reauth_provider)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -566,8 +590,10 @@ impl Workspace {
                 if this.models_request != request {
                     return;
                 }
-                if let Ok(models) = result {
+                if let Ok((models, has_provider, reauth_provider)) = result {
                     this.models = models;
+                    this.has_any_provider = has_provider;
+                    this.reauth_provider_id = reauth_provider;
                     this.sync_snapshot();
                     this.refresh_composer(window, cx);
                 }
@@ -747,6 +773,44 @@ fn palette_eq(a: &ThemePalette, b: &ThemePalette) -> bool {
         && a.border == b.border
         && a.sidebar == b.sidebar
         && a.content == b.content
+}
+
+fn inspect_provider_readiness(
+    paths: &AppPaths,
+    settings: &SettingsFile,
+) -> (bool, Option<String>) {
+    let store = ProviderStore::new(paths);
+    let ids = turn_config::merged_provider_ids(&store, settings);
+    let local_installed = !mumo_core::byok::managed_local::local_models_list(paths)
+        .unwrap_or_default()
+        .is_empty();
+    let mut has_provider = local_installed;
+    let mut reauth_provider = None;
+    for id in ids {
+        if id == "mumo-local" {
+            continue;
+        }
+        let Ok(provider) = store.load(&id) else {
+            continue;
+        };
+        if !provider.enabled {
+            continue;
+        }
+        has_provider = true;
+        let is_oauth = provider
+            .extra
+            .get("authMode")
+            .and_then(|v| serde_json::from_value::<mumo_core::byok::types::AuthMode>(v.clone()).ok())
+            == Some(mumo_core::byok::types::AuthMode::OAuth);
+        if is_oauth
+            && reauth_provider.is_none()
+            && let Ok(Some(status)) = mumo_core::byok::oauth::oauth_status(&id)
+            && status.needs_reauth
+        {
+            reauth_provider = Some(id);
+        }
+    }
+    (has_provider, reauth_provider)
 }
 
 fn now_millis() -> i64 {

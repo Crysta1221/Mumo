@@ -30,8 +30,8 @@ use mumo_core::{
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{
-        ButtonSize, ListPopoverList, ListPopoverSelected, PopoverItem, PopoverLeading,
-        mumo_icon_button, reveal, with_tooltip, with_tooltip_shortcut,
+        ButtonSize, ButtonVariant, ListPopoverList, ListPopoverSelected, PopoverItem,
+        PopoverLeading, mumo_button, mumo_icon_button, reveal, with_tooltip, with_tooltip_shortcut,
     },
     motion::{EASE, EASE_OUT, EASE_SWAP_ROTATE, PresenceTiming, Transition, rgba_alpha},
 };
@@ -118,6 +118,21 @@ impl Choice {
     }
 }
 
+/// Setup readiness state for the active workspace mode.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum ComposerSetupState {
+    #[default]
+    Ready,
+    /// No provider is connected / no models are available at all.
+    NoProvider,
+    /// At least one provider/model exists, but no model is selected for the active mode.
+    ModelUnselected,
+    /// An OAuth provider (e.g. ChatGPT) requires re-authentication.
+    ReauthRequired { provider_id: String },
+    /// Talk or Learn mode is active while only translation-only models are available.
+    ModeNeedsCompatibleModel,
+}
+
 #[derive(Clone)]
 pub struct ComposerDisplay {
     pub mode: Mode,
@@ -130,6 +145,8 @@ pub struct ComposerDisplay {
     pub style_disabled_reason: Option<String>,
     pub style_manage_footer: bool,
     pub model_ready: bool,
+    pub setup_state: ComposerSetupState,
+    pub active_is_chatgpt_oauth: bool,
     pub model_tooltip: Option<String>,
     pub can_attach_image: bool,
     pub can_attach_pdf: bool,
@@ -145,16 +162,26 @@ pub struct ComposerDisplay {
 
 pub enum ComposerEvent {
     Send(String),
+    /// Emitted when the user attempts to send while setup is incomplete (draft is preserved).
+    SendBlocked(ComposerSetupState),
     Switch(Mode),
     Choose(PickerKind, String),
     Swap,
     Attach,
     PasteImage,
+    /// Clipboard paste intercepted on the composer textarea containing an image or file path.
+    PasteClipboardImage(gpui_kit::Image),
+    PasteClipboardPaths(gpui_kit::ExternalPaths),
     ClearAttachment,
     ClearQuote,
     Settings,
     Providers,
+    AddProvider,
+    Models,
+    Reauth(String),
+    OpenChatGptUsage,
     Styles,
+    DraftChanged,
 }
 
 pub struct Composer {
@@ -197,7 +224,10 @@ impl Composer {
                     &draft,
                     window,
                     |this, draft, event: &InputEvent, _, cx| match event {
-                        InputEvent::Change => cx.notify(),
+                        InputEvent::Change => {
+                            cx.emit(ComposerEvent::DraftChanged);
+                            cx.notify();
+                        }
                         InputEvent::PressEnter { .. } if !draft.read(cx).is_composing() => {
                             this.send(cx)
                         }
@@ -372,10 +402,21 @@ impl Composer {
         self.focus(window, cx);
     }
 
+    /// Keep a draft typed between rendering a suggestion and clicking it.
     pub fn insert(&mut self, value: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.draft
-            .update(cx, |draft, cx| draft.set_value(value, window, cx));
+        if should_show_starters(&self.draft.read(cx).value()) {
+            self.insert_at_cursor(value, window, cx);
+        }
+    }
+
+    /// GPUI replaces the current selection, or inserts at the caret when it is empty.
+    pub fn insert_at_cursor(&mut self, value: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft.update(cx, |draft, cx| {
+            draft.replace(value, window, cx);
+        });
         self.focus(window, cx);
+        cx.emit(ComposerEvent::DraftChanged);
+        cx.notify();
     }
 
     pub fn attachment_support(&self) -> (bool, bool) {
@@ -408,14 +449,19 @@ impl Composer {
         cx.notify();
     }
 
+    fn has_sendable_content(&self, cx: &gpui_kit::App) -> bool {
+        self.display.attachment.is_some()
+            || self.display.has_quote_change
+            || !self.draft.read(cx).value().trim().is_empty()
+    }
+
     fn can_send(&self, cx: &gpui_kit::App) -> bool {
         self.display.model_ready
+            && self.display.setup_state == ComposerSetupState::Ready
             && !self.display.busy
             && !self.display.reading_attachment
             && !self.display.adjustment_blocked
-            && (self.display.attachment.is_some()
-                || self.display.has_quote_change
-                || !self.draft.read(cx).value().trim().is_empty())
+            && self.has_sendable_content(cx)
     }
 
     fn send(&self, cx: &mut Context<Self>) {
@@ -423,6 +469,13 @@ impl Composer {
             cx.emit(ComposerEvent::Send(
                 self.draft.read(cx).value().trim().to_owned(),
             ));
+        } else if !self.display.busy
+            && !self.display.reading_attachment
+            && self.display.setup_state != ComposerSetupState::Ready
+            && self.has_sendable_content(cx)
+        {
+            // Never silently ignore Enter/Send or clear the draft when setup is incomplete.
+            cx.emit(ComposerEvent::SendBlocked(self.display.setup_state.clone()));
         }
     }
 
@@ -499,9 +552,8 @@ impl Render for Composer {
             self.display.mode == Mode::Translate && file.as_ref().is_some_and(|(_, pdf)| *pdf);
         let show_pickers = !self.display.quote_hidden_pickers;
         let weak = cx.weak_entity();
-        let mode_settings_label = ui_fmt!("composer.render.settings",
-            mode_label(self.display.mode)
-        );
+        let mode_settings_label =
+            ui_fmt!("composer.render.settings", mode_label(self.display.mode));
         let max_editor_h = f32::from(window.viewport_size().height) * 0.40;
 
         let attach_btn = self.attach_control(cx);
@@ -532,6 +584,11 @@ impl Render for Composer {
             ui_text!("composer.render.send")
         };
         let send_hover: gpui_kit::Hsla = rgb(palette.primary_hover.rgb()).into();
+        let send_actionable = can_send
+            || (!self.display.busy
+                && !self.display.reading_attachment
+                && self.display.setup_state != ComposerSetupState::Ready
+                && self.has_sendable_content(cx));
         let send_btn = gpui_kit::base::Button::new("submit")
             .h(px(40.))
             .min_w(px(40.))
@@ -545,9 +602,9 @@ impl Render for Composer {
             .accessibility_label(send_label)
             .bg(rgb(palette.primary.rgb()))
             .text_color(rgb(palette.primary_foreground.rgb()))
-            .disabled(!can_send)
+            .disabled(!send_actionable)
             .when(!can_send, |b| b.opacity(0.50))
-            .when(can_send, |b| {
+            .when(send_actionable, |b| {
                 b.cursor_pointer().hover(move |s| s.bg(send_hover))
             })
             .when_else(
@@ -565,6 +622,23 @@ impl Render for Composer {
                 div().id("send-blocked-wrap").child(send_btn),
                 "send-blocked-tip",
                 ui_text!("composer.render.translation_model_error"),
+                palette,
+            )
+            .into_any_element()
+        } else if self.display.setup_state != ComposerSetupState::Ready {
+            let tip = match &self.display.setup_state {
+                ComposerSetupState::NoProvider => ui_text!("composer.setup.no_provider_tip"),
+                ComposerSetupState::ModelUnselected => ui_text!("composer.setup.choose_model_tip"),
+                ComposerSetupState::ReauthRequired { .. } => ui_text!("composer.setup.reauth_tip"),
+                ComposerSetupState::ModeNeedsCompatibleModel => {
+                    ui_text!("composer.setup.add_compatible_model")
+                }
+                ComposerSetupState::Ready => send_label,
+            };
+            with_tooltip(
+                div().id("send-setup-wrap").child(send_btn),
+                "send-setup-tip",
+                tip,
                 palette,
             )
             .into_any_element()
@@ -588,6 +662,104 @@ impl Render for Composer {
             .into_any_element()
         };
 
+        let model_control: AnyElement = match &self.display.setup_state {
+            ComposerSetupState::NoProvider => mumo_button(
+                "composer-setup-add-provider",
+                ButtonVariant::Default,
+                ButtonSize::Sm,
+                palette,
+            )
+            .h(px(36.))
+            .px(px(14.))
+            .child(icon(I::Plug, 15.))
+            .child(ui_text!("composer.setup.add_provider"))
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(ComposerEvent::AddProvider);
+                cx.stop_propagation();
+            }))
+            .into_any_element(),
+            ComposerSetupState::ModelUnselected => {
+                if self.display.choices[PickerKind::Model as usize].is_empty() {
+                    mumo_button(
+                        "composer-setup-choose-model",
+                        ButtonVariant::Default,
+                        ButtonSize::Sm,
+                        palette,
+                    )
+                    .h(px(36.))
+                    .px(px(14.))
+                    .child(icon(I::SlidersHorizontal, 15.))
+                    .child(ui_text!("composer.setup.choose_model"))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(ComposerEvent::Models);
+                        cx.stop_propagation();
+                    }))
+                    .into_any_element()
+                } else {
+                    self.picker(PickerKind::Model, cx)
+                }
+            }
+            ComposerSetupState::ReauthRequired { provider_id } => {
+                let pid = provider_id.clone();
+                with_tooltip(
+                    mumo_button(
+                        "composer-setup-reauth",
+                        ButtonVariant::Default,
+                        ButtonSize::Sm,
+                        palette,
+                    )
+                    .h(px(36.))
+                    .px(px(14.))
+                    .child(icon(I::ArrowClockwise, 15.))
+                    .child(ui_text!("composer.setup.reauth"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ComposerEvent::Reauth(pid.clone()));
+                        cx.stop_propagation();
+                    })),
+                    "composer-setup-reauth-tip",
+                    ui_text!("composer.setup.reauth_tip"),
+                    palette,
+                )
+                .into_any_element()
+            }
+            ComposerSetupState::ModeNeedsCompatibleModel => mumo_button(
+                "composer-setup-add-compatible",
+                ButtonVariant::Outline,
+                ButtonSize::Sm,
+                palette,
+            )
+            .h(px(36.))
+            .px(px(14.))
+            .child(icon(I::Plug, 15.))
+            .child(ui_text!("composer.setup.add_compatible_model"))
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(ComposerEvent::AddProvider);
+                cx.stop_propagation();
+            }))
+            .into_any_element(),
+            ComposerSetupState::Ready => self.picker(PickerKind::Model, cx),
+        };
+
+        let usage_btn = self.display.active_is_chatgpt_oauth.then(|| {
+            with_tooltip(
+                mumo_icon_button(
+                    "composer-chatgpt-usage",
+                    I::ArrowSquareOut,
+                    ui_text!("composer.setup.usage_link"),
+                    ButtonSize::IconSm,
+                    palette,
+                )
+                .text_color(rgb(palette.muted_foreground.rgb()))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(ComposerEvent::OpenChatGptUsage);
+                    cx.stop_propagation();
+                })),
+                "composer-chatgpt-usage-tip",
+                ui_text!("composer.setup.usage_link_tip"),
+                palette,
+            )
+        });
+
         let controls = div()
             .id("composer-controls")
             .flex()
@@ -603,7 +775,8 @@ impl Render for Composer {
             .child(settings_btn)
             .child(self.tabs(window, cx))
             .child(div().flex_1())
-            .child(self.picker(PickerKind::Model, cx))
+            .children(usage_btn)
+            .child(model_control)
             .child(submit_el);
 
         let card = div()
@@ -697,6 +870,37 @@ impl Render for Composer {
             .flex_shrink_0()
             .flex()
             .flex_col()
+            .capture_key_down(cx.listener(|_, key: &KeyDownEvent, window, cx| {
+                if key.keystroke.key == "v"
+                    && (key.keystroke.modifiers.control || key.keystroke.modifiers.platform)
+                    && !key.keystroke.modifiers.alt
+                    && !key.keystroke.modifiers.shift
+                    && let Some(item) = cx.read_from_clipboard()
+                {
+                    let mut image = None;
+                    let mut paths = None;
+                    for entry in item.into_entries() {
+                        match entry {
+                            gpui_kit::ClipboardEntry::Image(img) if image.is_none() => {
+                                image = Some(img);
+                            }
+                            gpui_kit::ClipboardEntry::ExternalPaths(ext) if paths.is_none() => {
+                                paths = Some(ext);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(img) = image {
+                        cx.emit(ComposerEvent::PasteClipboardImage(img));
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    } else if let Some(ext) = paths {
+                        cx.emit(ComposerEvent::PasteClipboardPaths(ext));
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }
+            }))
             .on_key_down(cx.listener(move |this, key: &KeyDownEvent, window, cx| {
                 if is_pdf
                     && key.keystroke.modifiers.control
@@ -761,5 +965,22 @@ fn placeholder(mode: Mode) -> &'static str {
         Mode::Translate => ui_text!("composer.placeholder.text_input"),
         Mode::Talk => ui_text!("composer.placeholder.text_question_input"),
         Mode::Learn => ui_text!("composer.placeholder.question_input"),
+    }
+}
+
+pub(crate) fn should_show_starters(draft: &str) -> bool {
+    draft.trim().is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starter_chips_hide_while_draft_has_text() {
+        assert!(should_show_starters(""));
+        assert!(should_show_starters("   \n\t "));
+        assert!(!should_show_starters("Hello"));
+        assert!(!should_show_starters("翻訳したい文章"));
     }
 }

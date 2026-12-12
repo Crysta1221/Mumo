@@ -1,5 +1,10 @@
 {
   "new_conversation": "New Conversation",
   "retry_message.retry_model_select_required": "Please select a model to retry.",
-  "start_turn.history_save_error": "Could not save history. {error}"
+  "start_turn.history_save_error": "Could not save history. {error}",
+  "setup_required.no_provider": "Add a provider to start sending.",
+  "setup_required.choose_model": "Choose a model before sending.",
+  "setup_required.reauth": "ChatGPT needs re-authentication. Sign in again from Provider settings.",
+  "setup_required.mode_unavailable": "No compatible model is available for {mode}. Add a compatible model or return to Translate.",
+  "usage_limit_hint": "ChatGPT plan usage limit reached. Check usage at chatgpt.com/settings/usage or switch to another model."
 }

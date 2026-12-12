@@ -228,11 +228,10 @@ pub(super) fn document_card(
     let msg_id = id.to_owned();
     let target = reply["target"].as_str().unwrap_or_default();
     let detail = if target.is_empty() {
-        ui_fmt!("messages.document.document_card.pdf_page",
-            pages = pages
-        )
+        ui_fmt!("messages.document.document_card.pdf_page", pages = pages)
     } else {
-        ui_fmt!("messages.document.document_card.pdf_page_2",
+        ui_fmt!(
+            "messages.document.document_card.pdf_page_2",
             target = target,
             pages = pages
         )
@@ -297,7 +296,8 @@ pub(super) fn document_card(
                     div()
                         .text_size(px(12.))
                         .text_color(rgb(palette.muted_foreground.rgb()))
-                        .child(ui_fmt!("messages.document.document_card.translation_source",
+                        .child(ui_fmt!(
+                            "messages.document.document_card.translation_source",
                             count = count
                         )),
                 )
@@ -306,17 +306,38 @@ pub(super) fn document_card(
         .into_any_element()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PdfErrorAction {
+    RepickPdf,
+    Retry,
+}
+
+/// Classifies a PDF error reply into either a local open/read failure (where retrying the
+/// unsaved file cannot succeed, so the user should pick another PDF) or a network/translation
+/// failure (where retrying the saved PDF is appropriate).
+pub(crate) fn classify_pdf_error_action(reply: &Value) -> PdfErrorAction {
+    match reply["code"].as_str() {
+        Some("pdf_open_failed") => PdfErrorAction::RepickPdf,
+        _ => PdfErrorAction::Retry,
+    }
+}
+
 pub(super) fn document_error_card(
     id: &str,
     reply: &Value,
     palette: &ThemePalette,
     state: &MessageState,
 ) -> AnyElement {
-    let retry = state.actions.clone();
+    let action_handler = state.actions.clone();
+    let error_action = classify_pdf_error_action(reply);
     let message = reply["message"]
         .as_str()
         .or_else(|| reply["error"].as_str())
         .unwrap_or(ui_text!("messages.document.pdf_translation_failed"));
+    let button_label = match error_action {
+        PdfErrorAction::RepickPdf => ui_text!("messages.document.repick_pdf"),
+        PdfErrorAction::Retry => ui_text!("common.retry"),
+    };
     document_surface(palette)
         .child(pdf_badge(palette))
         .child(
@@ -354,9 +375,49 @@ pub(super) fn document_error_card(
                         ButtonSize::Sm,
                         palette,
                     )
-                    .child(ui_text!("common.retry"))
-                    .on_click(move |_, window, cx| retry(CardAction::RetryMessage, window, cx)),
+                    .child(button_label)
+                    .on_click(move |_, window, cx| {
+                        action_handler(CardAction::RetryMessage, window, cx)
+                    }),
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pdf_open_failure_prompts_repick_instead_of_retry() {
+        let open_err = json!({
+            "type": "error",
+            "code": "pdf_open_failed",
+            "message": "PDF を開けませんでした。"
+        });
+        assert_eq!(
+            classify_pdf_error_action(&open_err),
+            PdfErrorAction::RepickPdf
+        );
+
+        let network_err = json!({
+            "type": "error",
+            "code": "request_failed",
+            "message": "ネットワークエラー"
+        });
+        assert_eq!(
+            classify_pdf_error_action(&network_err),
+            PdfErrorAction::Retry
+        );
+
+        let legacy_err = json!({
+            "type": "error",
+            "message": "timeout"
+        });
+        assert_eq!(
+            classify_pdf_error_action(&legacy_err),
+            PdfErrorAction::Retry
+        );
+    }
 }

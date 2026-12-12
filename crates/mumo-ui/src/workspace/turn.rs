@@ -5,6 +5,7 @@ use super::{attachment, render::near_bottom};
 use crate::turn_config;
 use gpui_kit::{AppContext as _, ClipboardItem, Context, Entity, Window};
 use mumo_core::{
+    byok::types::ByokErrorKind,
     harness::{
         stream::TurnEvent,
         turn::byok_run_turn,
@@ -91,7 +92,23 @@ impl Workspace {
         } else {
             self.mode
         };
+        // A staged image can outlive the model or mode it was attached under.
+        if drill.is_none()
+            && let Some(file) = &self.attachment
+            && let attachment::AttachmentDispatch::Blocked(reason) =
+                attachment::decide_attachment_dispatch(
+                    turn_mode,
+                    file.is_pdf(),
+                    &self.setup_state(turn_mode),
+                    self.composer.read(cx).attachment_support(),
+                )
+        {
+            self.handle_blocked_attachment(reason, window, cx);
+            return;
+        }
         let Some(active_model_snap) = self.active_model(turn_mode).cloned() else {
+            let state = self.setup_state(turn_mode);
+            self.handle_send_blocked(&state, window, cx);
             return;
         };
         let reference = active_model_snap.reference.clone();
@@ -235,6 +252,15 @@ impl Workspace {
         ) else {
             return;
         };
+        if let ChatMessage::Assistant {
+            reply: Some(reply), ..
+        } = &session.messages[answer_index]
+            && reply["code"] == "pdf_open_failed"
+        {
+            self.switch_mode(Mode::Translate, window, cx);
+            self.pick_attachment(attachment::Picker::Pdf, window, cx);
+            return;
+        }
         let Some((
             user_index,
             user @ ChatMessage::User {
@@ -398,12 +424,15 @@ impl Workspace {
                     answer.switch_ui_mode,
                     answer.model_ref.unwrap_or(reference),
                 ),
-                Err(error) => (
-                    original_mode,
-                    json!({ "type": "error", "code": "request_failed", "message": error }),
-                    false,
-                    reference,
-                ),
+                Err(error) => {
+                    let (code, message) = classify_turn_error(&error);
+                    (
+                        original_mode,
+                        json!({ "type": "error", "code": code, "message": message }),
+                        false,
+                        reference,
+                    )
+                }
             };
             let mut pending_user = Arc::unwrap_or_clone(pending_user);
             if let ChatMessage::User { mode, .. } = &mut pending_user {
@@ -432,7 +461,8 @@ impl Workspace {
                     )
                 };
                 let save_error = saved.err().map(|error| {
-                    ui_fmt!("workspace.turn.start_turn.history_save_error",
+                    ui_fmt!(
+                        "workspace.turn.start_turn.history_save_error",
                         error = error
                     )
                 });
@@ -533,13 +563,21 @@ impl Workspace {
                     } = &turn.messages[1]
                     && reply["type"] == "error"
                 {
-                    self.show_error(
+                    let code = reply["code"].as_str().unwrap_or("");
+                    if code == "oauth_reauth_required" {
+                        // Refresh provider readiness so the composer immediately shows the reauth CTA.
+                        self.reload_models(window, cx);
+                    }
+                    let toast_text = if code == "chatgpt_usage_limit" {
+                        ui_text!("workspace.turn.usage_limit_hint").to_owned()
+                    } else {
                         reply["message"]
                             .as_str()
                             .or_else(|| reply["error"].as_str())
-                            .unwrap_or(ui_text!("messages.error_reply_card.error")),
-                        cx,
-                    );
+                            .unwrap_or(ui_text!("messages.error_reply_card.error"))
+                            .to_owned()
+                    };
+                    self.show_error(toast_text, cx);
                 }
                 if let Some(file) = self.session.as_mut().filter(|file| file.id == session_id) {
                     self.session_needs_creation &= turn.save_error.is_some();
@@ -580,6 +618,22 @@ impl Workspace {
     }
 }
 
+fn classify_turn_error(raw: &str) -> (&'static str, String) {
+    if let Some(rest) = raw.strip_prefix(attachment::PDF_OPEN_ERROR_PREFIX) {
+        return ("pdf_open_failed", rest.trim().to_owned());
+    }
+    let clean = ByokErrorKind::strip_prefix(raw).to_owned();
+    let code = match ByokErrorKind::classify(raw) {
+        ByokErrorKind::OAuthReauthRequired => "oauth_reauth_required",
+        ByokErrorKind::ChatGptUsageLimitReached => "chatgpt_usage_limit",
+        ByokErrorKind::ChatGptUsageUnavailable | ByokErrorKind::ChatGptNotEligible => {
+            "chatgpt_usage_unavailable"
+        }
+        _ => "request_failed",
+    };
+    (code, clean)
+}
+
 fn session_title(text: &str, attached: Option<&str>) -> String {
     let line = text
         .lines()
@@ -593,4 +647,31 @@ fn session_title(text: &str, attached: Option<&str>) -> String {
         title.push('…');
     }
     title
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turn_error_classification_separates_pdf_open_reauth_usage_limit_and_network() {
+        let (code, msg) = classify_turn_error(&format!(
+            "{}PDF を開けませんでした。encrypted",
+            attachment::PDF_OPEN_ERROR_PREFIX
+        ));
+        assert_eq!(code, "pdf_open_failed");
+        assert_eq!(msg, "PDF を開けませんでした。encrypted");
+
+        let (code, msg) = classify_turn_error("MUMO_OAUTH_REAUTH:再サインインしてください。");
+        assert_eq!(code, "oauth_reauth_required");
+        assert_eq!(msg, "再サインインしてください。");
+
+        let (code, msg) = classify_turn_error("MUMO_CHATGPT_USAGE_LIMIT:上限に達しました。");
+        assert_eq!(code, "chatgpt_usage_limit");
+        assert_eq!(msg, "上限に達しました。");
+
+        let (code, msg) = classify_turn_error("network timeout");
+        assert_eq!(code, "request_failed");
+        assert_eq!(msg, "network timeout");
+    }
 }

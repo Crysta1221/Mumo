@@ -1,17 +1,18 @@
-use super::attachment::{accepts_drop, file_drop_overlay};
+use super::attachment::{file_drop_overlay, is_supported_attachment_path};
 use super::{
     CHAT_PAGE_SIZE, PALETTE_DURATION, SIDEBAR_BREAKPOINT, SIDEBAR_DURATION, SIDEBAR_OPEN_WIDTH,
     SIDEBAR_RAIL_WIDTH, SIDEBAR_SHEET_MOTION, Workspace,
 };
 use crate::components::SmoothScrollExt;
 use crate::{
-    assets::PhosphorIcon as I,
+    assets::{PhosphorIcon as I, icon},
     components::{
-        ButtonSize, DialogSize, empty_headline, mumo_dialog, mumo_icon_button, mumo_toast,
-        with_tooltip,
+        ButtonSize, ButtonVariant, DialogSize, mumo_button, mumo_dialog, mumo_icon_button,
+        mumo_toast, with_tooltip,
     },
+    composer::ComposerSetupState,
     message::mode_divider,
-    motion::{EASE, EASE_OUT, EASE_SETTLE, PresenceTiming, mix_palette},
+    motion::{EASE, EASE_OUT, EASE_SETTLE, PresenceTiming, mix_palette, rgba_alpha},
 };
 use gpui_kit::{
     AnyElement, Context, ExternalPaths, FontFallbacks, FontWeight, InteractiveElement, IntoElement,
@@ -21,7 +22,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, rgb,
 };
-use mumo_core::{storage::ChatMessage, theme::mode_palette};
+use mumo_core::{
+    storage::{ChatMessage, Mode},
+    theme::mode_palette,
+};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -311,15 +315,17 @@ impl Render for Workspace {
             message_elements.push(stream.into_any_element());
         }
 
-        let support = if self.loading.is_some()
+        let drop_blocked = self.loading.is_some()
+            || self.reading_attachment
+            || self.onboarding_view.is_some()
             || self
                 .settings_view
                 .as_ref()
                 .is_some_and(|settings| settings.read(cx).is_open())
             || self.dialog.is_some()
             || self.open_document.is_some()
-            || (responsive_sidebar && self.sidebar_sheet_open)
-        {
+            || (responsive_sidebar && self.sidebar_sheet_open);
+        let support = if drop_blocked {
             (false, false)
         } else {
             self.composer.read(cx).attachment_support()
@@ -385,11 +391,11 @@ impl Render for Workspace {
                             ButtonSize::IconSm,
                             &palette,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.start_snapshot(cx))),
-                        "take-snapshot-tip",
-                        ui_fmt!("workspace.window.render.snapshot",
-                            hotkey = hotkey
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.start_snapshot(window, cx)),
                         ),
+                        "take-snapshot-tip",
+                        ui_fmt!("workspace.window.render.snapshot", hotkey = hotkey),
                         &palette,
                     ))
                 },
@@ -434,6 +440,107 @@ impl Render for Workspace {
                 view.update(cx, |settings, cx| settings.theme_preview_banner(cx))
             }
         });
+        let mode_unavailable_banner = (self.setup_state(self.mode)
+            == ComposerSetupState::ModeNeedsCompatibleModel
+            && self.mode != Mode::Translate)
+            .then(|| {
+                let mode_name = crate::composer::mode_label(self.mode);
+                div()
+                    .w_full()
+                    .max_w(px(768.))
+                    .px(px(16.))
+                    .pb(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .px(px(16.))
+                            .py(px(12.))
+                            .rounded(px(16.))
+                            .border_1()
+                            .border_color(rgba_alpha(palette.border, 0.85))
+                            .bg(rgba_alpha(palette.muted, 0.60))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w(px(200.))
+                                    .items_start()
+                                    .gap(px(10.))
+                                    .child(
+                                        div()
+                                            .mt(px(2.))
+                                            .flex_shrink_0()
+                                            .text_color(rgb(palette.status.warn.color.rgb()))
+                                            .child(icon(I::WarningCircle, 16.)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(palette.foreground.rgb()))
+                                                    .child(ui_fmt!(
+                                                        "composer.setup.mode_unavailable_title",
+                                                        mode = mode_name
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .line_height(px(18.))
+                                                    .text_color(rgb(palette.muted_foreground.rgb()))
+                                                    .child(ui_text!(
+                                                        "composer.setup.mode_unavailable_desc"
+                                                    )),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .flex_shrink_0()
+                                    .child(
+                                        mumo_button(
+                                            "mode-unavailable-return-translate",
+                                            ButtonVariant::Outline,
+                                            ButtonSize::Sm,
+                                            &palette,
+                                        )
+                                        .child(ui_text!("composer.setup.return_to_translate"))
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.switch_mode(Mode::Translate, window, cx);
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        mumo_button(
+                                            "mode-unavailable-add-model",
+                                            ButtonVariant::Default,
+                                            ButtonSize::Sm,
+                                            &palette,
+                                        )
+                                        .child(ui_text!("composer.setup.add_compatible_model"))
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.open_add_provider(window, cx);
+                                            }),
+                                        ),
+                                    ),
+                            ),
+                    )
+            });
+
         let active_conversation = div()
             .id("conversation-pane")
             .relative()
@@ -485,7 +592,9 @@ impl Render for Workspace {
                         div()
                             .w_full()
                             .flex()
-                            .justify_center()
+                            .flex_col()
+                            .items_center()
+                            .children(mode_unavailable_banner)
                             .child(self.composer.clone()),
                     )
             } else {
@@ -498,7 +607,7 @@ impl Render for Workspace {
                     .justify_center()
                     .pb(px(48.))
                     .gap(px(8.))
-                    .child(empty_headline("empty-headline", self.mode, &palette))
+                    .children(mode_unavailable_banner)
                     .child(
                         div()
                             .relative()
@@ -638,9 +747,13 @@ impl Render for Workspace {
                 .flex()
                 .overflow_hidden()
                 .can_drop(move |value, _, _| {
-                    value.downcast_ref::<ExternalPaths>().is_some_and(|files| {
-                        files.paths().iter().any(|path| accepts_drop(path, support))
-                    })
+                    !drop_blocked
+                        && value.downcast_ref::<ExternalPaths>().is_some_and(|files| {
+                            files
+                                .paths()
+                                .iter()
+                                .any(|path| is_supported_attachment_path(path))
+                        })
                 })
                 .on_drop::<ExternalPaths>(cx.listener(|this, paths, window, cx| {
                     this.attach_from_paths(paths, window, cx);

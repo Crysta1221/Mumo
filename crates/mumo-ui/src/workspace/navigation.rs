@@ -89,6 +89,35 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(super) fn open_add_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = &self.settings_view {
+            view.update(cx, |view, cx| view.open_add_provider(window, cx));
+        } else {
+            self.show_error(
+                ui_text!("workspace.navigation.open_settings.settings_file_load"),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_provider_settings(
+        &mut self,
+        provider_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = &self.settings_view {
+            view.update(cx, |view, cx| view.open_provider(provider_id, window, cx));
+        } else {
+            self.show_error(
+                ui_text!("workspace.navigation.open_settings.settings_file_load"),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
     pub(super) fn open_dialog(
         &mut self,
         page: dialog::Page,
