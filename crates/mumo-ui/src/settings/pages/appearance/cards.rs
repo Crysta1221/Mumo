@@ -276,7 +276,8 @@ impl SettingsView {
                     ButtonSize::Sm,
                     p,
                 )
-                .accessibility_label(ui_fmt!("settings.appearance.preview_title",
+                .accessibility_label(ui_fmt!(
+                    "settings.appearance.preview_title",
                     name = theme.name
                 ))
                 .child(ui_text!("settings.appearance.preview"))
@@ -302,9 +303,6 @@ impl SettingsView {
         if preset(&theme.id).is_none() {
             let edit = theme.clone();
             let delete = (theme.id.clone(), theme.name.clone());
-            let destructive = rgb(p.destructive.rgb());
-            let delete_hover = rgba_alpha(p.destructive, 0.20);
-            let delete_active = rgba_alpha(p.destructive, 0.30);
             actions = actions
                 .child(with_tooltip(
                     mumo_icon_button(
@@ -317,7 +315,8 @@ impl SettingsView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_theme_editor(
                             Some(edit.id.clone()),
-                            ui_fmt!("settings.appearance.appearance_page.edit",
+                            ui_fmt!(
+                                "settings.appearance.appearance_page.edit",
                                 edit_name = edit.name
                             ),
                             ui_text!("common.save"),
@@ -331,15 +330,14 @@ impl SettingsView {
                     p,
                 ))
                 .child(with_tooltip(
-                    mumo_icon_button(
+                    mumo_button(
                         SharedString::from(format!("theme-delete-{}", theme.id)),
-                        I::Trash,
-                        ui_text!("common.delete"),
+                        ButtonVariant::Destructive,
                         ButtonSize::IconSm,
                         p,
                     )
-                    .hover(move |button| button.bg(delete_hover).text_color(destructive))
-                    .active(move |button| button.bg(delete_active).text_color(destructive))
+                    .accessibility_label(ui_text!("common.delete"))
+                    .child(icon(I::Trash, 16.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(state) = &mut this.appearance {
                             state.deleting_theme = Some(delete.clone());
@@ -376,9 +374,7 @@ impl SettingsView {
     }
 
     fn duplicate_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
-        let copy_name = ui_fmt!("settings.appearance.duplicate_name",
-            name = theme.name
-        );
+        let copy_name = ui_fmt!("settings.appearance.duplicate_name", name = theme.name);
         let mut copy = theme.clone();
         let colors = |side| {
             let p = theme.palette(side);

@@ -496,11 +496,11 @@ impl SettingsView {
                     .text_size(px(12.))
                     .text_color(muted)
                     .child(ui_text!("settings.about.made_with"))
-                    .child(div().text_color(rgb(0xfb7185)).child(icon_weighted(
-                        I::Heart,
-                        14.,
-                        PhosphorWeight::Fill,
-                    )))
+                    .child(
+                        div()
+                            .text_color(rgb(p.status.bad.color.rgb()))
+                            .child(icon_weighted(I::Heart, 14., PhosphorWeight::Fill)),
+                    )
                     .child(ui_text!("settings.about.for_translators")),
             )
             .into_any_element()
