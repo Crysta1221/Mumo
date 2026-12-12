@@ -23,16 +23,163 @@ use tokio::{
     sync::{Mutex, watch},
 };
 
-pub use hub::{Repository, Variant};
+pub use hub::{
+    PLAMO_0_8B_TERMS_URL, PRIMARY_LOCAL_MODEL_REPO, Repository, Variant, default_selected_variant,
+    extract_quantization, is_recommended_variant, recommended_variant, repository_terms_url,
+    variant_quantization_label,
+};
 pub(crate) use runtime::Server;
 pub use runtime::shutdown;
 
 pub(crate) const PROVIDER_ID: &str = "mumo-local";
+const DISK_SPACE_SAFETY_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
+const RUNTIME_EXTRACTED_OVERHEAD_FACTOR: u64 = 3;
 static CHANGES: Mutex<()> = Mutex::const_new(());
 static INSTALLING: SyncMutex<Option<ActiveInstall>> = SyncMutex::new(None);
 static LEGACY_PROFILES: LazyLock<SyncMutex<HashMap<String, Option<Profile>>>> =
     LazyLock::new(|| SyncMutex::new(HashMap::new()));
 const CANCELLED: &str = "ダウンロードをキャンセルしました。";
+
+/// Estimated download size for installing a local model variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DownloadSizeEstimate {
+    pub model_bytes: u64,
+    pub runtime_bytes: u64,
+    pub total_bytes: u64,
+    pub runtime_installed: bool,
+}
+
+/// Returns whether the current platform supports the built-in managed local runtime (Windows x64 / ARM64).
+pub fn is_platform_supported() -> bool {
+    runtime::is_platform_supported()
+}
+
+/// Returns whether the managed `llama.cpp` runtime binary is already installed.
+pub fn is_runtime_installed(paths: &AppPaths) -> bool {
+    runtime::is_installed(&paths.local_models_dir())
+}
+
+/// Returns the compressed download size of the managed runtime for the current platform, if supported.
+pub fn runtime_download_size() -> Option<u64> {
+    runtime::runtime_download_size()
+}
+
+/// Computes total download bytes, including the runtime archive only when not yet installed.
+pub fn estimate_download_size(paths: &AppPaths, model_bytes: u64) -> DownloadSizeEstimate {
+    estimate_download_size_with_state(model_bytes, is_runtime_installed(paths), runtime_download_size())
+}
+
+fn estimate_download_size_with_state(
+    model_bytes: u64,
+    runtime_installed: bool,
+    runtime_archive_bytes: Option<u64>,
+) -> DownloadSizeEstimate {
+    let runtime_bytes = if runtime_installed {
+        0
+    } else {
+        runtime_archive_bytes.unwrap_or(0)
+    };
+    DownloadSizeEstimate {
+        model_bytes,
+        runtime_bytes,
+        total_bytes: model_bytes.saturating_add(runtime_bytes),
+        runtime_installed,
+    }
+}
+
+/// Formats a byte count using decimal MB / GB units across model, runtime, and total sizes.
+pub fn format_size(bytes: u64) -> String {
+    const GB: f64 = 1_000_000_000.0;
+    const MB: f64 = 1_000_000.0;
+    if bytes as f64 >= GB {
+        format!("{:.2} GB", bytes as f64 / GB)
+    } else if bytes >= 1_000_000 {
+        format!("{:.0} MB", bytes as f64 / MB)
+    } else if bytes == 0 {
+        "0 MB".to_owned()
+    } else {
+        format!("{:.1} MB", (bytes as f64 / MB).max(0.1))
+    }
+}
+
+/// Formats `received / total` in the exact same unit derived from `total` so progress displays stay consistent.
+pub fn format_progress(received: u64, total: u64) -> String {
+    const GB: f64 = 1_000_000_000.0;
+    const MB: f64 = 1_000_000.0;
+    if total == 0 {
+        return format_size(received);
+    }
+    if total as f64 >= GB {
+        format!(
+            "{:.2} / {:.2} GB",
+            received as f64 / GB,
+            total as f64 / GB
+        )
+    } else {
+        format!(
+            "{:.0} / {:.0} MB",
+            received as f64 / MB,
+            (total as f64 / MB).max(1.0)
+        )
+    }
+}
+
+fn required_disk_bytes(model_bytes: u64, runtime_bytes: u64) -> u64 {
+    let runtime_need = runtime_bytes.saturating_mul(RUNTIME_EXTRACTED_OVERHEAD_FACTOR);
+    model_bytes
+        .saturating_add(runtime_need)
+        .saturating_add(DISK_SPACE_SAFETY_MARGIN_BYTES)
+}
+
+fn check_disk_space_against(available: u64, required: u64) -> Result<(), String> {
+    if available < required {
+        return Err(format!(
+            "ディスクの空き容量が不足しています（必要: 約{}、空き: {}）。不要なファイルを削除してからやり直してください。",
+            format_size(required),
+            format_size(available),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn available_disk_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lpDirectoryName: *const u16,
+            lpFreeBytesAvailableToCaller: *mut u64,
+            lpTotalNumberOfBytes: *mut u64,
+            lpTotalNumberOfFreeBytes: *mut u64,
+        ) -> i32;
+    }
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut free_available = 0_u64;
+    let mut total_bytes = 0_u64;
+    let mut total_free = 0_u64;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free_available,
+            &mut total_bytes,
+            &mut total_free,
+        )
+    };
+    (ok != 0).then_some(free_available)
+}
+
+#[cfg(not(windows))]
+fn available_disk_bytes(_dir: &Path) -> Option<u64> {
+    None
+}
+
+fn check_disk_space(dir: &Path, required: u64) -> Result<(), String> {
+    if let Some(available) = available_disk_bytes(dir) {
+        check_disk_space_against(available, required)?;
+    }
+    Ok(())
+}
 
 struct ActiveInstall {
     id: uuid::Uuid,
@@ -148,6 +295,16 @@ fn file_error(error: impl std::fmt::Display) -> String {
     format!("ローカルモデルを保存できませんでした: {error}")
 }
 
+fn write_error(error: std::io::Error) -> String {
+    // Windows ERROR_DISK_FULL (112) / ERROR_HANDLE_DISK_FULL (39) or Unix ENOSPC (28)
+    if matches!(error.raw_os_error(), Some(112 | 39 | 28))
+        || error.kind() == std::io::ErrorKind::StorageFull
+    {
+        return "ディスクの空き容量が不足したためダウンロードを中断しました。空き容量を確保してからやり直してください。".into();
+    }
+    file_error(error)
+}
+
 fn client() -> Result<Client, String> {
     Client::builder()
         .https_only(true)
@@ -172,9 +329,14 @@ async fn download(
     cancellation: &mut Cancellation,
 ) -> Result<(), String> {
     let DownloadIntegrity { size, sha256 } = integrity;
-    let mut response = cancellation.during(client.get(url).send()).await?.and_then(|res| res.error_for_status())
-        .map_err(|_| "ダウンロードに失敗しました。公開ファイルかどうかとネットワークを確認してください。")?;
-    let mut file = tokio::fs::File::create(path).await.map_err(file_error)?;
+    let mut response = cancellation
+        .during(client.get(url).send())
+        .await?
+        .and_then(|res| res.error_for_status())
+        .map_err(|_| {
+            "ダウンロードに失敗しました。ネットワーク接続と配布元を確認してください。"
+        })?;
+    let mut file = tokio::fs::File::create(path).await.map_err(write_error)?;
     let mut hash = Sha256::new();
     let mut received = 0_u64;
     let mut last_report = std::time::Instant::now();
@@ -187,13 +349,15 @@ async fn download(
         while let Some(chunk) = cancellation
             .during(response.chunk())
             .await?
-            .map_err(|_| "ダウンロードが中断されました。")?
+            .map_err(|_| {
+                "ネットワーク接続が切断されたためダウンロードが中断されました。接続を確認してやり直してください。"
+            })?
         {
             received += chunk.len() as u64;
             if received > size {
                 return Err("配布元のファイルサイズが一致しません。".into());
             }
-            file.write_all(&chunk).await.map_err(file_error)?;
+            file.write_all(&chunk).await.map_err(write_error)?;
             hash.update(&chunk);
             if received == size || last_report.elapsed() >= Duration::from_millis(125) {
                 let _ = progress.send(Progress {
@@ -208,13 +372,19 @@ async fn download(
     }
     .await;
     // Tokio may still be writing on Windows; close the handle before the temporary path is dropped.
-    let flushed = file.flush().await.map_err(file_error);
+    let flushed = file.flush().await.map_err(write_error);
     result?;
     flushed?;
-    if received != size || crate::hex_lower(&hash.finalize()) != sha256 {
+    if received != size {
+        return Err(
+            "ダウンロードが途中で中断されました。ネットワーク接続を確認してやり直してください。"
+                .into(),
+        );
+    }
+    if crate::hex_lower(&hash.finalize()) != sha256 {
         return Err("ダウンロードしたファイルが配布元の内容と一致しません。".into());
     }
-    file.sync_all().await.map_err(file_error)
+    file.sync_all().await.map_err(write_error)
 }
 
 fn model_path(root: &Path, id: &str) -> PathBuf {
@@ -340,8 +510,21 @@ async fn install_model(
     let runtime = paths.local_models_dir();
     std::fs::create_dir_all(&root).map_err(file_error)?;
     std::fs::create_dir_all(&runtime).map_err(file_error)?;
+    let already_installed = find_model(&root, &runtime, &variant.sha256).ok();
+    let estimate = estimate_download_size(paths, variant.size);
+    let model_need = if already_installed.is_some() {
+        0
+    } else {
+        estimate.model_bytes
+    };
+    if estimate.runtime_bytes > 0 {
+        check_disk_space(&runtime, required_disk_bytes(0, estimate.runtime_bytes))?;
+    }
+    if model_need > 0 {
+        check_disk_space(&root, required_disk_bytes(model_need, estimate.runtime_bytes))?;
+    }
     let staged_runtime = runtime::stage(&client, &runtime, &progress, cancellation).await?;
-    if let Ok((model, _)) = find_model(&root, &runtime, &variant.sha256) {
+    if let Some((model, _)) = already_installed {
         installing.commit(cancellation)?;
         runtime::publish(&runtime, staged_runtime)?;
         return Ok(model);
@@ -568,5 +751,172 @@ mod tests {
         guard.commit(&cancellation).unwrap();
         assert!(!local_model_cancel(id));
         server.abort();
+    }
+
+    #[test]
+    fn download_size_includes_runtime_only_when_not_installed() {
+        let model_bytes = 573 * 1024 * 1024;
+        let runtime_bytes = 25_273_544;
+
+        let first = estimate_download_size_with_state(model_bytes, false, Some(runtime_bytes));
+        assert!(!first.runtime_installed);
+        assert_eq!(first.model_bytes, model_bytes);
+        assert_eq!(first.runtime_bytes, runtime_bytes);
+        assert_eq!(first.total_bytes, model_bytes + runtime_bytes);
+
+        let subsequent = estimate_download_size_with_state(model_bytes, true, Some(runtime_bytes));
+        assert!(subsequent.runtime_installed);
+        assert_eq!(subsequent.model_bytes, model_bytes);
+        assert_eq!(subsequent.runtime_bytes, 0);
+        assert_eq!(subsequent.total_bytes, model_bytes);
+
+        // Switching quantization updates total immediately.
+        let larger_model = 900 * 1024 * 1024;
+        let switched = estimate_download_size_with_state(larger_model, false, Some(runtime_bytes));
+        assert_eq!(switched.total_bytes, larger_model + runtime_bytes);
+    }
+
+    #[test]
+    fn estimate_download_size_detects_installed_runtime_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("config"), dir.path().join("local"));
+        let model_bytes = 573 * 1024 * 1024;
+
+        let before = estimate_download_size(&paths, model_bytes);
+        assert!(!before.runtime_installed);
+        if let Some(rt_size) = runtime_download_size() {
+            assert_eq!(before.runtime_bytes, rt_size);
+            assert_eq!(before.total_bytes, model_bytes + rt_size);
+        }
+
+        #[cfg(windows)]
+        {
+            let rt_dir = paths.local_models_dir().join("llama-b12758");
+            std::fs::create_dir_all(&rt_dir).unwrap();
+            std::fs::write(rt_dir.join("llama-server.exe"), b"stub").unwrap();
+            assert!(is_runtime_installed(&paths));
+            let after = estimate_download_size(&paths, model_bytes);
+            assert!(after.runtime_installed);
+            assert_eq!(after.runtime_bytes, 0);
+            assert_eq!(after.total_bytes, model_bytes);
+        }
+    }
+
+    #[test]
+    fn size_formatting_uses_consistent_units() {
+        assert_eq!(format_size(0), "0 MB");
+        assert_eq!(format_size(500 * 1000), "0.5 MB");
+        assert_eq!(format_size(25 * 1000 * 1000), "25 MB");
+        assert_eq!(format_size(573 * 1000 * 1000), "573 MB");
+        assert_eq!(format_size(2 * 1000 * 1000 * 1000), "2.00 GB");
+
+        assert_eq!(
+            format_progress(120 * 1000 * 1000, 573 * 1000 * 1000),
+            "120 / 573 MB"
+        );
+        assert_eq!(
+            format_progress(500 * 1000 * 1000, 2 * 1000 * 1000 * 1000),
+            "0.50 / 2.00 GB"
+        );
+    }
+
+    #[test]
+    fn insufficient_disk_space_returns_clear_error() {
+        let required = required_disk_bytes(600 * 1024 * 1024, 25 * 1024 * 1024);
+        let err = check_disk_space_against(100 * 1024 * 1024, required).unwrap_err();
+        assert!(err.contains("空き容量が不足"));
+        assert!(check_disk_space_against(required, required).is_ok());
+    }
+
+    #[tokio::test]
+    async fn interrupted_network_download_fails_and_is_not_treated_as_installed() {
+        use tokio::net::TcpListener;
+
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(root.path().join("config"), root.path().join("local"));
+        std::fs::create_dir_all(paths.models_dir()).unwrap();
+        let partial = tempfile::NamedTempFile::new_in(paths.models_dir())
+            .unwrap()
+            .into_temp_path();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0_u8; 2048]).await.unwrap();
+            // Send only 4 bytes out of 1000 and abruptly close the connection.
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nGGUF")
+                .await;
+            drop(socket);
+        });
+
+        let client = Client::new();
+        let progress = tokio::sync::mpsc::unbounded_channel().0;
+        let (_tx, rx) = watch::channel(false);
+        let mut cancellation = Cancellation(rx);
+        let err = download(
+            &client,
+            url,
+            &partial,
+            DownloadIntegrity {
+                size: 1000,
+                sha256: &"a".repeat(64),
+            },
+            "model",
+            &progress,
+            &mut cancellation,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("中断"));
+        drop(partial);
+        assert!(local_models_list(&paths).unwrap().is_empty());
+        assert_eq!(paths.models_dir().read_dir().unwrap().count(), 0);
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn truncated_or_metadata_only_model_files_are_never_treated_as_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("config"), dir.path().join("local"));
+        std::fs::create_dir_all(paths.models_dir()).unwrap();
+        let id = "c".repeat(64);
+        let model = InstalledModel {
+            id: id.clone(),
+            repo: PRIMARY_LOCAL_MODEL_REPO.into(),
+            file: "plamo-3-translate-0.8b-Q4_K_M.gguf".into(),
+            size: 1000,
+            profile: Profile::Plamo,
+        };
+        let path = model_path(&paths.models_dir(), &id);
+        std::fs::write(
+            path.with_extension("json"),
+            serde_json::to_vec(&model).unwrap(),
+        )
+        .unwrap();
+        // Write only partial bytes (< 1000).
+        std::fs::write(&path, b"GGUFpartial").unwrap();
+
+        assert!(read_model(&paths.models_dir(), &id).is_err());
+        assert!(local_models_list(&paths).unwrap().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn runtime_publish_recovers_from_broken_existing_runtime_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let broken = root.join("llama-b12758");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join("partial.tmp"), b"broken").unwrap();
+        assert!(!runtime::is_installed(root));
+
+        let staged = tempfile::tempdir_in(root).unwrap();
+        std::fs::write(staged.path().join("llama-server.exe"), b"binary").unwrap();
+        runtime::publish(root, Some(staged)).unwrap();
+
+        assert!(runtime::is_installed(root));
+        assert!(!broken.join("partial.tmp").exists());
     }
 }

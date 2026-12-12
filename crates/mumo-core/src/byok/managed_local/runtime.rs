@@ -26,6 +26,8 @@ mod windows {
 
     const VERSION: &str = "b12758";
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    pub(super) const RUNTIME_ARCHIVE_SIZE_X64: u64 = 25_273_544;
+    pub(super) const RUNTIME_ARCHIVE_SIZE_ARM64: u64 = 13_342_685;
     static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     static SERVERS: Mutex<Servers> = Mutex::new(Servers {
         active: None,
@@ -76,12 +78,42 @@ mod windows {
         if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
             Ok(())
         } else {
-            Err("内蔵のローカルLLMは64ビット版Windowsで利用できます。".into())
+            Err("内蔵のローカルLLMは64ビット版Windows（x64 / ARM64）で利用できます。".into())
         }
+    }
+
+    pub(in crate::byok::managed_local) fn is_platform_supported() -> bool {
+        check_platform().is_ok()
+    }
+
+    pub(in crate::byok::managed_local) fn runtime_archive_spec() -> Option<(&'static str, u64, &'static str)> {
+        if cfg!(target_arch = "aarch64") {
+            Some((
+                "arm64",
+                RUNTIME_ARCHIVE_SIZE_ARM64,
+                "48bbc84b35afce057df9efffb5ddb266ff7e537f20f8719a135df43aa7efd5eb",
+            ))
+        } else if cfg!(target_arch = "x86_64") {
+            Some((
+                "x64",
+                RUNTIME_ARCHIVE_SIZE_X64,
+                "cc705feb715dd11e2710007710d878e19e16a5a6f6a8d003bf9dda6ded4fe6c8",
+            ))
+        } else {
+            None
+        }
+    }
+
+    pub(in crate::byok::managed_local) fn runtime_download_size() -> Option<u64> {
+        runtime_archive_spec().map(|(_, size, _)| size)
     }
 
     fn directory(root: &Path) -> PathBuf {
         root.join(format!("llama-{VERSION}"))
+    }
+
+    pub(in crate::byok::managed_local) fn is_installed(root: &Path) -> bool {
+        directory(root).join("llama-server.exe").is_file()
     }
 
     pub(in crate::byok::managed_local) async fn stage(
@@ -90,21 +122,12 @@ mod windows {
         progress: &UnboundedSender<Progress>,
         cancellation: &mut Cancellation,
     ) -> Result<Option<tempfile::TempDir>, String> {
-        if directory(root).join("llama-server.exe").is_file() {
+        if is_installed(root) {
             return Ok(None);
         }
-        let (arch, size, hash) = if cfg!(target_arch = "aarch64") {
-            (
-                "arm64",
-                13_342_685,
-                "48bbc84b35afce057df9efffb5ddb266ff7e537f20f8719a135df43aa7efd5eb",
-            )
-        } else {
-            (
-                "x64",
-                25_273_544,
-                "cc705feb715dd11e2710007710d878e19e16a5a6f6a8d003bf9dda6ded4fe6c8",
-            )
+        let Some((arch, size, hash)) = runtime_archive_spec() else {
+            check_platform()?;
+            unreachable!();
         };
         let archive = tempfile::NamedTempFile::new_in(root)
             .map_err(file_error)?
@@ -121,6 +144,11 @@ mod windows {
         )
         .await?;
         cancellation.check()?;
+        let _ = progress.send(Progress {
+            phase: "extracting",
+            received: 0,
+            total: 0,
+        });
         let staging = tempfile::tempdir_in(root).map_err(file_error)?;
         let staged = tokio::task::spawn_blocking(move || -> Result<_, String> {
             let tar = std::env::var_os("SystemRoot")
@@ -155,7 +183,15 @@ mod windows {
         staged: Option<tempfile::TempDir>,
     ) -> Result<(), String> {
         if let Some(staged) = staged {
-            std::fs::rename(staged.path(), directory(root)).map_err(file_error)?;
+            let target = directory(root);
+            if target.exists() && !is_installed(root) {
+                let _ = std::fs::remove_dir_all(&target);
+            }
+            if !is_installed(root) {
+                std::fs::rename(staged.path(), &target).map_err(file_error)?;
+                // Ownership of the directory moved to `target`; avoid spurious drop cleanup.
+                let _ = staged.keep();
+            }
         }
         Ok(())
     }
@@ -309,7 +345,10 @@ pub(crate) use windows::Server;
 #[cfg(windows)]
 pub use windows::shutdown;
 #[cfg(windows)]
-pub(super) use windows::{check_platform, publish, release, stage, start};
+pub(super) use windows::{
+    check_platform, is_installed, is_platform_supported, publish, release, runtime_download_size,
+    stage, start,
+};
 
 #[cfg(not(windows))]
 pub(crate) struct Server {
@@ -321,7 +360,19 @@ pub(crate) struct Server {
 pub fn shutdown() {}
 #[cfg(not(windows))]
 pub(super) fn check_platform() -> Result<(), String> {
-    Err("内蔵のローカルLLMはWindowsで利用できます。".into())
+    Err("内蔵のローカルLLMは64ビット版Windows（x64 / ARM64）で利用できます。".into())
+}
+#[cfg(not(windows))]
+pub(super) fn is_platform_supported() -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub(super) fn is_installed(_: &Path) -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub(super) fn runtime_download_size() -> Option<u64> {
+    None
 }
 #[cfg(not(windows))]
 pub(super) async fn stage(
