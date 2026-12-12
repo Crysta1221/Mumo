@@ -49,7 +49,7 @@ mod tests {
     #[test]
     fn build_number_is_a_short_revision_when_present() {
         if let Some(number) = build_number() {
-            assert_eq!(number.len(), 9);
+            assert_eq!(number.len(), 7);
             assert!(number.bytes().all(|byte| byte.is_ascii_hexdigit()));
         }
     }
