@@ -30,13 +30,26 @@ const SEARCH_RESULT_PAGE: usize = 30;
 const CONTEXT_BEFORE_CHARS: usize = 16;
 const CONTEXT_AFTER_CHARS: usize = 60;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BodyMatch {
+    pub(super) message_id: String,
+    pub(super) excerpt: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct IndexedMessageText {
+    message_id: String,
+    text: String,
+}
+
 pub(super) struct SearchState {
     scroll: ScrollHandle,
     selected: Option<String>,
     limit: usize,
     reading: bool,
     cache: BodyCache,
-    excerpts: HashMap<String, String>,
+    matches: HashMap<String, BodyMatch>,
+    failed_count: usize,
     query: String,
 }
 
@@ -48,7 +61,8 @@ impl Default for SearchState {
             limit: SEARCH_RESULT_PAGE,
             reading: false,
             cache: BodyCache::default(),
-            excerpts: HashMap::new(),
+            matches: HashMap::new(),
+            failed_count: 0,
             query: String::new(),
         }
     }
@@ -57,7 +71,8 @@ impl Default for SearchState {
 impl SearchState {
     pub(super) fn reset_results(&mut self) {
         self.query.clear();
-        self.excerpts.clear();
+        self.matches.clear();
+        self.failed_count = 0;
         self.selected = None;
         self.limit = SEARCH_RESULT_PAGE;
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -71,48 +86,80 @@ impl SearchState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SearchEmptyState {
+    HistoryEmpty,
+    ReadFailed,
+    NoResults,
+}
+
+fn search_empty_state(
+    sessions_empty: bool,
+    failed_count: usize,
+    query: &str,
+) -> SearchEmptyState {
+    if sessions_empty {
+        SearchEmptyState::HistoryEmpty
+    } else if !query.trim().is_empty() && failed_count > 0 {
+        SearchEmptyState::ReadFailed
+    } else {
+        SearchEmptyState::NoResults
+    }
+}
+
 // Reuse recent history across keystrokes, but never retain the entire archive.
 const BODY_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 struct BodyCache {
-    lines: HashMap<String, Vec<String>>,
+    lines: HashMap<String, Vec<IndexedMessageText>>,
     bytes: usize,
 }
 
 impl BodyCache {
-    fn search(
+    fn search<E>(
         &mut self,
         id: &str,
         query: &str,
         lower: &str,
-        load: impl FnOnce() -> Vec<String>,
-    ) -> Option<String> {
+        load: impl FnOnce() -> Result<Vec<IndexedMessageText>, E>,
+    ) -> Result<Option<BodyMatch>, E> {
         if let Some(lines) = self.lines.get(id) {
-            return find_excerpt(lines, query, lower);
+            return Ok(find_match(lines, query, lower));
         }
-        let lines = load();
-        let excerpt = find_excerpt(&lines, query, lower);
-        let cost = lines.capacity() * size_of::<String>()
-            + lines.iter().map(String::capacity).sum::<usize>()
+        let lines = load()?;
+        let found = find_match(&lines, query, lower);
+        let cost = lines.capacity() * size_of::<IndexedMessageText>()
+            + lines
+                .iter()
+                .map(|entry| entry.message_id.capacity() + entry.text.capacity())
+                .sum::<usize>()
             + id.len();
         if cost <= BODY_CACHE_BYTES - self.bytes {
             self.bytes += cost;
             self.lines.insert(id.to_owned(), lines);
         }
-        excerpt
+        Ok(found)
     }
 }
 
-fn find_excerpt(lines: &[String], query: &str, lower: &str) -> Option<String> {
-    lines.iter().find_map(|line| {
-        if let Some(first) = first_match_byte_range(line, query).first() {
-            return Some(slice_context(line, first.start, first.end));
+fn find_match(lines: &[IndexedMessageText], query: &str, lower: &str) -> Option<BodyMatch> {
+    lines.iter().find_map(|entry| {
+        if let Some(first) = first_match_byte_range(&entry.text, query).first() {
+            return Some(BodyMatch {
+                message_id: entry.message_id.clone(),
+                excerpt: slice_context(&entry.text, first.start, first.end),
+            });
         }
         // String lowercasing also handles contextual forms such as Greek final sigma.
-        line.to_lowercase()
+        entry
+            .text
+            .to_lowercase()
             .contains(lower)
-            .then(|| slice_context(line, 0, line.len().min(60)))
+            .then(|| BodyMatch {
+                message_id: entry.message_id.clone(),
+                excerpt: slice_context(&entry.text, 0, entry.text.len().min(60)),
+            })
     })
 }
 
@@ -140,32 +187,39 @@ impl Workspace {
             .collect();
         let mut cache = std::mem::take(&mut dialog.search.cache);
         dialog.search.reading = true;
+        dialog.search.failed_count = 0;
         dialog.search.query.clone_from(&query);
         let store = self.services.sessions.clone();
         let runtime = self.services.runtime.clone();
         cx.spawn_in(window, async move |view, cx| {
             for (index, batch) in ids.chunks(SEARCH_READ_BATCH).enumerate() {
                 let batch = batch.to_vec();
+                let batch_len = batch.len();
                 let store = store.clone();
                 let needle = query.clone();
-                let (returned, hits) = runtime
+                let batch_result = runtime
                     .spawn_blocking(move || {
                         let lower = needle.to_lowercase();
                         let mut hits = Vec::new();
+                        let mut failed = 0usize;
                         for id in batch {
-                            if let Some(excerpt) = cache.search(&id, &needle, &lower, || {
+                            match cache.search(&id, &needle, &lower, || {
                                 store
                                     .load_for_search(&id)
                                     .map(|file| extract_session_texts(&file))
-                                    .unwrap_or_default()
                             }) {
-                                hits.push((id, excerpt));
+                                Ok(Some(matched)) => hits.push((id, matched)),
+                                Ok(None) => {}
+                                Err(_) => failed += 1,
                             }
                         }
-                        (cache, hits)
+                        (cache, hits, failed)
                     })
-                    .await
-                    .unwrap_or_default();
+                    .await;
+                let (returned, hits, failed) = match batch_result {
+                    Ok(output) => output,
+                    Err(_) => (BodyCache::default(), Vec::new(), batch_len),
+                };
                 cache = returned;
                 let more = (index + 1) * SEARCH_READ_BATCH < ids.len();
                 let keep_loading = view
@@ -184,7 +238,8 @@ impl Workspace {
                         let changed =
                             dialog.search.query != query || entry.read(cx).value().trim() != query;
                         if !changed {
-                            dialog.search.excerpts.extend(hits);
+                            dialog.search.matches.extend(hits);
+                            dialog.search.failed_count += failed;
                         }
                         let keep_loading = more && !changed;
                         dialog.search.reading = keep_loading;
@@ -210,6 +265,7 @@ impl Workspace {
 pub(super) struct SearchHit<'a> {
     pub(super) session: &'a Session,
     pub(super) excerpt: Option<&'a str>,
+    pub(super) message_id: Option<&'a str>,
 }
 
 impl Dialog {
@@ -231,6 +287,11 @@ impl Dialog {
         let count = results.len();
         let limit = self.search.limit;
         let reading = self.search.reading && !query.trim().is_empty();
+        let failed_count = if self.search.query == query.trim() {
+            self.search.failed_count
+        } else {
+            0
+        };
         let list_max_height =
             px(368.).min((window.viewport_size().height * 0.88 - px(152.)).max(px(0.)));
         let scroll = self.search.scroll.clone();
@@ -245,6 +306,7 @@ impl Dialog {
             .enumerate()
             .map(|(index, hit)| {
                 let id = hit.session.id.clone();
+                let target_message_id = hit.message_id.map(str::to_owned);
                 let color = mode_palette(hit.session.mode, scheme);
                 let busy = workspace.jobs.contains_key(&id);
                 let active_row = Some(index) == selected;
@@ -332,7 +394,12 @@ impl Dialog {
                     }))
                     .child(row_content)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.pick_session(id.clone(), window, cx);
+                        this.pick_session_at_message(
+                            id.clone(),
+                            target_message_id.clone(),
+                            window,
+                            cx,
+                        );
                     }))
             });
 
@@ -360,7 +427,13 @@ impl Dialog {
                 let results = dialog.search_results(this, &query);
                 if key == "enter" {
                     if let Some(index) = dialog.search.active_index(&results, &query) {
-                        this.pick_session(results[index].session.id.clone(), window, cx);
+                        let hit = &results[index];
+                        this.pick_session_at_message(
+                            hit.session.id.clone(),
+                            hit.message_id.map(str::to_owned),
+                            window,
+                            cx,
+                        );
                     }
                     window.prevent_default();
                     cx.stop_propagation();
@@ -434,21 +507,54 @@ impl Dialog {
                             .flex_col()
                             .gap(px(2.))
                             .when(count == 0 && !reading, |list| {
+                                let empty = search_empty_state(
+                                    workspace.sessions.is_empty(),
+                                    failed_count,
+                                    &query,
+                                );
+                                let color = match empty {
+                                    SearchEmptyState::ReadFailed => rgb(palette.destructive.rgb()),
+                                    SearchEmptyState::HistoryEmpty
+                                    | SearchEmptyState::NoResults => {
+                                        rgb(palette.muted_foreground.rgb())
+                                    }
+                                };
+                                let message = match empty {
+                                    SearchEmptyState::HistoryEmpty => {
+                                        ui_text!("common.history_empty")
+                                    }
+                                    SearchEmptyState::ReadFailed => {
+                                        ui_text!("search.load_failed")
+                                    }
+                                    SearchEmptyState::NoResults => {
+                                        ui_text!("common.no_results")
+                                    }
+                                };
                                 list.child(
                                     div()
                                         .px(px(12.))
                                         .py(px(24.))
                                         .text_center()
                                         .text_size(px(14.))
-                                        .text_color(rgb(palette.muted_foreground.rgb()))
-                                        .child(if workspace.sessions.is_empty() {
-                                            ui_text!("common.history_empty")
-                                        } else {
-                                            ui_text!("common.no_results")
-                                        }),
+                                        .text_color(color)
+                                        .child(message),
                                 )
                             })
                             .children(rows)
+                            .when(count > 0 && failed_count > 0 && !reading, |list| {
+                                list.child(
+                                    div()
+                                        .px(px(12.))
+                                        .py(px(8.))
+                                        .text_center()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(palette.status.warn.color.rgb()))
+                                        .child(ui_fmt!(
+                                            "search.load_error",
+                                            count = failed_count
+                                        )),
+                                )
+                            })
                             .when(limit < count, |list| {
                                 list.child(
                                     canvas(
@@ -568,27 +674,31 @@ impl Dialog {
                 .map(|session| SearchHit {
                     session,
                     excerpt: None,
+                    message_id: None,
                 })
                 .collect();
         }
         let lower_needle = needle.to_lowercase();
         let mut results = Vec::new();
         for session in &workspace.sessions {
+            let body_match = (self.search.query == needle)
+                .then(|| self.search.matches.get(&session.id))
+                .flatten();
             let in_title = !first_match_byte_range(&session.title, needle).is_empty()
                 || session.title.to_lowercase().contains(&lower_needle);
             if in_title {
                 results.push(SearchHit {
                     session,
-                    excerpt: None,
+                    excerpt: body_match.map(|matched| matched.excerpt.as_str()),
+                    message_id: body_match.map(|matched| matched.message_id.as_str()),
                 });
                 continue;
             }
-            if self.search.query == needle
-                && let Some(excerpt) = self.search.excerpts.get(&session.id)
-            {
+            if let Some(matched) = body_match {
                 results.push(SearchHit {
                     session,
-                    excerpt: Some(excerpt),
+                    excerpt: Some(matched.excerpt.as_str()),
+                    message_id: Some(matched.message_id.as_str()),
                 });
             }
         }
@@ -618,19 +728,26 @@ fn slice_context(text: &str, match_start_byte: usize, match_end_byte: usize) -> 
     out
 }
 
-pub(super) fn extract_session_texts(file: &SessionFile) -> Vec<String> {
+fn extract_session_texts(file: &SessionFile) -> Vec<IndexedMessageText> {
     let mut out = Vec::new();
     for msg in &file.messages {
+        let message_id = msg.id().to_owned();
         match msg {
             ChatMessage::User {
                 text, attachment, ..
             } => {
                 if !text.trim().is_empty() {
-                    out.push(text.clone());
+                    out.push(IndexedMessageText {
+                        message_id,
+                        text: text.clone(),
+                    });
                 } else if let Some(name) = attachment.as_ref().and_then(|a| a["name"].as_str())
                     && !name.trim().is_empty()
                 {
-                    out.push(name.to_owned());
+                    out.push(IndexedMessageText {
+                        message_id,
+                        text: name.to_owned(),
+                    });
                 }
             }
             ChatMessage::Assistant {
@@ -719,24 +836,27 @@ pub(super) fn extract_session_texts(file: &SessionFile) -> Vec<String> {
                     .collect::<Vec<_>>()
                     .join(" ");
                 if !joined.is_empty() {
-                    out.push(joined);
+                    out.push(IndexedMessageText {
+                        message_id,
+                        text: joined,
+                    });
                 }
             }
             ChatMessage::Assistant { reply: None, .. } => {}
         }
     }
-    for line in &mut out {
-        if !line.contains(char::is_whitespace) {
+    for entry in &mut out {
+        if !entry.text.contains(char::is_whitespace) {
             continue;
         }
-        let mut normalized = String::with_capacity(line.len());
-        for word in line.split_whitespace() {
+        let mut normalized = String::with_capacity(entry.text.len());
+        for word in entry.text.split_whitespace() {
             if !normalized.is_empty() {
                 normalized.push(' ');
             }
             normalized.push_str(word);
         }
-        *line = normalized;
+        entry.text = normalized;
     }
     out
 }
@@ -744,32 +864,126 @@ pub(super) fn extract_session_texts(file: &SessionFile) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mumo_core::storage::Mode;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    fn indexed(id: &str, text: &str) -> IndexedMessageText {
+        IndexedMessageText {
+            message_id: id.into(),
+            text: text.into(),
+        }
+    }
 
     #[test]
     fn edits_invalidate_pending_batches_even_when_the_query_is_retyped() {
         let mut state = SearchState {
             query: "test".into(),
+            failed_count: 2,
             ..Default::default()
         };
-        state.excerpts.insert("a".into(), "test".into());
+        state.matches.insert(
+            "a".into(),
+            BodyMatch {
+                message_id: "m1".into(),
+                excerpt: "test".into(),
+            },
+        );
         state.reset_results();
-        assert!(state.excerpts.is_empty());
+        assert!(state.matches.is_empty());
+        assert_eq!(state.failed_count, 0);
         assert_ne!(state.query, "test");
     }
 
     #[test]
     fn repeated_queries_reuse_text_and_oversized_entries_still_match() {
         let mut cache = BodyCache::default();
-        let text = cache.search("1", "猫", "猫", || vec!["犬と猫".into()]);
-        assert_eq!(text.as_deref(), Some("犬と猫"));
+        let hit = cache
+            .search::<&str>("1", "猫", "猫", || Ok(vec![indexed("m1", "犬と猫")]))
+            .unwrap();
+        assert_eq!(
+            hit,
+            Some(BodyMatch {
+                message_id: "m1".into(),
+                excerpt: "犬と猫".into(),
+            })
+        );
         assert!(
             cache
-                .search("1", "鳥", "鳥", || panic!("reloaded"))
+                .search::<&str>("1", "鳥", "鳥", || panic!("reloaded"))
+                .unwrap()
                 .is_none()
         );
-        let hit = cache.search("2", "a", "a", || vec!["a".repeat(BODY_CACHE_BYTES)]);
-        assert_eq!(hit, Some(format!("{}…", "a".repeat(61))));
+        let hit = cache
+            .search::<&str>("2", "a", "a", || {
+                Ok(vec![indexed("m2", &"a".repeat(BODY_CACHE_BYTES))])
+            })
+            .unwrap();
+        assert_eq!(
+            hit,
+            Some(BodyMatch {
+                message_id: "m2".into(),
+                excerpt: format!("{}…", "a".repeat(61)),
+            })
+        );
         assert!(!cache.lines.contains_key("2"));
+    }
+
+    #[test]
+    fn body_search_returns_error_on_load_failure_and_distinguishes_from_zero_results() {
+        let mut cache = BodyCache::default();
+        let err = cache.search::<&str>("bad", "hello", "hello", || Err("io failure"));
+        assert_eq!(err, Err("io failure"));
+        assert!(!cache.lines.contains_key("bad"));
+
+        assert_eq!(
+            search_empty_state(false, 1, "hello"),
+            SearchEmptyState::ReadFailed
+        );
+        assert_eq!(
+            search_empty_state(false, 0, "hello"),
+            SearchEmptyState::NoResults
+        );
+        assert_eq!(
+            search_empty_state(true, 0, "hello"),
+            SearchEmptyState::HistoryEmpty
+        );
+        assert_eq!(
+            search_empty_state(false, 2, "   "),
+            SearchEmptyState::NoResults
+        );
+    }
+
+    #[test]
+    fn body_search_resolves_target_message_id_in_long_session() {
+        let file = SessionFile {
+            id: "s1".into(),
+            title: "Long session".into(),
+            created_at: 0,
+            updated_at: None,
+            messages: vec![
+                ChatMessage::User {
+                    id: "u1".into(),
+                    mode: Mode::Translate,
+                    text: "early needle phrase".into(),
+                    attachment: None,
+                    extra: BTreeMap::new(),
+                },
+                ChatMessage::Assistant {
+                    id: "a1".into(),
+                    mode: Mode::Translate,
+                    model_ref: None,
+                    reply: Some(json!({"type": "translation", "text": "後の訳文"})),
+                    extra: BTreeMap::new(),
+                },
+            ],
+            extra: BTreeMap::new(),
+        };
+        let texts = extract_session_texts(&file);
+        let early = find_match(&texts, "needle", "needle").unwrap();
+        assert_eq!(early.message_id, "u1");
+        let reply = find_match(&texts, "訳文", "訳文").unwrap();
+        assert_eq!(reply.message_id, "a1");
     }
 
     #[test]

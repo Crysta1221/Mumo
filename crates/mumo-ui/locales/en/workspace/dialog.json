@@ -1,5 +1,5 @@
 {
-  "render.chat_delete": "Delete this chat?",
-  "render.chat_delete_history": "You are about to delete \"{title}\". All chat history data will be removed from this device.",
+  "render.chat_delete": "Delete this history item?",
+  "render.chat_delete_history": "You are about to delete \"{title}\". All data in this history item will be removed from this device.",
   "render.settings": "{} settings"
 }

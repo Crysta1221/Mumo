@@ -5,9 +5,11 @@
   "day_group.label_3": "Last 7 Days",
   "day_group.label_4": "Last 30 Days",
   "day_group.label_5": "Older",
-  "history_row.chat_action": "Chat actions",
+  "history_row.chat_action": "History actions",
   "history_row.name": "Rename",
-  "load_session.history_error": "Could not open conversation. {error}",
+  "load_session.history_error": "Could not open history item. {error}",
   "reload_history.history_load_error": "Could not load history. {error}",
+  "sidebar.learn": "New Lesson",
+  "sidebar.talk": "New Chat",
   "sidebar.translation": "New Translation"
 }

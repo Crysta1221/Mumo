@@ -1,7 +1,9 @@
 {
-  "history_count": "{count} conversations",
+  "history_count": "{count} history items",
+  "load_error": "Could not read some history items ({count}).",
+  "load_failed": "Could not read history messages.",
   "navigate": "Navigate",
-  "query": "Search chats",
+  "query": "Search history",
   "reading_messages": "Loading messages…",
   "result_count": "{count} results",
   "results": "Search results"

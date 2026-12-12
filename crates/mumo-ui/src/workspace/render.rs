@@ -43,8 +43,19 @@ impl Render for Workspace {
         }
         self.palette = mix_palette(&self.palette_from, &self.palette_target, p_t);
 
+        let pending_scroll_target = self.pending_scroll_message.clone();
         let first = self.session.as_ref().map_or(0, |session| {
-            session.messages.len().saturating_sub(self.chat_limit)
+            let base = session.messages.len().saturating_sub(self.chat_limit);
+            if let Some(target_id) = pending_scroll_target.as_deref()
+                && let Some(pos) = session
+                    .messages
+                    .iter()
+                    .position(|msg| msg.id() == target_id)
+            {
+                base.min(pos)
+            } else {
+                base
+            }
         });
 
         let quiz_specs: Vec<(String, bool)> = self
@@ -211,14 +222,59 @@ impl Render for Workspace {
             }
             let previous = index.checked_sub(1).and_then(|index| messages.get(index));
             let next = messages.get(index + 1);
-            message_elements.push(self.message(
+            let msg_el = self.message(
                 message,
                 [previous, next],
                 active_speech.as_ref(),
                 workspace_weak.clone(),
                 window,
                 cx,
-            ));
+            );
+            if pending_scroll_target.as_deref() == Some(message.id()) {
+                let viewport = chat_scroll.clone();
+                let workspace = workspace_weak.clone();
+                let target_id = message.id().to_owned();
+                message_elements.push(
+                    div()
+                        .relative()
+                        .w_full()
+                        .child(msg_el)
+                        .child(
+                            canvas(
+                                move |bounds, window, cx| {
+                                    let max = viewport.max_offset().y;
+                                    let offset = viewport.offset();
+                                    let target_top =
+                                        bounds.origin.y - viewport.bounds().top() - offset.y;
+                                    let desired_y =
+                                        -(target_top - px(24.)).clamp(px(0.), max.max(px(0.)));
+                                    let workspace = workspace.clone();
+                                    let target_id = target_id.clone();
+                                    let viewport = viewport.clone();
+                                    window.defer(cx, move |window, cx| {
+                                        viewport.set_offset(gpui_kit::point(offset.x, desired_y));
+                                        let _ = workspace.update(cx, |this, _| {
+                                            if this.pending_scroll_message.as_deref()
+                                                == Some(target_id.as_str())
+                                            {
+                                                this.pending_scroll_message = None;
+                                            }
+                                        });
+                                        window.refresh();
+                                    });
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size(px(1.)),
+                        )
+                        .into_any_element(),
+                );
+            } else {
+                message_elements.push(msg_el);
+            }
         }
         if let Some((pending_user, stream)) = pending {
             if prev_mode != Some(pending_user.mode()) {
@@ -342,6 +398,7 @@ impl Render for Workspace {
         let scroll_extent = {
             let latest = self.chat_extent.clone();
             let anchor = self.chat_anchor.take();
+            let skip_auto_bottom = pending_scroll_target.is_some();
             let scroll = chat_scroll.clone();
             canvas(
                 move |_, window, cx| {
@@ -350,7 +407,7 @@ impl Render for Workspace {
                     let offset = scroll.offset();
                     let next = if let Some((previous_max, previous_offset)) = anchor {
                         Some((previous_offset - (max - previous_max)).clamp(-max, px(0.)))
-                    } else if before != max && before + offset.y <= px(80.) {
+                    } else if !skip_auto_bottom && before != max && before + offset.y <= px(80.) {
                         Some(-max)
                     } else {
                         None

@@ -25,7 +25,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, rgb,
 };
-use mumo_core::{storage::Session, theme::mode_palette};
+use mumo_core::{
+    storage::{ChatMessage, Mode, Session},
+    theme::mode_palette,
+};
 use std::time::{Duration, Instant};
 
 pub(super) struct HistoryRename {
@@ -94,11 +97,34 @@ impl Workspace {
         self.chat_limit = CHAT_PAGE_SIZE;
         self.chat_extent = Default::default();
         self.chat_anchor = None;
+        self.pending_scroll_message = None;
     }
 
     pub(super) fn pick_session(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_session_at_message(id, None, window, cx);
+    }
+
+    pub(super) fn pick_session_at_message(
+        &mut self,
+        id: String,
+        target_message_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_dialog(window, cx);
         if self.session.as_ref().is_some_and(|file| file.id == id) {
+            if let Some(message_id) = target_message_id {
+                let required_limit = self.session.as_ref().and_then(|file| {
+                    chat_limit_for_message(&file.messages, &message_id, self.chat_limit)
+                });
+                self.close_open_document(window, cx);
+                if let Some(required_limit) = required_limit {
+                    self.chat_limit = required_limit;
+                }
+                self.chat_anchor = None;
+                self.pending_scroll_message = Some(message_id);
+                cx.notify();
+            }
             return;
         }
         self.speech.update(cx, |s, cx| s.stop(cx));
@@ -106,11 +132,17 @@ impl Workspace {
         if let Some(session) = self.sessions.iter().find(|session| session.id == id) {
             self.mode = session.mode;
         }
-        self.load_session(id, window, cx);
+        self.load_session(id, target_message_id, window, cx);
         self.refresh_composer(window, cx);
     }
 
-    fn load_session(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn load_session(
+        &mut self,
+        id: String,
+        target_message_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.session_request = self.session_request.wrapping_add(1);
         let request = self.session_request;
         self.loading = Some(id.clone());
@@ -131,6 +163,11 @@ impl Workspace {
                 this.loading = None;
                 match result {
                     Ok(file) => {
+                        let required_limit = target_message_id.as_deref().and_then(|message_id| {
+                            chat_limit_for_message(&file.messages, message_id, CHAT_PAGE_SIZE)
+                        });
+                        let pending_target =
+                            required_limit.and_then(|_| target_message_id.clone());
                         this.session = Some(file);
                         this.session_needs_creation = false;
                         this.model_override = None;
@@ -139,7 +176,12 @@ impl Workspace {
                         this.clear_attachment();
                         this.toast = None;
                         this.reset_chat_scroll();
-                        this.chat_scroll.scroll_to_bottom();
+                        if let (Some(limit), Some(message_id)) = (required_limit, pending_target) {
+                            this.chat_limit = limit;
+                            this.pending_scroll_message = Some(message_id);
+                        } else {
+                            this.chat_scroll.scroll_to_bottom();
+                        }
                         if this.dialog.is_none()
                             && this.open_document.is_none()
                             && !this
@@ -175,7 +217,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.loading.as_deref() == Some(session_id) {
-            self.load_session(session_id.to_owned(), window, cx);
+            self.load_session(session_id.to_owned(), None, window, cx);
         }
     }
 
@@ -255,7 +297,7 @@ impl Workspace {
                 action(
                     "new-session",
                     I::NotePencil,
-                    ui_text!("workspace.history.sidebar.translation"),
+                    new_session_label(self.mode),
                     ButtonVariant::Default,
                 )
                 .when(narrow, |button| {
@@ -272,7 +314,7 @@ impl Workspace {
                 action(
                     "find-session",
                     I::MagnifyingGlass,
-                    ui_text!("common.search"),
+                    ui_text!("search.query"),
                     ButtonVariant::Ghost,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -781,6 +823,28 @@ fn history_group(
         .into_any_element()
 }
 
+fn new_session_label(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Translate => ui_text!("workspace.history.sidebar.translation"),
+        Mode::Talk => ui_text!("workspace.history.sidebar.talk"),
+        Mode::Learn => ui_text!("workspace.history.sidebar.learn"),
+    }
+}
+
+/// Computes the minimum `chat_limit` required to render `target_message_id` inside `messages`.
+/// Returns `None` if the message does not exist in `messages`.
+pub(super) fn chat_limit_for_message(
+    messages: &[ChatMessage],
+    target_message_id: &str,
+    current_limit: usize,
+) -> Option<usize> {
+    let index = messages
+        .iter()
+        .position(|message| message.id() == target_message_id)?;
+    let needed = messages.len().saturating_sub(index);
+    Some(current_limit.max(needed))
+}
+
 fn day_label(today: NaiveDate, date: NaiveDate) -> String {
     match (today - date).num_days() {
         0 => ui_text!("workspace.history.day_group.label").into(),
@@ -796,6 +860,17 @@ fn day_label(today: NaiveDate, date: NaiveDate) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+
+    fn user_msg(id: &str) -> ChatMessage {
+        ChatMessage::User {
+            id: id.into(),
+            mode: Mode::Translate,
+            text: format!("message {id}"),
+            attachment: None,
+            extra: BTreeMap::new(),
+        }
+    }
 
     #[test]
     fn history_groups_by_calendar_day_across_month_boundaries() {
@@ -808,6 +883,35 @@ mod tests {
         assert_eq!(
             day_label(today, NaiveDate::from_ymd_opt(2025, 12, 30).unwrap()),
             "2025年12月30日"
+        );
+    }
+
+    #[test]
+    fn new_session_label_matches_active_mode() {
+        assert_eq!(new_session_label(Mode::Translate), "新しく翻訳");
+        assert_eq!(new_session_label(Mode::Talk), "新しく会話");
+        assert_eq!(new_session_label(Mode::Learn), "新しく学習");
+    }
+
+    #[test]
+    fn chat_limit_expands_for_early_message_in_long_history() {
+        let messages: Vec<ChatMessage> = (0..100).map(|i| user_msg(&format!("m-{i}"))).collect();
+        // Early message (index 5) requires at least 95 messages to be visible.
+        assert_eq!(
+            chat_limit_for_message(&messages, "m-5", CHAT_PAGE_SIZE),
+            Some(95)
+        );
+        // Recent message (index 95) keeps the existing page size.
+        assert_eq!(
+            chat_limit_for_message(&messages, "m-95", CHAT_PAGE_SIZE),
+            Some(CHAT_PAGE_SIZE)
+        );
+        // Same-session jump with an already expanded limit preserves it.
+        assert_eq!(chat_limit_for_message(&messages, "m-80", 60), Some(60));
+        // Missing message returns None.
+        assert_eq!(
+            chat_limit_for_message(&messages, "missing", CHAT_PAGE_SIZE),
+            None
         );
     }
 }

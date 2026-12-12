@@ -1,7 +1,9 @@
 {
   "history_count": "{count}件の履歴",
+  "load_error": "一部の履歴を読み込めませんでした（{count}件）。",
+  "load_failed": "履歴の本文を読み込めませんでした。",
   "navigate": "移動",
-  "query": "チャットを検索",
+  "query": "履歴を検索",
   "reading_messages": "本文を読み込んでいます…",
   "result_count": "{count}件",
   "results": "検索結果"
