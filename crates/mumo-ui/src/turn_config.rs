@@ -20,6 +20,16 @@ use mumo_core::{
 };
 use serde_json::{Map, Value, json};
 
+pub(crate) fn provider_display_name(provider: &ProviderFile) -> &str {
+    if matches!(provider.name.as_str(), "ChatGPT" | "ChatGPT (OAuth)")
+        && provider.extra.get("authMode").and_then(Value::as_str) == Some("oauth")
+    {
+        ui_text!("settings.providers.chatgpt_subscription")
+    } else {
+        &provider.name
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Model {
     pub reference: String,
@@ -213,7 +223,7 @@ fn provider_models(provider: &ProviderFile) -> Vec<Model> {
             Some(Model {
                 reference: format!("{}:{id}", provider.id),
                 name: model["name"].as_str().unwrap_or(id).to_owned(),
-                provider_name: provider.name.clone(),
+                provider_name: provider_display_name(provider).to_owned(),
                 kind,
                 raw_model_id: id.to_owned(),
                 target: serde_json::from_value(Value::Object(target)).ok()?,

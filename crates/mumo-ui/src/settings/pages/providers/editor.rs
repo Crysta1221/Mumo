@@ -60,6 +60,7 @@ impl SettingsView {
         let auth_mode = provider
             .as_ref()
             .map(|p| parse_auth_mode(p.extra.get("authMode")))
+            .or_else(|| preset.map(|p| p.default_auth_mode))
             .unwrap_or_default();
         let header_name = provider
             .as_ref()
@@ -79,8 +80,9 @@ impl SettingsView {
             .as_ref()
             .map(|p| pairs_from_value(p.extra.get("queryParams")))
             .unwrap_or_default();
-        let advanced_open =
-            auth_mode != AuthMode::Default || !headers.is_empty() || !params.is_empty();
+        let advanced_open = (auth_mode != AuthMode::Default && auth_mode != AuthMode::OAuth)
+            || !headers.is_empty()
+            || !params.is_empty();
 
         let name_input = cx.new(|cx| {
             let label = ui_text!("settings.providers.open_provider_editor.connection");
@@ -194,9 +196,9 @@ impl SettingsView {
             .and_then(|id| self.providers.has_key.get(id).copied())
             .unwrap_or(false);
 
-        if provider.is_none() && auth_mode != AuthMode::None {
+        if provider.is_none() && !matches!(auth_mode, AuthMode::None | AuthMode::OAuth) {
             key_input.focus_handle(cx).focus(window, cx);
-        } else {
+        } else if auth_mode != AuthMode::OAuth {
             name_input.focus_handle(cx).focus(window, cx);
         }
         if preset.is_none() {
@@ -219,8 +221,13 @@ impl SettingsView {
             custom_headers,
             query_params,
             advanced_open,
+            key_guide_open: false,
             reveal_key: false,
             key_saved,
+            oauth_status: OAuthStatus::default(),
+            oauth_signing_in: false,
+            models_fetch_failed: false,
+            usage_limit_reached: false,
             key_editing: false,
             original_key: None,
             busy: false,
@@ -235,15 +242,27 @@ impl SettingsView {
         });
 
         if let Some(id) = editing_id {
-            let task = self.runtime.spawn(byok_has_api_key(id.clone()));
+            let key_id = id.clone();
+            let task = self.runtime.spawn(async move {
+                let has_key = byok_has_api_key(key_id.clone()).await.unwrap_or(false);
+                let oauth = get_oauth_status(&key_id).ok().flatten().unwrap_or_default();
+                (has_key, oauth)
+            });
             cx.spawn(async move |weak, cx| {
-                if let Ok(Ok(has)) = task.await {
+                if let Ok((has, oauth)) = task.await {
                     let _ = weak.update(cx, |this, cx| {
+                        this.providers
+                            .oauth_connected
+                            .insert(id.clone(), oauth.connected);
+                        this.providers
+                            .oauth_reauth
+                            .insert(id.clone(), oauth.needs_reauth);
                         if let Some(ed) = &mut this.providers.editor
                             && ed.editing_id.as_deref() == Some(&id)
                             && !ed.busy
                         {
                             ed.key_saved = has;
+                            ed.oauth_status = oauth;
                             cx.notify();
                         }
                     });
@@ -335,8 +354,8 @@ impl SettingsView {
                     ed.set_busy(false, cx);
                     match res {
                         Ok(result) if result.ok => this.status(result.message, cx),
-                        Ok(result) => this.error(result.message, cx),
-                        Err(err) => this.error(err, cx),
+                        Ok(result) => this.error(format_byok_error(&result.message), cx),
+                        Err(err) => this.error(format_byok_error(&err), cx),
                     }
                     cx.notify();
                 }
@@ -378,6 +397,7 @@ impl SettingsView {
         let logo_id = ed.logo_id.clone();
 
         if clean_name.is_empty() {
+            ed.name_input.focus_handle(cx).focus(window, cx);
             self.error(
                 ui_text!("settings.providers.save_provider_editor.connection_input_required"),
                 cx,
@@ -385,6 +405,7 @@ impl SettingsView {
             return;
         }
         if clean_url.is_empty() {
+            ed.url_input.focus_handle(cx).focus(window, cx);
             self.error(
                 ui_text!("settings.providers.test_provider_editor.url_input_required"),
                 cx,
@@ -393,6 +414,7 @@ impl SettingsView {
         }
         if requires_api_key(kind, auth_mode) && typed_key.is_empty() && (!key_saved || key_editing)
         {
+            ed.key_input.focus_handle(cx).focus(window, cx);
             self.error(
                 ui_text!("settings.providers.save_provider_editor.api_key_input_required"),
                 cx,
@@ -468,7 +490,8 @@ impl SettingsView {
             }
             Err(err) => {
                 self.error(
-                    ui_fmt!("settings.providers.save_provider_editor.save_error",
+                    ui_fmt!(
+                        "settings.providers.save_provider_editor.save_error",
                         err = err
                     ),
                     cx,
@@ -523,7 +546,7 @@ impl SettingsView {
                         if let Some(ed) = &mut this.providers.editor {
                             ed.set_busy(false, cx);
                         }
-                        this.error(err, cx);
+                        this.error(format_byok_error(&err), cx);
                         return;
                     }
                 }
@@ -565,13 +588,450 @@ impl SettingsView {
                         });
                         ed.original_key = key;
                     }
-                    Err(err) => this.error(err, cx),
+                    Err(err) => this.error(format_byok_error(&err), cx),
                 }
                 field.focus_handle(cx).focus(window, cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn start_provider_oauth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ed) = &self.providers.editor else {
+            return;
+        };
+        if ed.busy {
+            return;
+        }
+        let store = ProviderStore::new(&self.paths);
+        let editing_id = ed.editing_id.clone();
+        let logo_id = ed.logo_id.clone();
+        let preset_name = ed.preset_name.clone();
+        let provider_id = if let Some(id) = editing_id.clone() {
+            id
+        } else {
+            let base_id = logo_id.as_str();
+            if store.load(base_id).is_err() && base_id != "gateway" {
+                base_id.to_owned()
+            } else {
+                format!("{base_id}-{}", &Uuid::new_v4().to_string()[..8])
+            }
+        };
+
+        if let Some(ed) = &mut self.providers.editor {
+            ed.set_busy(true, cx);
+            ed.oauth_signing_in = true;
+            ed.models_fetch_failed = false;
+            ed.usage_limit_reached = false;
+        }
+        cx.notify();
+
+        enum SettingsOAuthOutcome {
+            Success {
+                provider_id: String,
+                status: OAuthStatus,
+                file: ProviderFile,
+            },
+            SignedInModelFetchFailed {
+                provider_id: String,
+                status: OAuthStatus,
+                file: ProviderFile,
+                err: String,
+                usage_limit: bool,
+            },
+            Failed(String),
+        }
+
+        let paths = Arc::new(self.paths.clone());
+        let id = provider_id.clone();
+        let task = self.runtime.spawn(async move {
+            let status = match start_chatgpt_oauth(&id).await {
+                Ok(status) => status,
+                Err(err) => return SettingsOAuthOutcome::Failed(err),
+            };
+            let store = ProviderStore::new(&paths);
+            let mut file = store.load(&id).unwrap_or_else(|_| {
+                ProviderFile::new(
+                    id.clone(),
+                    preset_name.clone(),
+                    String::new(),
+                    String::new(),
+                )
+            });
+            file.name = if file.name.trim().is_empty() {
+                preset_name
+            } else {
+                file.name
+            };
+            file.kind = "openai".into();
+            file.base_url = OPENAI_OFFICIAL_BASE_URL.to_owned();
+            if editing_id.is_none() {
+                file.enabled = true;
+                file.extra.insert("presetId".into(), Value::String(logo_id));
+            }
+            file.extra.insert("authMode".into(), json!("oauth"));
+            file.extra.insert("customHeaders".into(), json!([]));
+            file.extra.insert("queryParams".into(), json!([]));
+            file.extra.remove("authHeaderName");
+            file.extra.remove("authHeaderPrefix");
+
+            if let Err(err) = store.save(&file) {
+                return SettingsOAuthOutcome::Failed(ui_fmt!(
+                    "settings.providers.save_provider_editor.save_error",
+                    err = err
+                ));
+            }
+
+            let Some(input) = fetch_models_input(&file) else {
+                return SettingsOAuthOutcome::SignedInModelFetchFailed {
+                    provider_id: id,
+                    status,
+                    file,
+                    err: ui_text!("settings.providers.refresh_provider.connection_auth_error")
+                        .to_owned(),
+                    usage_limit: false,
+                };
+            };
+
+            match byok_fetch_models(input).await.and_then(require_models) {
+                Ok(fetched) => {
+                    let manual: Vec<Value> = file
+                        .models
+                        .into_iter()
+                        .filter(|m| m["manual"] == true)
+                        .collect();
+                    let mut merged: Vec<Value> = fetched
+                        .models
+                        .into_iter()
+                        .filter_map(|m| serde_json::to_value(m).ok())
+                        .collect();
+                    for m in manual {
+                        let mid = m["id"].as_str().unwrap_or("");
+                        if !merged.iter().any(|x| x["id"].as_str() == Some(mid)) {
+                            merged.push(m);
+                        }
+                    }
+                    file.models = merged;
+                    file.extra.insert(
+                        "lastFetchedAt".into(),
+                        json!(
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis() as u64)
+                                .unwrap_or(0)
+                        ),
+                    );
+                    file.extra
+                        .insert("lastConnectionStatus".into(), json!("verified"));
+                    if let Err(err) = store.save(&file) {
+                        return SettingsOAuthOutcome::SignedInModelFetchFailed {
+                            provider_id: id,
+                            status,
+                            file,
+                            err: ui_fmt!(
+                                "settings.providers.save_provider_editor.save_error",
+                                err = err
+                            ),
+                            usage_limit: false,
+                        };
+                    }
+                    SettingsOAuthOutcome::Success {
+                        provider_id: id,
+                        status,
+                        file,
+                    }
+                }
+                Err(err) => {
+                    file.extra
+                        .insert("lastConnectionStatus".into(), json!("failed"));
+                    let _ = store.save(&file);
+                    let usage_limit =
+                        ByokErrorKind::classify(&err) == ByokErrorKind::ChatGptUsageLimitReached;
+                    SettingsOAuthOutcome::SignedInModelFetchFailed {
+                        provider_id: id,
+                        status,
+                        file,
+                        err,
+                        usage_limit,
+                    }
+                }
+            }
+        });
+
+        let _ = window;
+        cx.spawn(async move |weak, cx| {
+            let outcome = task
+                .await
+                .unwrap_or_else(|e| SettingsOAuthOutcome::Failed(e.to_string()));
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(ed) = &mut this.providers.editor {
+                    ed.set_busy(false, cx);
+                    ed.oauth_signing_in = false;
+                }
+                match outcome {
+                    SettingsOAuthOutcome::Success {
+                        provider_id,
+                        status,
+                        file,
+                    } => {
+                        this.providers
+                            .oauth_connected
+                            .insert(provider_id.clone(), status.connected);
+                        this.providers
+                            .oauth_reauth
+                            .insert(provider_id.clone(), status.needs_reauth);
+                        if let Some(ed) = &mut this.providers.editor {
+                            ed.editing_id = Some(provider_id.clone());
+                            ed.oauth_status = status;
+                            ed.models_fetch_failed = false;
+                            ed.usage_limit_reached = false;
+                        }
+                        this.sync_provider_editor(file);
+                        let id_for_settings = provider_id.clone();
+                        let mut welcome = false;
+                        let saved = this.change(
+                            SettingsChange::Providers,
+                            |settings| {
+                                welcome = mark_chatgpt_welcome(settings);
+                                let mut ids = str_array(settings.extra.get("providerIds"));
+                                if !ids.iter().any(|x| x == &id_for_settings) {
+                                    ids.push(id_for_settings);
+                                    settings.extra.insert("providerIds".into(), json!(ids));
+                                }
+                            },
+                            cx,
+                        );
+                        this.providers.chatgpt_welcome = welcome;
+                        if saved && !welcome {
+                            this.status(ui_text!("settings.providers.oauth.signed_in_done"), cx);
+                        }
+                        cx.emit(SettingsEvent::Changed(SettingsChange::Models));
+                    }
+                    SettingsOAuthOutcome::SignedInModelFetchFailed {
+                        provider_id,
+                        status,
+                        file,
+                        err,
+                        usage_limit,
+                    } => {
+                        // Preserve succeeded OAuth login and saved provider ID so user can retry
+                        // model fetch directly without signing in again or duplicating provider.
+                        this.providers
+                            .oauth_connected
+                            .insert(provider_id.clone(), status.connected);
+                        this.providers
+                            .oauth_reauth
+                            .insert(provider_id.clone(), status.needs_reauth);
+                        if let Some(ed) = &mut this.providers.editor {
+                            ed.editing_id = Some(provider_id.clone());
+                            ed.oauth_status = status;
+                            ed.models_fetch_failed = true;
+                            ed.usage_limit_reached = usage_limit;
+                        }
+                        this.sync_provider_editor(file);
+                        let id_for_settings = provider_id.clone();
+                        let mut welcome = false;
+                        let saved = this.change(
+                            SettingsChange::Providers,
+                            |settings| {
+                                welcome = mark_chatgpt_welcome(settings);
+                                let mut ids = str_array(settings.extra.get("providerIds"));
+                                if !ids.iter().any(|x| x == &id_for_settings) {
+                                    ids.push(id_for_settings);
+                                    settings.extra.insert("providerIds".into(), json!(ids));
+                                }
+                            },
+                            cx,
+                        );
+                        this.providers.chatgpt_welcome = welcome;
+                        if !saved {
+                            return;
+                        }
+                        this.error(format_byok_error(&err), cx);
+                    }
+                    SettingsOAuthOutcome::Failed(err) => {
+                        this.error(format_byok_error(&err), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn sign_out_provider_oauth(&mut self, cx: &mut Context<Self>) {
+        let Some(ed) = &mut self.providers.editor else {
+            return;
+        };
+        if ed.busy {
+            return;
+        }
+        let Some(provider_id) = ed.editing_id.clone() else {
+            return;
+        };
+        ed.set_busy(true, cx);
+        cx.notify();
+
+        let id = provider_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { sign_out_chatgpt_oauth(&id).await });
+        cx.spawn(async move |weak, cx| {
+            let res = task.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(ed) = &mut this.providers.editor {
+                    ed.set_busy(false, cx);
+                    if res.is_ok() && ed.editing_id.as_deref() == Some(provider_id.as_str()) {
+                        ed.oauth_status = OAuthStatus::default();
+                        ed.models_fetch_failed = false;
+                        ed.usage_limit_reached = false;
+                    }
+                }
+                match res {
+                    Ok(()) => {
+                        this.providers
+                            .oauth_connected
+                            .insert(provider_id.clone(), false);
+                        this.providers.oauth_reauth.insert(provider_id, false);
+                        this.status(ui_text!("settings.providers.oauth.signed_out_done"), cx);
+                        cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
+                    }
+                    Err(err) => this.error(format_byok_error(&err), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn provider_oauth_field(
+        &self,
+        ed: &ProviderEditorState,
+        busy: bool,
+        p: &mumo_core::theme::ThemePalette,
+        cx: &Context<Self>,
+    ) -> gpui_kit::Div {
+        let connected = ed.oauth_status.connected;
+        let weak_err = cx.entity().downgrade();
+
+        if !connected {
+            return div().child(render_chatgpt_sign_in_button(
+                "provider-oauth-signin",
+                false,
+                ed.oauth_signing_in,
+                busy,
+                p,
+                cx.listener(|this, _, window, cx| {
+                    this.start_provider_oauth(window, cx);
+                }),
+            ));
+        }
+
+        let status_text =
+            if let Some(email) = ed.oauth_status.email.as_deref().filter(|e| !e.is_empty()) {
+                ui_fmt!("settings.providers.oauth.connected_as", email = email)
+            } else {
+                ui_text!("settings.providers.oauth.connected").to_owned()
+            };
+        let retry_pid = ed.editing_id.clone();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                group_surface(p).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .p(px(16.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(px(13.))
+                                .text_color(rgb(p.status.good.color.rgb()))
+                                .line_height(px(20.))
+                                .child(icon(I::CheckCircle, 16.).flex_shrink_0().mt(px(2.)))
+                                .child(div().min_w_0().child(SharedString::from(status_text))),
+                        )
+                        .when(ed.models_fetch_failed, |card| {
+                            card.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .line_height(px(18.))
+                                    .text_color(rgb(p.muted_foreground.rgb()))
+                                    .child(ui_text!("settings.providers.oauth.fetch_retry_hint")),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap(px(8.))
+                                .when_some(
+                                    ed.models_fetch_failed.then_some(retry_pid).flatten(),
+                                    |row, pid| {
+                                        row.child(
+                                            mumo_button(
+                                                "provider-oauth-retry-models",
+                                                ButtonVariant::Default,
+                                                ButtonSize::Default,
+                                                p,
+                                            )
+                                            .disabled(busy)
+                                            .child(icon(I::ArrowsClockwise, 14.))
+                                            .child(ui_text!(
+                                                "settings.providers.preset_choices.retry_models"
+                                            ))
+                                            .on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.refresh_provider(&pid, cx);
+                                                }),
+                                            ),
+                                        )
+                                    },
+                                )
+                                .child(render_chatgpt_sign_in_button(
+                                    "provider-oauth-signin",
+                                    true,
+                                    ed.oauth_signing_in,
+                                    busy,
+                                    p,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.start_provider_oauth(window, cx);
+                                    }),
+                                ))
+                                .child(
+                                    mumo_button(
+                                        "provider-oauth-signout",
+                                        ButtonVariant::Ghost,
+                                        ButtonSize::Default,
+                                        p,
+                                    )
+                                    .disabled(busy)
+                                    .child(ui_text!("settings.providers.oauth.sign_out"))
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.sign_out_provider_oauth(cx);
+                                        },
+                                    )),
+                                ),
+                        ),
+                ),
+            )
+            .child(render_chatgpt_usage_banner(
+                "settings-oauth",
+                ed.usage_limit_reached,
+                p,
+                move |msg, _, cx| {
+                    let _ = weak_err.update(cx, |this, cx| this.error(msg, cx));
+                },
+            ))
     }
 
     fn provider_key_field(
@@ -625,10 +1085,32 @@ impl SettingsView {
             )
             .opacity(0.65)
         };
+        let guide = show_input
+            .then(|| api_key_guide(ed.kind, &ed.logo_id))
+            .flatten();
+        let weak_err = cx.entity().downgrade();
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(8.))
+            .when_some(guide, |col, guide| {
+                col.child(render_api_key_guide(
+                    "settings-provider",
+                    guide,
+                    ed.key_guide_open,
+                    busy,
+                    p,
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(ed) = &mut this.providers.editor {
+                            ed.key_guide_open = !ed.key_guide_open;
+                            cx.notify();
+                        }
+                    }),
+                    move |msg, _, cx| {
+                        let _ = weak_err.update(cx, |this, cx| this.error(msg, cx));
+                    },
+                ))
+            })
             .child(field_label(
                 if requires_api_key(ed.kind, ed.auth_mode) {
                     ui_text!("settings.providers.provider_editor_subpage.api_key")
@@ -721,6 +1203,7 @@ impl SettingsView {
                         "provider-auth-mode",
                         AUTH_OPTIONS
                             .iter()
+                            .filter(|(mode, _, _)| *mode != AuthMode::OAuth)
                             .map(|(_, key, label)| SelectOption::new(*key, label()))
                             .collect(),
                         auth_mode_key(ed.auth_mode),
@@ -825,7 +1308,9 @@ impl SettingsView {
 
         let mut body: Vec<AnyElement> = Vec::new();
 
-        if let Some(provider) = saved_provider {
+        if let Some(provider) = saved_provider
+            && (ed.auth_mode != AuthMode::OAuth || ed.oauth_status.connected)
+        {
             let pid = provider.id.clone();
             body.push(
                 group_row(&p, false)
@@ -842,7 +1327,7 @@ impl SettingsView {
                             .disabled(busy)
                             .accessibility_label(ui_fmt!(
                                 "settings.providers.provider_editor_subpage.accessible_name",
-                                provider.name
+                                crate::turn_config::provider_display_name(provider)
                             ))
                             .on_toggle(cx.listener(move |this, &next, _, cx| {
                                 this.toggle_provider_enabled(&pid, next, cx);
@@ -852,181 +1337,199 @@ impl SettingsView {
             );
         }
 
-        let protocol_label = ui_text!("settings.providers.provider_editor_subpage.field_label");
-        let identity_col = div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(
-                div()
-                    .grid()
-                    .grid_cols(if ed.is_gateway { 2 } else { 1 })
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(field_label(
-                                ui_text!("settings.providers.open_provider_editor.connection"),
-                                &p,
-                            ))
-                            .child(
-                                input_shell(&p, Input::new(&ed.name_input))
-                                    .when(busy, |d| d.opacity(0.55)),
-                            ),
-                    )
-                    .when(ed.is_gateway, |row| {
-                        row.child(
+        let is_chatgpt_oauth = ed.auth_mode == AuthMode::OAuth && !ed.is_gateway;
+
+        if is_chatgpt_oauth {
+            // ChatGPT OAuth: show ONLY the official-style login button / connected account status
+            // and usage link (no connection name, Base URL, auth mode, or custom headers).
+            body.push(
+                self.provider_oauth_field(ed, busy, &p, cx)
+                    .into_any_element(),
+            );
+            if let Some(provider) = saved_provider
+                && ed.oauth_status.connected
+            {
+                body.push(self.provider_models_card(provider, ed, busy, &p, scheme, cx));
+            }
+        } else {
+            let protocol_label = ui_text!("settings.providers.provider_editor_subpage.field_label");
+            let identity_col = div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols(if ed.is_gateway { 2 } else { 1 })
+                        .gap(px(12.))
+                        .child(
                             div()
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(field_label(protocol_label, &p))
+                                .child(field_label(
+                                    ui_text!("settings.providers.open_provider_editor.connection"),
+                                    &p,
+                                ))
                                 .child(
-                                    mumo_select(
-                                        "provider-gw-kind",
-                                        GATEWAY_KINDS
-                                            .iter()
-                                            .map(|(kind, label)| {
-                                                SelectOption::new(kind_label(*kind), label())
-                                            })
-                                            .collect(),
-                                        kind_label(ed.kind),
-                                        &p,
-                                        scheme,
-                                    )
-                                    .w_full(true)
-                                    .disabled(busy)
-                                    .accessibility_label(protocol_label)
-                                    .on_change(cx.listener(
-                                        |this, label, _, cx| {
-                                            if let Some((kind, _)) = GATEWAY_KINDS
-                                                .iter()
-                                                .find(|(kind, _)| kind_label(*kind) == label)
-                                                && let Some(editor) = &mut this.providers.editor
-                                            {
-                                                editor.kind = *kind;
-                                                cx.notify();
-                                            }
-                                        },
-                                    )),
+                                    input_shell(&p, Input::new(&ed.name_input))
+                                        .when(busy, |d| d.opacity(0.55)),
                                 ),
                         )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(field_label(
-                        if ed.is_gateway {
-                            ui_text!("settings.providers.provider_editor_subpage.gateway_url")
-                        } else {
-                            ui_text!("settings.providers.provider_editor_subpage.url")
-                        },
-                        &p,
-                    ))
-                    .child(
-                        input_shell(&p, Input::new(&ed.url_input))
-                            .when(busy, |d| d.opacity(0.55)),
-                    ),
-            );
-
-        let adv_open = ed.advanced_open;
-        let mut auth_col = div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .pt(px(20.))
-            .border_t_1()
-            .border_color(surface_border(&p));
-
-        let key_field = (ed.auth_mode != AuthMode::None || ed.key_saved)
-            .then(|| self.provider_key_field(ed, busy, &p, cx));
-        if ed.is_gateway {
-            let (auth_fields, connection_fields) =
-                Self::provider_extra_fields(ed, busy, p, scheme, cx);
-            auth_col = auth_col
-                .child(auth_fields)
-                .children(key_field)
-                .child(connection_fields);
-        } else {
-            let editor = cx.entity().downgrade();
-            let advanced = crate::components::reveal::reveal_lazy(
-                "provider-adv-reveal",
-                adv_open,
-                move |_, cx| {
-                    editor
-                        .update(cx, |this, cx| {
-                            let Some(ed) = &this.providers.editor else {
-                                return div().into_any_element();
-                            };
-                            let (auth_fields, connection_fields) =
-                                Self::provider_extra_fields(ed, busy, p, scheme, cx);
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(16.))
-                                .child(auth_fields)
-                                .child(connection_fields)
-                                .into_any_element()
-                        })
-                        .unwrap_or_else(|_| div().into_any_element())
-                },
-            );
-            auth_col = auth_col.children(key_field).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .items_start()
-                    .child(
-                        mumo_button(
-                            "provider-adv-toggle",
-                            ButtonVariant::Ghost,
-                            ButtonSize::Default,
-                            &p,
-                        )
-                        .disabled(busy)
-                        .child(icon(
-                            if adv_open {
-                                I::CaretDown
+                        .when(ed.is_gateway, |row| {
+                            row.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.))
+                                    .child(field_label(protocol_label, &p))
+                                    .child(
+                                        mumo_select(
+                                            "provider-gw-kind",
+                                            GATEWAY_KINDS
+                                                .iter()
+                                                .map(|(kind, label)| {
+                                                    SelectOption::new(kind_label(*kind), label())
+                                                })
+                                                .collect(),
+                                            kind_label(ed.kind),
+                                            &p,
+                                            scheme,
+                                        )
+                                        .w_full(true)
+                                        .disabled(busy)
+                                        .accessibility_label(protocol_label)
+                                        .on_change(
+                                            cx.listener(|this, label, _, cx| {
+                                                if let Some((kind, _)) = GATEWAY_KINDS
+                                                    .iter()
+                                                    .find(|(kind, _)| kind_label(*kind) == label)
+                                                    && let Some(editor) = &mut this.providers.editor
+                                                {
+                                                    editor.kind = *kind;
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ),
+                                    ),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(field_label(
+                            if ed.is_gateway {
+                                ui_text!("settings.providers.provider_editor_subpage.gateway_url")
                             } else {
-                                I::CaretRight
+                                ui_text!("settings.providers.provider_editor_subpage.url")
                             },
-                            13.,
+                            &p,
                         ))
-                        .child(ui_text!(
-                            "settings.providers.provider_editor_subpage.auth_header_settings"
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(editor) = &mut this.providers.editor {
-                                editor.advanced_open = !editor.advanced_open;
-                                cx.notify();
-                            }
-                        })),
-                    )
-                    .child(advanced),
-            );
-        }
+                        .child(
+                            input_shell(&p, Input::new(&ed.url_input))
+                                .when(busy, |d| d.opacity(0.55)),
+                        ),
+                );
 
-        body.push(identity_col.into_any_element());
-        body.push(auth_col.into_any_element());
+            let adv_open = ed.advanced_open;
+            let mut auth_col = div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .pt(px(20.))
+                .border_t_1()
+                .border_color(surface_border(&p));
 
-        // 2. Saved provider's models list section
-        if let Some(provider) = saved_provider {
-            body.push(self.provider_models_card(provider, ed, busy, &p, scheme, cx));
+            let key_field = (ed.auth_mode != AuthMode::None || ed.key_saved)
+                .then(|| self.provider_key_field(ed, busy, &p, cx));
+            if ed.is_gateway {
+                let (auth_fields, connection_fields) =
+                    Self::provider_extra_fields(ed, busy, p, scheme, cx);
+                auth_col = auth_col
+                    .child(auth_fields)
+                    .children(key_field)
+                    .child(connection_fields);
+            } else {
+                let editor = cx.entity().downgrade();
+                let advanced = crate::components::reveal::reveal_lazy(
+                    "provider-adv-reveal",
+                    adv_open,
+                    move |_, cx| {
+                        editor
+                            .update(cx, |this, cx| {
+                                let Some(ed) = &this.providers.editor else {
+                                    return div().into_any_element();
+                                };
+                                let (auth_fields, connection_fields) =
+                                    Self::provider_extra_fields(ed, busy, p, scheme, cx);
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(16.))
+                                    .child(auth_fields)
+                                    .child(connection_fields)
+                                    .into_any_element()
+                            })
+                            .unwrap_or_else(|_| div().into_any_element())
+                    },
+                );
+                auth_col = auth_col.children(key_field).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .items_start()
+                        .child(
+                            mumo_button(
+                                "provider-adv-toggle",
+                                ButtonVariant::Ghost,
+                                ButtonSize::Default,
+                                &p,
+                            )
+                            .disabled(busy)
+                            .child(icon(
+                                if adv_open {
+                                    I::CaretDown
+                                } else {
+                                    I::CaretRight
+                                },
+                                13.,
+                            ))
+                            .child(ui_text!(
+                                "settings.providers.provider_editor_subpage.auth_header_settings"
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(editor) = &mut this.providers.editor {
+                                    editor.advanced_open = !editor.advanced_open;
+                                    cx.notify();
+                                }
+                            })),
+                        )
+                        .child(advanced),
+                );
+            }
+
+            body.push(identity_col.into_any_element());
+            body.push(auth_col.into_any_element());
+
+            if let Some(provider) = saved_provider {
+                body.push(self.provider_models_card(provider, ed, busy, &p, scheme, cx));
+            }
         }
 
         let header_name = ed.name_input.read(cx).value();
         let header_name = header_name.trim();
-        let header_name = if header_name.is_empty() {
-            &ed.preset_name
-        } else {
-            header_name
-        };
+        let header_name =
+            if is_chatgpt_oauth && matches!(header_name, "ChatGPT" | "ChatGPT (OAuth)") {
+                ui_text!("settings.providers.chatgpt_subscription")
+            } else if header_name.is_empty() {
+                &ed.preset_name
+            } else {
+                header_name
+            };
         let header = div()
             .flex()
             .items_center()
@@ -1067,88 +1570,116 @@ impl SettingsView {
             )
             .into_any_element();
 
-        let footer = div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .flex_wrap()
-            .w_full()
-            .gap(px(8.))
-            .when(ed.editing_id.is_some(), |row| {
-                row.child(
-                    mumo_button(
-                        "provider-ed-delete",
-                        ButtonVariant::Destructive,
-                        ButtonSize::Default,
-                        &p,
+        let footer: Option<AnyElement> = if is_chatgpt_oauth {
+            ed.editing_id.is_some().then(|| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .w_full()
+                    .child(
+                        mumo_button(
+                            "provider-ed-delete",
+                            ButtonVariant::Destructive,
+                            ButtonSize::Default,
+                            &p,
+                        )
+                        .disabled(busy)
+                        .child(icon(I::Trash, 16.))
+                        .child(ui_text!(
+                            "settings.providers.provider_editor_subpage.delete_provider"
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(editor) = &mut this.providers.editor {
+                                editor.confirm_delete_provider = true;
+                                cx.notify();
+                            }
+                        })),
                     )
-                    .disabled(busy)
-                    .child(icon(I::Trash, 16.))
-                    .child(ui_text!(
-                        "settings.providers.provider_editor_subpage.delete_provider"
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(editor) = &mut this.providers.editor {
-                            editor.confirm_delete_provider = true;
-                            cx.notify();
-                        }
-                    })),
-                )
+                    .into_any_element()
             })
-            .when(ed.editing_id.is_some(), |footer| {
-                footer.child(div().flex_1())
-            })
-            .child(
-                mumo_button(
-                    "provider-ed-test",
-                    ButtonVariant::Outline,
-                    ButtonSize::Default,
-                    &p,
-                )
-                .disabled(busy)
-                .child(ui_text!(
-                    "settings.providers.provider_editor_subpage.connection"
-                ))
-                .on_click(cx.listener(|this, _, _, cx| this.test_provider_editor(cx))),
+        } else {
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .flex_wrap()
+                    .w_full()
+                    .gap(px(8.))
+                    .when(ed.editing_id.is_some(), |row| {
+                        row.child(
+                            mumo_button(
+                                "provider-ed-delete",
+                                ButtonVariant::Destructive,
+                                ButtonSize::Default,
+                                &p,
+                            )
+                            .disabled(busy)
+                            .child(icon(I::Trash, 16.))
+                            .child(ui_text!(
+                                "settings.providers.provider_editor_subpage.delete_provider"
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(editor) = &mut this.providers.editor {
+                                    editor.confirm_delete_provider = true;
+                                    cx.notify();
+                                }
+                            })),
+                        )
+                    })
+                    .when(ed.editing_id.is_some(), |footer| {
+                        footer.child(div().flex_1())
+                    })
+                    .child(
+                        mumo_button(
+                            "provider-ed-test",
+                            ButtonVariant::Outline,
+                            ButtonSize::Default,
+                            &p,
+                        )
+                        .disabled(busy)
+                        .child(ui_text!(
+                            "settings.providers.provider_editor_subpage.connection"
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| this.test_provider_editor(cx))),
+                    )
+                    .child(
+                        mumo_button(
+                            "provider-ed-save",
+                            ButtonVariant::Default,
+                            ButtonSize::Default,
+                            &p,
+                        )
+                        .disabled(busy)
+                        .child(if busy {
+                            ui_text!("settings.providers.provider_editor_subpage.label")
+                        } else {
+                            ui_text!("common.save")
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.save_provider_editor(window, cx);
+                        })),
+                    )
+                    .into_any_element(),
             )
-            .child(
-                mumo_button(
-                    "provider-ed-save",
-                    ButtonVariant::Default,
-                    ButtonSize::Default,
-                    &p,
-                )
-                .disabled(busy)
-                .child(if busy {
-                    ui_text!("settings.providers.provider_editor_subpage.label")
-                } else {
-                    ui_text!("common.save")
-                })
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.save_provider_editor(window, cx);
-                })),
-            )
-            .into_any_element();
+        };
 
-        let subpage = settings_subpage(
-            "provider-editor-subpage",
-            header,
-            &ed.scroll,
-            body,
-            Some(footer),
-        );
+        let subpage = settings_subpage("provider-editor-subpage", header, &ed.scroll, body, footer);
         let _ = window;
         subpage.into_any_element()
     }
 }
 
 impl ProviderEditorState {
-    fn set_busy(&mut self, busy: bool, cx: &mut Context<SettingsView>) {
+    pub(super) fn set_busy(&mut self, busy: bool, cx: &mut Context<SettingsView>) {
         self.busy = busy;
         for input in [
             &self.name_input,
             &self.url_input,
             &self.key_input,
+            &self.model_search,
+            &self.manual_model_input,
             &self.auth_header_name,
             &self.auth_header_prefix,
         ] {
@@ -1225,44 +1756,42 @@ fn kv_editor_block(
     );
 
     for (index, row) in rows.iter().enumerate() {
-        col = col.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    div().flex_1().min_w_0().child(
+        col =
+            col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().flex_1().min_w_0().child(
                         input_shell(p, Input::new(&row.name)).when(busy, |d| d.opacity(0.55)),
-                    ),
-                )
-                .child(
-                    div().flex_1().min_w_0().child(
+                    ))
+                    .child(div().flex_1().min_w_0().child(
                         input_shell(p, Input::new(&row.value)).when(busy, |d| d.opacity(0.55)),
-                    ),
-                )
-                .child(
-                    mumo_icon_button(
-                        SharedString::from(format!("kv-del-{label}-{index}")),
-                        I::X,
-                        ui_text!("common.delete"),
-                        ButtonSize::Icon,
-                        p,
-                    )
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(editor) = &mut this.providers.editor {
-                            if is_query {
-                                if index < editor.query_params.len() {
-                                    editor.query_params.remove(index);
+                    ))
+                    .child(
+                        mumo_button(
+                            SharedString::from(format!("kv-del-{label}-{index}")),
+                            ButtonVariant::Destructive,
+                            ButtonSize::Icon,
+                            p,
+                        )
+                        .accessibility_label(ui_text!("common.delete"))
+                        .child(icon(I::Trash, 16.))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(editor) = &mut this.providers.editor {
+                                if is_query {
+                                    if index < editor.query_params.len() {
+                                        editor.query_params.remove(index);
+                                    }
+                                } else if index < editor.custom_headers.len() {
+                                    editor.custom_headers.remove(index);
                                 }
-                            } else if index < editor.custom_headers.len() {
-                                editor.custom_headers.remove(index);
+                                cx.notify();
                             }
-                            cx.notify();
-                        }
-                    })),
-                ),
-        );
+                        })),
+                    ),
+            );
     }
 
     col

@@ -38,9 +38,9 @@ impl OnboardingView {
         };
 
         let modes = [
-            ("system", "システム"),
-            ("light", "ライト"),
-            ("dark", "ダーク"),
+            ("system", ui_text!("onboarding.appearance.system")),
+            ("light", ui_text!("onboarding.appearance.light")),
+            ("dark", ui_text!("onboarding.appearance.dark")),
         ];
 
         let cards = div()
@@ -115,7 +115,7 @@ impl OnboardingView {
                     .flex_shrink_0()
                     .text_size(px(12.))
                     .text_color(rgb(p.muted_foreground.rgb()))
-                    .child("カラー"),
+                    .child(ui_text!("onboarding.appearance.color")),
             )
             .child(
                 div()

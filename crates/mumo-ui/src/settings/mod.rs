@@ -6,6 +6,16 @@ mod search;
 mod section;
 
 pub(crate) use pages::appearance::{Swatch, ThemeSwatches, mode_preview, theme_palette};
+pub(crate) use pages::providers::{
+    OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, api_key_guide, format_byok_error,
+    has_chatgpt_oauth_provider, mark_chatgpt_welcome, render_chatgpt_welcome,
+    render_api_key_guide, render_chatgpt_sign_in_button,
+    render_chatgpt_usage_banner, require_models, requires_api_key,
+};
+pub(crate) use pages::providers::local_models::{
+    LocalDownloadProgress, LocalPickerCallbacks, RECOMMENDED_LOCAL_MODELS, preferred_variant_file,
+    render_download_progress, render_repository_picker,
+};
 pub(crate) use pages::snapshot::snapshot_download_details;
 use pages::{about, appearance, providers, providers::local_models, snapshot, speech};
 pub use section::SettingsSection;
@@ -122,6 +132,7 @@ pub struct SettingsView {
     about_busy: bool,
     about_update: Option<AvailableUpdate>,
     model_pickers: Option<[Entity<crate::components::ListPopoverList>; 4]>,
+    models_overrides_open: bool,
     glossary_search: Option<Entity<InputState>>,
     glossary_events: Option<Subscription>,
     style_editor: Option<pages::styles::StyleEditor>,
@@ -177,6 +188,7 @@ impl SettingsView {
             about_busy: false,
             about_update: None,
             model_pickers: None,
+            models_overrides_open: false,
             glossary_search: None,
             glossary_events: None,
             style_editor: None,
@@ -220,6 +232,28 @@ impl SettingsView {
         let start_in_detail = section != SettingsSection::General;
         self.navigate(section, start_in_detail, window, cx);
         self.focus.focus(window, cx);
+    }
+
+    /// Opens Settings directly to a specific saved provider's editor (for example, to re-authenticate).
+    pub fn open_provider(
+        &mut self,
+        provider_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(SettingsSection::Providers, window, cx);
+        let store = mumo_core::storage::ProviderStore::new(&self.paths);
+        if let Ok(file) = store.load(provider_id) {
+            self.open_provider_editor(Some(file), None, window, cx);
+        }
+    }
+
+    /// Opens Settings directly to the new-connection chooser in Providers.
+    pub fn open_add_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(SettingsSection::Providers, window, cx);
+        self.providers.choosing_preset = true;
+        self.providers.other_presets_open = true;
+        cx.notify();
     }
 
     pub fn is_open(&self) -> bool {
@@ -338,6 +372,7 @@ impl SettingsView {
         self.form = None;
         self.local_models_open = false;
         self.providers.choosing_preset = false;
+        self.providers.other_presets_open = true;
         self.providers.editor = None;
         if let Some(st) = &mut self.speech_state {
             st.editor = None;
@@ -457,9 +492,7 @@ impl SettingsView {
         if self.dialog_prompt.take().is_some() || self.dismiss_confirmation() {
             cx.notify();
         } else if self.local_models_open {
-            self.local_models_open = false;
-            self.focus.focus(window, cx);
-            cx.notify();
+            self.close_local_models(window, cx);
         } else if self.providers.editor.take().is_some() {
             self.focus.focus(window, cx);
             cx.notify();

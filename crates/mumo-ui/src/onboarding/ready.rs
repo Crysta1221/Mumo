@@ -110,9 +110,9 @@ impl OnboardingView {
 
         let (sender, mut progress) = tokio::sync::mpsc::unbounded_channel::<OcrDownloadProgress>();
         let pack_owned = pack_id.to_owned();
-        let task = self
-            .runtime
-            .spawn(async move { models::snapshot_ocr_install(&snapshot, pack_owned, id, sender).await });
+        let task = self.runtime.spawn(async move {
+            models::snapshot_ocr_install(&snapshot, pack_owned, id, sender).await
+        });
 
         cx.spawn(async move |this, cx| {
             while let Some(update) = progress.recv().await {
@@ -198,9 +198,9 @@ impl OnboardingView {
         let settings = self.store.snapshot();
 
         let appearance_label = match settings.theme.as_str() {
-            "light" => "ライト",
-            "dark" => "ダーク",
-            _ => "システム",
+            "light" => ui_text!("onboarding.appearance.light"),
+            "dark" => ui_text!("onboarding.appearance.dark"),
+            _ => ui_text!("onboarding.appearance.system"),
         };
         let preset_id = settings
             .extra
@@ -213,30 +213,45 @@ impl OnboardingView {
             .map_or("Space", |pr| pr.name);
 
         let providers = super::list_providers(&self.paths);
-        let provider_summary = if providers.is_empty() {
-            "未登録".to_owned()
+        let local_models =
+            mumo_core::byok::managed_local::local_models_list(&self.paths).unwrap_or_default();
+        let mut provider_names: Vec<String> = providers
+            .iter()
+            .map(|pr| crate::turn_config::provider_display_name(pr).to_owned())
+            .collect();
+        if !local_models.is_empty() {
+            provider_names.push(ui_text!("onboarding.providers.local_title").to_owned());
+        }
+        let provider_summary = if provider_names.is_empty() {
+            ui_text!("onboarding.ready.no_providers").to_owned()
         } else {
-            providers
-                .iter()
-                .map(|pr| pr.name.as_str())
-                .collect::<Vec<_>>()
-                .join("・")
+            provider_names.join("・")
         };
 
         let models = load_models(&self.paths, &settings);
-        let find_model = |role: OnboardingRole| -> String {
+        let find_model = |role: OnboardingRole| -> Option<String> {
             role_pin(&settings, role)
-                .and_then(|pin| models.iter().find(|m| m.reference == pin))
-                .map_or_else(
-                    || "割り当てなし".to_owned(),
-                    |m| format!("{} / {}", m.provider_name, m.name),
-                )
+                .and_then(|pin| {
+                    models
+                        .iter()
+                        .find(|m| m.reference == pin && super::models::role_allows(m, role))
+                })
+                .map(|m| format!("{} / {}", m.provider_name, m.name))
         };
-        let model_summary = format!(
-            "翻訳: {} ／ 会話: {}",
-            find_model(OnboardingRole::Translate),
-            find_model(OnboardingRole::Talk)
-        );
+        let translate_label = find_model(OnboardingRole::Translate)
+            .unwrap_or_else(|| ui_text!("onboarding.models.unassigned").to_owned());
+        let model_summary = if let Some(talk_label) = find_model(OnboardingRole::Talk) {
+            ui_fmt!(
+                "onboarding.ready.model_summary",
+                translate = translate_label,
+                talk = talk_label
+            )
+        } else {
+            ui_fmt!(
+                "onboarding.ready.model_summary_translate_only",
+                translate = translate_label
+            )
+        };
 
         let summary_section = div()
             .flex()
@@ -247,14 +262,14 @@ impl OnboardingView {
                     .px(px(2.))
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("設定内容"),
+                    .child(ui_text!("onboarding.ready.section_summary")),
             )
             .child(
                 group_surface(&p)
                     .child(
                         group_row(&p, false)
                             .child(row_copy(
-                                "外観",
+                                ui_text!("onboarding.ready.row_appearance"),
                                 Some(format!("{appearance_label} ／ {preset_name}").as_str()),
                                 &p,
                             ))
@@ -265,15 +280,21 @@ impl OnboardingView {
                                     ButtonSize::Default,
                                     &p,
                                 )
-                                .child("編集")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.go_to_step(Step::Appearance, window, cx);
-                                })),
+                                .child(ui_text!("onboarding.ready.edit"))
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.go_to_step(Step::Appearance, window, cx);
+                                    },
+                                )),
                             ),
                     )
                     .child(
                         group_row(&p, true)
-                            .child(row_copy("プロバイダー", Some(provider_summary.as_str()), &p))
+                            .child(row_copy(
+                                ui_text!("onboarding.ready.row_providers"),
+                                Some(provider_summary.as_str()),
+                                &p,
+                            ))
                             .child(
                                 mumo_button(
                                     "ob-edit-providers",
@@ -281,15 +302,21 @@ impl OnboardingView {
                                     ButtonSize::Default,
                                     &p,
                                 )
-                                .child("編集")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.go_to_step(Step::Providers, window, cx);
-                                })),
+                                .child(ui_text!("onboarding.ready.edit"))
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.go_to_step(Step::Providers, window, cx);
+                                    },
+                                )),
                             ),
                     )
                     .child(
                         group_row(&p, true)
-                            .child(row_copy("モデル", Some(model_summary.as_str()), &p))
+                            .child(row_copy(
+                                ui_text!("onboarding.ready.row_models"),
+                                Some(model_summary.as_str()),
+                                &p,
+                            ))
                             .child(
                                 mumo_button(
                                     "ob-edit-models",
@@ -297,10 +324,12 @@ impl OnboardingView {
                                     ButtonSize::Default,
                                     &p,
                                 )
-                                .child("編集")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.go_to_step(Step::Models, window, cx);
-                                })),
+                                .child(ui_text!("onboarding.ready.edit"))
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.go_to_step(Step::Models, window, cx);
+                                    },
+                                )),
                             ),
                     ),
             );
@@ -330,13 +359,17 @@ impl OnboardingView {
                     .px(px(2.))
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("スナップショット"),
+                    .child(ui_text!("onboarding.ready.section_snapshot")),
             )
             .child(
                 group_surface(&p)
                     .child(
                         group_row(&p, false)
-                            .child(row_copy("スナップショットを有効にする", None, &p))
+                            .child(row_copy(
+                                ui_text!("onboarding.ready.snapshot_toggle"),
+                                None,
+                                &p,
+                            ))
                             .child(
                                 mumo_switch("ob-snapshot-switch", snapshot_enabled, &p, scheme)
                                     .disabled(!can_snapshot || self.is_snapshot_download_active())
@@ -347,8 +380,10 @@ impl OnboardingView {
                                             this.patch_settings(
                                                 SettingsChange::Snapshot,
                                                 |s| {
-                                                    s.extra
-                                                        .insert("snapshotEnabled".into(), json!(next));
+                                                    s.extra.insert(
+                                                        "snapshotEnabled".into(),
+                                                        json!(next),
+                                                    );
                                                 },
                                                 cx,
                                             );
@@ -358,7 +393,11 @@ impl OnboardingView {
                     )
                     .child(
                         group_row(&p, true)
-                            .child(row_copy("高精度な背景補完", None, &p))
+                            .child(row_copy(
+                                ui_text!("onboarding.ready.inpaint_toggle"),
+                                None,
+                                &p,
+                            ))
                             .child(
                                 mumo_switch("ob-inpaint-switch", inpaint_enabled, &p, scheme)
                                     .disabled(!can_snapshot || self.is_snapshot_download_active())
@@ -457,19 +496,14 @@ impl OnboardingView {
                     .justify_between()
                     .gap(px(8.))
                     .child(
-                        mumo_button(
-                            "ob-dlg-license",
-                            ButtonVariant::Ghost,
-                            ButtonSize::Sm,
-                            &p,
-                        )
-                        .text_color(rgb(p.primary.rgb()))
-                        .child(ui_text!("settings.snapshot.dialog.license"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Err(error) = open::that(license_url) {
-                                this.show_error(error.to_string(), cx);
-                            }
-                        })),
+                        mumo_button("ob-dlg-license", ButtonVariant::Ghost, ButtonSize::Sm, &p)
+                            .text_color(rgb(p.primary.rgb()))
+                            .child(ui_text!("settings.snapshot.dialog.license"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Err(error) = open::that(license_url) {
+                                    this.show_error(error.to_string(), cx);
+                                }
+                            })),
                     )
                     .child(
                         div()
@@ -484,10 +518,12 @@ impl OnboardingView {
                                     &p,
                                 )
                                 .child(ui_text!("common.cancel"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.snapshot_dialog = None;
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.snapshot_dialog = None;
+                                        cx.notify();
+                                    },
+                                )),
                             )
                             .child(
                                 mumo_button(
@@ -498,9 +534,11 @@ impl OnboardingView {
                                 )
                                 .child(icon(I::DownloadSimple, 16.))
                                 .child(ui_text!("settings.snapshot.ocr_row.label_5"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.begin_snapshot_download(cx);
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.begin_snapshot_download(cx);
+                                    },
+                                )),
                             ),
                     )
                     .into_any_element();

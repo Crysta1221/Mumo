@@ -36,7 +36,7 @@ use crate::{
     },
 };
 
-use providers::OnboardingProviderEditor;
+use providers::{OnboardingLocalSetup, OnboardingProviderEditor};
 use ready::SnapshotDownloadDialog;
 
 const STEP_SLIDE_DURATION: Duration = Duration::from_millis(230);
@@ -76,11 +76,11 @@ impl Step {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Welcome => "Mumo へようこそ",
-            Self::Appearance => "外観",
-            Self::Providers => "プロバイダー",
-            Self::Models => "モデル",
-            Self::Ready => "設定完了",
+            Self::Welcome => ui_text!("onboarding.step.welcome"),
+            Self::Appearance => ui_text!("onboarding.step.appearance"),
+            Self::Providers => ui_text!("onboarding.step.providers"),
+            Self::Models => ui_text!("onboarding.step.models"),
+            Self::Ready => ui_text!("onboarding.step.ready"),
         }
     }
 }
@@ -91,6 +91,12 @@ pub enum OnboardingEvent {
 }
 
 pub fn should_show_onboarding(paths: &AppPaths, store: &SettingsStore) -> bool {
+    if std::env::var("MUMO_DEBUG_ONBOARDING")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+    {
+        return true;
+    }
     let settings = store.snapshot();
     if let Some(done) = settings
         .extra
@@ -139,6 +145,11 @@ pub struct OnboardingView {
     pub(super) welcome_started_at: Option<Instant>,
     dot_widths: [Transition<1>; 5],
     editor: Option<OnboardingProviderEditor>,
+    local_setup: Option<OnboardingLocalSetup>,
+    pub(super) other_presets_open: bool,
+    pub(super) chatgpt_welcome: bool,
+    pub(super) models_overrides_open: bool,
+    cleared_roles: std::collections::HashSet<&'static str>,
     model_pickers: [Entity<ListPopoverList>; 4],
     ocr: Option<OcrStatus>,
     snapshot_dialog: Option<SnapshotDownloadDialog>,
@@ -188,6 +199,11 @@ impl OnboardingView {
                 Transition::new([7.0]),
             ],
             editor: None,
+            local_setup: None,
+            other_presets_open: true,
+            chatgpt_welcome: false,
+            models_overrides_open: false,
+            cleared_roles: Default::default(),
             model_pickers,
             ocr: None,
             snapshot_dialog: None,
@@ -224,7 +240,10 @@ impl OnboardingView {
         cx: &mut Context<Self>,
     ) {
         if let Err(err) = self.store.patch(edit) {
-            self.show_error(format!("設定の保存に失敗しました: {err}"), cx);
+            self.show_error(
+                ui_fmt!("onboarding.providers.settings_save_failed", err = err),
+                cx,
+            );
             return;
         }
         cx.emit(OnboardingEvent::Changed(change));
@@ -265,10 +284,15 @@ impl OnboardingView {
         };
         self.step = next;
         self.max_visited = self.max_visited.max(next.index());
+        // Restart only the step transition, preserving the welcome intro on Back.
         self.step_started_at = Some(now);
-        self.welcome_started_at = None;
         self.editor = None;
+        self.local_setup = None;
         self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+
+        if next == Step::Models {
+            self.ensure_default_role_models(cx);
+        }
 
         let duration = if cx.reduce_motion() {
             Duration::ZERO
@@ -279,15 +303,39 @@ impl OnboardingView {
             let target = if i == next.index() { 24.0 } else { 7.0 };
             dot.retarget([target], now, duration, EASE_SETTLE);
         }
-        let _ = window;
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
     fn finish(&mut self, cx: &mut Context<Self>) {
-        let _ = self.store.patch(|s| {
+        if self.is_any_busy() || self.chatgpt_welcome {
+            return;
+        }
+        if let Err(err) = self.store.patch(|s| {
             s.extra.insert("onboardingCompleted".into(), json!(true));
-        });
+        }) {
+            self.show_error(
+                ui_fmt!("onboarding.providers.settings_save_failed", err = err),
+                cx,
+            );
+            return;
+        }
         cx.emit(OnboardingEvent::Completed);
+    }
+
+    fn has_any_configured_provider(&self) -> bool {
+        !crate::turn_config::load_models(&self.paths, &self.store.snapshot()).is_empty()
+    }
+
+    fn is_any_busy(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(OnboardingProviderEditor::is_busy)
+            || self
+                .local_setup
+                .as_ref()
+                .is_some_and(OnboardingLocalSetup::is_busy)
+            || self.is_snapshot_download_active()
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -306,12 +354,18 @@ impl OnboardingView {
                     .gap(px(10.))
                     .w_full()
                     .child(
-                        mumo_icon_button("ob-ed-back", I::ArrowLeft, "戻る", ButtonSize::Icon, &p)
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.editor = None;
-                                cx.notify();
-                            })),
+                        mumo_icon_button(
+                            "ob-ed-back",
+                            I::ArrowLeft,
+                            ui_text!("onboarding.footer.back"),
+                            ButtonSize::Icon,
+                            &p,
+                        )
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.editor = None;
+                            cx.notify();
+                        })),
                     )
                     .child(logo_tile(&ed.preset_id, ed.kind, &p))
                     .child(
@@ -319,6 +373,44 @@ impl OnboardingView {
                             .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(ed.preset_name.clone()),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if self.step == Step::Providers
+            && let Some(local) = &self.local_setup
+        {
+            let busy = local.is_busy();
+            return Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .w_full()
+                    .child(
+                        mumo_icon_button(
+                            "ob-local-back",
+                            I::ArrowLeft,
+                            ui_text!("onboarding.footer.back"),
+                            ButtonSize::Icon,
+                            &p,
+                        )
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.local_setup = None;
+                            cx.notify();
+                        })),
+                    )
+                    .child(logo_tile(
+                        "mumo-local",
+                        mumo_core::byok::types::ProviderKind::ManagedLocal,
+                        &p,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(ui_text!("onboarding.providers.local_title")),
                     )
                     .into_any_element(),
             );
@@ -352,12 +444,7 @@ impl OnboardingView {
         )
     }
 
-    fn render_footer(
-        &self,
-        now: Instant,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_footer(&self, now: Instant, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let idx = self.step.index();
         let reduce_motion = cx.reduce_motion();
@@ -386,7 +473,10 @@ impl OnboardingView {
             }
             let active = i == idx;
             let done = i < idx;
-            let clickable = i <= self.max_visited && !active && self.editor.is_none();
+            let clickable = i <= self.max_visited
+                && !active
+                && self.editor.is_none()
+                && self.local_setup.is_none();
             let dot_bg: gpui_kit::Hsla = if active {
                 rgb(p.primary.rgb()).into()
             } else if done {
@@ -402,9 +492,10 @@ impl OnboardingView {
                     .rounded_full()
                     .bg(dot_bg)
                     .when(clickable, |d| {
-                        d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
-                            this.go_to_step(step, window, cx);
-                        }))
+                        d.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.go_to_step(step, window, cx);
+                            }))
                     }),
             );
         }
@@ -415,19 +506,39 @@ impl OnboardingView {
         let left: AnyElement = if self.step == Step::Welcome {
             div().into_any_element()
         } else if let Some(ed) = &self.editor {
-            mumo_button("ob-bottom-ed-back", ButtonVariant::Ghost, ButtonSize::Default, &p)
-                .disabled(ed.is_busy())
-                .child(icon(I::ArrowLeft, 15.))
-                .child("戻る")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.editor = None;
-                    cx.notify();
-                }))
-                .into_any_element()
+            mumo_button(
+                "ob-bottom-ed-back",
+                ButtonVariant::Ghost,
+                ButtonSize::Default,
+                &p,
+            )
+            .disabled(ed.is_busy())
+            .child(icon(I::ArrowLeft, 15.))
+            .child(ui_text!("onboarding.footer.back"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.editor = None;
+                cx.notify();
+            }))
+            .into_any_element()
+        } else if let Some(local) = &self.local_setup {
+            mumo_button(
+                "ob-bottom-local-back",
+                ButtonVariant::Ghost,
+                ButtonSize::Default,
+                &p,
+            )
+            .disabled(local.is_busy())
+            .child(icon(I::ArrowLeft, 15.))
+            .child(ui_text!("onboarding.footer.back"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.local_setup = None;
+                cx.notify();
+            }))
+            .into_any_element()
         } else {
             mumo_button("ob-prev", ButtonVariant::Ghost, ButtonSize::Default, &p)
                 .child(icon(I::ArrowLeft, 15.))
-                .child("戻る")
+                .child(ui_text!("onboarding.footer.back"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     let prev = Step::from_index(this.step.index().saturating_sub(1));
                     this.go_to_step(prev, window, cx);
@@ -439,44 +550,116 @@ impl OnboardingView {
             div().into_any_element()
         } else if let Some(ed) = &self.editor {
             let busy = ed.is_busy();
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
+            if ed.is_chatgpt_oauth() {
+                if ed.oauth_status.connected && ed.models_fetch_failed {
                     mumo_button(
-                        "ob-provider-test",
-                        ButtonVariant::Outline,
-                        ButtonSize::Default,
-                        &p,
-                    )
-                    .disabled(busy)
-                    .child(if ed.testing { "テスト中…" } else { "接続テスト" })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.test_onboarding_provider(cx);
-                    })),
-                )
-                .child(
-                    mumo_button(
-                        "ob-provider-next",
+                        "ob-provider-retry-oauth",
                         ButtonVariant::Default,
                         ButtonSize::Default,
                         &p,
                     )
                     .disabled(busy)
-                    .child(if ed.saving { "保存中…" } else { "次へ" })
-                    .when(!ed.saving, |b| b.child(icon(I::ArrowRight, 14.)))
+                    .child(if ed.saving {
+                        ui_text!("onboarding.footer.saving")
+                    } else {
+                        ui_text!("onboarding.footer.retry_fetch")
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.save_provider_and_advance(window, cx);
-                    })),
+                        this.retry_onboarding_oauth_model_fetch(window, cx);
+                    }))
+                    .into_any_element()
+                } else if ed.oauth_status.connected {
+                    mumo_button(
+                        "ob-provider-oauth-next",
+                        ButtonVariant::Default,
+                        ButtonSize::Default,
+                        &p,
+                    )
+                    .disabled(busy)
+                    .child(ui_text!("onboarding.footer.next"))
+                    .child(icon(I::ArrowRight, 14.))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.editor = None;
+                        this.go_to_step(Step::Models, window, cx);
+                    }))
+                    .into_any_element()
+                } else {
+                    div().into_any_element()
+                }
+            } else {
+                let primary_label = if ed.saving {
+                    ui_text!("onboarding.footer.saving")
+                } else if ed.models_fetch_failed && ed.saved_provider_id.is_some() {
+                    ui_text!("onboarding.footer.retry_fetch")
+                } else {
+                    ui_text!("onboarding.footer.next")
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        mumo_button(
+                            "ob-provider-test",
+                            ButtonVariant::Outline,
+                            ButtonSize::Default,
+                            &p,
+                        )
+                        .disabled(busy)
+                        .child(if ed.testing {
+                            ui_text!("onboarding.footer.testing")
+                        } else {
+                            ui_text!("onboarding.footer.test_connection")
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.test_onboarding_provider(cx);
+                        })),
+                    )
+                    .child(
+                        mumo_button(
+                            "ob-provider-next",
+                            ButtonVariant::Default,
+                            ButtonSize::Default,
+                            &p,
+                        )
+                        .disabled(busy)
+                        .child(primary_label)
+                        .when(!ed.saving && !ed.models_fetch_failed, |b| {
+                            b.child(icon(I::ArrowRight, 14.))
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.save_provider_and_advance(window, cx);
+                        })),
+                    )
+                    .into_any_element()
+            }
+        } else if let Some(local) = &self.local_setup {
+            let busy = local.is_busy();
+            let has_local = !local.installed.is_empty();
+            if has_local {
+                mumo_button(
+                    "ob-local-next",
+                    ButtonVariant::Default,
+                    ButtonSize::Default,
+                    &p,
                 )
+                .disabled(busy)
+                .child(ui_text!("onboarding.footer.next"))
+                .child(icon(I::ArrowRight, 14.))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.local_setup = None;
+                    this.go_to_step(Step::Models, window, cx);
+                }))
                 .into_any_element()
+            } else {
+                div().into_any_element()
+            }
         } else {
             match self.step {
                 Step::Welcome => div().into_any_element(),
                 Step::Appearance | Step::Models => {
                     mumo_button("ob-next", ButtonVariant::Default, ButtonSize::Default, &p)
-                        .child("次へ")
+                        .child(ui_text!("onboarding.footer.next"))
                         .child(icon(I::ArrowRight, 14.))
                         .on_click(cx.listener(|this, _, window, cx| {
                             let next = Step::from_index((this.step.index() + 1).min(4));
@@ -485,34 +668,25 @@ impl OnboardingView {
                         .into_any_element()
                 }
                 Step::Providers => {
-                    let has_providers = !list_providers(&self.paths).is_empty();
-                    if has_providers {
+                    if self.has_any_configured_provider() {
                         mumo_button("ob-next", ButtonVariant::Default, ButtonSize::Default, &p)
-                            .child("次へ")
+                            .child(ui_text!("onboarding.footer.next"))
                             .child(icon(I::ArrowRight, 14.))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.go_to_step(Step::Models, window, cx);
                             }))
                             .into_any_element()
                     } else {
-                        mumo_button("ob-next-skip", ButtonVariant::Ghost, ButtonSize::Default, &p)
-                            .child("スキップ")
-                            .child(icon(I::ArrowRight, 14.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.go_to_step(Step::Models, window, cx);
-                            }))
-                            .into_any_element()
+                        div().into_any_element()
                     }
                 }
-                Step::Ready => {
-                    mumo_button("ob-finish", ButtonVariant::Default, ButtonSize::Lg, &p)
-                        .child("Mumo を開く")
-                        .child(icon(I::ArrowRight, 14.))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.finish(cx);
-                        }))
-                        .into_any_element()
-                }
+                Step::Ready => mumo_button("ob-finish", ButtonVariant::Default, ButtonSize::Lg, &p)
+                    .child(ui_text!("onboarding.footer.open_mumo"))
+                    .child(icon(I::ArrowRight, 14.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.finish(cx);
+                    }))
+                    .into_any_element(),
             }
         };
 
@@ -551,7 +725,7 @@ impl Render for OnboardingView {
         let step_body = match self.step {
             Step::Welcome => self.render_welcome(now, window, cx),
             Step::Appearance => self.render_appearance(cx),
-            Step::Providers => self.render_providers(cx),
+            Step::Providers => self.render_providers(window, cx),
             Step::Models => self.render_models(window, cx),
             Step::Ready => self.render_ready(cx),
         };
@@ -564,6 +738,15 @@ impl Render for OnboardingView {
             },
         ));
         let center_vertical = matches!(self.step, Step::Welcome | Step::Appearance);
+        let content_max_w = if self.step == Step::Providers
+            && self.editor.is_none()
+            && self.local_setup.is_none()
+        {
+            px(660.)
+        } else {
+            px(560.)
+        };
+        let skip_disabled = self.is_any_busy();
 
         div()
             .id("onboarding-root")
@@ -578,6 +761,15 @@ impl Render for OnboardingView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
+                if this.chatgpt_welcome {
+                    if matches!(key, "escape" | "enter") {
+                        this.chatgpt_welcome = false;
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if key == "escape" {
                     if this.snapshot_dialog.is_some() {
                         if !this.is_snapshot_download_active() {
@@ -591,14 +783,21 @@ impl Render for OnboardingView {
                         this.editor = None;
                         cx.notify();
                         cx.stop_propagation();
+                    } else if let Some(local) = &this.local_setup
+                        && !local.is_busy()
+                    {
+                        this.local_setup = None;
+                        cx.notify();
+                        cx.stop_propagation();
                     }
                 } else if key == "enter"
                     && this.editor.is_none()
+                    && this.local_setup.is_none()
                     && this.snapshot_dialog.is_none()
                 {
                     if this.step == Step::Ready {
                         this.finish(cx);
-                    } else {
+                    } else if this.step != Step::Providers || this.has_any_configured_provider() {
                         let next = Step::from_index((this.step.index() + 1).min(4));
                         this.go_to_step(next, window, cx);
                     }
@@ -614,26 +813,31 @@ impl Render for OnboardingView {
                     .pb(if header.is_some() { px(14.) } else { px(0.) })
                     .when(self.step != Step::Ready, |h| {
                         h.child(
-                            div()
-                                .absolute()
-                                .top(px(8.))
-                                .right(px(18.))
-                                .child(
-                                    mumo_button(
-                                        "ob-top-skip",
-                                        ButtonVariant::Ghost,
-                                        ButtonSize::Sm,
-                                        &p,
-                                    )
-                                    .child("スキップ")
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                            div().absolute().top(px(8.)).right(px(18.)).child(
+                                mumo_button(
+                                    "ob-top-skip",
+                                    ButtonVariant::Ghost,
+                                    ButtonSize::Sm,
+                                    &p,
+                                )
+                                .disabled(skip_disabled)
+                                .child(ui_text!("onboarding.footer.skip"))
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         this.finish(cx);
-                                    })),
-                                ),
+                                    },
+                                )),
+                            ),
                         )
                     })
                     .when_some(header, |h, header_el| {
-                        h.child(div().w_full().max_w(px(560.)).mx_auto().child(header_el))
+                        h.child(
+                            div()
+                                .w_full()
+                                .max_w(content_max_w)
+                                .mx_auto()
+                                .child(header_el),
+                        )
                     }),
             )
             .child(
@@ -662,7 +866,7 @@ impl Render for OnboardingView {
                                             .left(px(slide_x))
                                             .opacity(slide_t)
                                             .w_full()
-                                            .max_w(px(560.))
+                                            .max_w(content_max_w)
                                             .mx_auto()
                                             .child(step_body),
                                     ),
@@ -673,5 +877,6 @@ impl Render for OnboardingView {
             .child(footer)
             .children(dialog)
             .child(toast)
+            .children(self.chatgpt_welcome_dialog(cx))
     }
 }

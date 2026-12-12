@@ -100,7 +100,7 @@ impl OnboardingView {
                             .opacity(title_t)
                             .text_size(px(26.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Mumo へようこそ"),
+                            .child(ui_text!("onboarding.step.welcome")),
                     ),
             )
             .child(
@@ -116,7 +116,7 @@ impl OnboardingView {
                             &p,
                         )
                         .px(px(22.))
-                        .child("続ける")
+                        .child(ui_text!("onboarding.welcome.continue"))
                         .child(icon(I::ArrowRight, 15.))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.go_to_step(Step::Appearance, window, cx);

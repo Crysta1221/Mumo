@@ -83,6 +83,7 @@ impl ModelCatalog {
                 }
             })
             .collect();
+        let preserve_server_order = parse_auth_mode(provider.extra.get("authMode")) == AuthMode::OAuth;
         let rank = |row: &ModelRow| {
             if !row.usable {
                 2
@@ -95,12 +96,17 @@ impl ModelCatalog {
                 )
             }
         };
-        rows.sort_by(|a, b| {
-            rank(a)
-                .cmp(&rank(b))
-                .then_with(|| a.search_name.cmp(&b.search_name))
-                .then_with(|| a.search_id.cmp(&b.search_id))
-        });
+        if preserve_server_order {
+            // Preserve the official server model display order for ChatGPT OAuth connections.
+            rows.sort_by_key(rank);
+        } else {
+            rows.sort_by(|a, b| {
+                rank(a)
+                    .cmp(&rank(b))
+                    .then_with(|| a.search_name.cmp(&b.search_name))
+                    .then_with(|| a.search_id.cmp(&b.search_id))
+            });
+        }
         let matches = (0..rows.len()).collect();
         Self {
             rows: rows.into(),
@@ -592,5 +598,36 @@ mod tests {
             visible_model_rows(px(69_650.), px(70_100.), 1_000),
             993..1_000
         );
+    }
+
+    #[test]
+    fn oauth_provider_preserves_server_model_order() {
+        let mut provider = ProviderFile::new(
+            "chatgpt-oauth".into(),
+            "ChatGPT".into(),
+            "openai".into(),
+            OPENAI_OFFICIAL_BASE_URL.into(),
+        );
+        provider.extra.insert("authMode".into(), json!("oauth"));
+        provider.models = vec![
+            json!({
+                "id": "gpt-5.4",
+                "name": "GPT-5.4",
+                "modalities": { "textChat": true, "source": "siwc", "unverified": false }
+            }),
+            json!({
+                "id": "gpt-5.4-mini",
+                "name": "GPT-5.4 Mini",
+                "modalities": { "textChat": true, "source": "siwc", "unverified": false }
+            }),
+            json!({
+                "id": "gpt-4o",
+                "name": "GPT-4o",
+                "modalities": { "textChat": true, "source": "siwc", "unverified": false }
+            }),
+        ];
+        let catalog = ModelCatalog::new(&provider, &HashMap::new());
+        let ids: Vec<&str> = catalog.rows.iter().map(|r| r.id.as_ref()).collect();
+        assert_eq!(ids, vec!["gpt-5.4", "gpt-5.4-mini", "gpt-4o"]);
     }
 }

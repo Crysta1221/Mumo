@@ -11,9 +11,9 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Window,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window,
     base::input::{Input, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
@@ -23,19 +23,29 @@ use mumo_core::{
     byok::{
         keys::{byok_has_api_key, byok_read_api_key, byok_store_api_key},
         models::{byok_fetch_models, byok_test_connection},
-        types::{AuthMode, FetchModelsInput, NameValuePair, ProviderKind},
+        oauth::{
+            OAuthStatus, delete_oauth_credentials, oauth_status as get_oauth_status,
+            sign_out_chatgpt_oauth, start_chatgpt_oauth,
+        },
+        types::{
+            AuthMode, ByokErrorKind, CHATGPT_USAGE_SETTINGS_URL, FetchModelsInput, NameValuePair,
+            OPENAI_OFFICIAL_BASE_URL, ProviderKind,
+        },
     },
+    paths::AppPaths,
     storage::{ProviderFile, ProviderStore, SettingsFile},
+    theme::ThemePalette,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    assets::{PhosphorIcon as I, icon, spinning_svg},
+    assets::{PhosphorIcon as I, icon, mono_logo_svg, spinning_svg},
     components::{
         ButtonSize, ButtonVariant, SelectOption, mumo_button, mumo_icon_button, mumo_select,
-        mumo_switch, with_tooltip,
+        mumo_switch, reveal::reveal_lazy, with_tooltip,
     },
+    motion::rgba_alpha,
     turn_config::{classify_provider_models, fetch_models_input, merged_provider_ids},
 };
 
@@ -48,21 +58,55 @@ use crate::settings::{
 };
 
 #[derive(Clone, Copy)]
-pub(in crate::settings) struct ProviderPreset {
-    pub(in crate::settings) preset_id: &'static str,
-    pub(in crate::settings) name: fn() -> &'static str,
-    pub(in crate::settings) kind: ProviderKind,
-    pub(in crate::settings) default_url: &'static str,
-    pub(in crate::settings) description: fn() -> &'static str,
-    pub(in crate::settings) is_gateway: bool,
+pub(crate) struct ProviderPreset {
+    pub(crate) preset_id: &'static str,
+    pub(crate) name: fn() -> &'static str,
+    pub(crate) kind: ProviderKind,
+    pub(crate) default_url: &'static str,
+    pub(crate) default_auth_mode: AuthMode,
+    pub(crate) description: fn() -> &'static str,
+    pub(crate) is_gateway: bool,
 }
 
-const PRESETS: [ProviderPreset; 9] = [
+/// Primary 3 connection options displayed as equal-sized cards in both Onboarding and Settings.
+pub(crate) const PRIMARY_PRESETS: [ProviderPreset; 3] = [
+    ProviderPreset {
+        preset_id: "gemini",
+        name: || "Gemini",
+        kind: ProviderKind::Gemini,
+        default_url: "https://generativelanguage.googleapis.com/v1beta",
+        default_auth_mode: AuthMode::Default,
+        description: || ui_text!("settings.providers.gemini_desc"),
+        is_gateway: false,
+    },
+    ProviderPreset {
+        preset_id: "chatgpt-oauth",
+        name: || ui_text!("settings.providers.chatgpt_subscription"),
+        kind: ProviderKind::Openai,
+        default_url: OPENAI_OFFICIAL_BASE_URL,
+        default_auth_mode: AuthMode::OAuth,
+        description: || ui_text!("settings.providers.chatgpt_oauth_desc"),
+        is_gateway: false,
+    },
+    ProviderPreset {
+        preset_id: "mumo-local",
+        name: || ui_text!("settings.providers.local_llm"),
+        kind: ProviderKind::ManagedLocal,
+        default_url: "",
+        default_auth_mode: AuthMode::None,
+        description: || ui_text!("settings.providers.local_llm_desc"),
+        is_gateway: false,
+    },
+];
+
+/// Additional connection methods placed under the compact "Other connection options" disclosure.
+pub(crate) const OTHER_PRESETS: [ProviderPreset; 7] = [
     ProviderPreset {
         preset_id: "openai",
         name: || "OpenAI",
         kind: ProviderKind::Openai,
-        default_url: "https://api.openai.com/v1",
+        default_url: OPENAI_OFFICIAL_BASE_URL,
+        default_auth_mode: AuthMode::Default,
         description: || ui_text!("settings.providers.openai_api"),
         is_gateway: false,
     },
@@ -71,15 +115,8 @@ const PRESETS: [ProviderPreset; 9] = [
         name: || "Anthropic",
         kind: ProviderKind::Anthropic,
         default_url: "https://api.anthropic.com",
+        default_auth_mode: AuthMode::Default,
         description: || ui_text!("settings.providers.api"),
-        is_gateway: false,
-    },
-    ProviderPreset {
-        preset_id: "gemini",
-        name: || "Gemini",
-        kind: ProviderKind::Gemini,
-        default_url: "https://generativelanguage.googleapis.com/v1beta",
-        description: || "Google Gemini API (Google AI Studio)",
         is_gateway: false,
     },
     ProviderPreset {
@@ -87,6 +124,7 @@ const PRESETS: [ProviderPreset; 9] = [
         name: || "Groq",
         kind: ProviderKind::Groq,
         default_url: "https://api.groq.com/openai/v1",
+        default_auth_mode: AuthMode::Default,
         description: || ui_text!("settings.providers.api_2"),
         is_gateway: false,
     },
@@ -95,22 +133,16 @@ const PRESETS: [ProviderPreset; 9] = [
         name: || "xAI",
         kind: ProviderKind::Xai,
         default_url: "https://api.x.ai/v1",
+        default_auth_mode: AuthMode::Default,
         description: || ui_text!("settings.providers.api_3"),
         is_gateway: false,
-    },
-    ProviderPreset {
-        preset_id: "gateway",
-        name: || ui_text!("settings.providers.custom"),
-        kind: ProviderKind::OpenaiCompat,
-        default_url: "",
-        description: || ui_text!("settings.providers.openai"),
-        is_gateway: true,
     },
     ProviderPreset {
         preset_id: "ollama",
         name: || "Ollama",
         kind: ProviderKind::Ollama,
         default_url: "http://localhost:11434",
+        default_auth_mode: AuthMode::Default,
         description: || ui_text!("settings.providers.ollama_server"),
         is_gateway: false,
     },
@@ -119,57 +151,431 @@ const PRESETS: [ProviderPreset; 9] = [
         name: || "LM Studio",
         kind: ProviderKind::OpenaiCompat,
         default_url: "http://localhost:1234/v1",
+        default_auth_mode: AuthMode::Default,
         description: || ui_text!("settings.providers.lm_studio_server"),
         is_gateway: false,
     },
     ProviderPreset {
-        preset_id: "mumo-local",
-        name: || ui_text!("settings.providers.local_llm"),
-        kind: ProviderKind::ManagedLocal,
+        preset_id: "gateway",
+        name: || ui_text!("settings.providers.custom"),
+        kind: ProviderKind::OpenaiCompat,
         default_url: "",
-        description: || ui_text!("settings.providers.local_models_subpage.model_add"),
-        is_gateway: false,
+        default_auth_mode: AuthMode::Default,
+        description: || ui_text!("settings.providers.openai"),
+        is_gateway: true,
     },
 ];
 
-const AUTH_OPTIONS: [(AuthMode, &str, fn() -> &'static str); 6] = [
-    (
-        AuthMode::Default,
-        "default",
-        || ui_text!("settings.providers.labels.label"),
-    ),
-    (
-        AuthMode::Bearer,
-        "bearer",
-        || ui_text!("settings.providers.labels.label_2"),
-    ),
-    (
-        AuthMode::XApiKey,
-        "x_api_key",
-        || ui_text!("settings.providers.header"),
-    ),
-    (
-        AuthMode::ApiKey,
-        "api_key",
-        || ui_text!("settings.providers.header_2"),
-    ),
-    (
-        AuthMode::CustomHeader,
-        "custom_header",
-        || ui_text!("settings.providers.provider_editor_subpage.custom_header"),
-    ),
-    (AuthMode::None, "none", || ui_text!("settings.providers.auth")),
+/// Official API key issuance link and concise step-by-step instructions shared by Onboarding and Settings.
+#[derive(Clone, Copy)]
+pub(crate) struct ApiKeyGuide {
+    pub(crate) url: &'static str,
+    pub(crate) create_label: fn() -> &'static str,
+    pub(crate) service_name: &'static str,
+    pub(crate) is_gemini: bool,
+}
+
+pub(crate) fn api_key_guide(kind: ProviderKind, preset_id: &str) -> Option<ApiKeyGuide> {
+    if preset_id == "gateway" || preset_id == "chatgpt-oauth" || preset_id == "lmstudio" {
+        return None;
+    }
+    match kind {
+        ProviderKind::Gemini => Some(ApiKeyGuide {
+            url: "https://aistudio.google.com/apikey",
+            create_label: || ui_text!("settings.providers.api_key_guide.create_gemini"),
+            service_name: "Google AI Studio",
+            is_gemini: true,
+        }),
+        ProviderKind::Openai => Some(ApiKeyGuide {
+            url: "https://platform.openai.com/api-keys",
+            create_label: || ui_text!("settings.providers.api_key_guide.create_openai"),
+            service_name: "OpenAI Platform",
+            is_gemini: false,
+        }),
+        ProviderKind::Anthropic => Some(ApiKeyGuide {
+            url: "https://platform.claude.com/keys/api-keys",
+            create_label: || ui_text!("settings.providers.api_key_guide.create_anthropic"),
+            service_name: "Anthropic Console",
+            is_gemini: false,
+        }),
+        ProviderKind::Groq => Some(ApiKeyGuide {
+            url: "https://console.groq.com/keys",
+            create_label: || ui_text!("settings.providers.api_key_guide.create_groq"),
+            service_name: "Groq Console",
+            is_gemini: false,
+        }),
+        ProviderKind::Xai => Some(ApiKeyGuide {
+            url: "https://console.x.ai/team/default/api-keys",
+            create_label: || ui_text!("settings.providers.api_key_guide.create_xai"),
+            service_name: "xAI Console",
+            is_gemini: false,
+        }),
+        _ => None,
+    }
+}
+
+/// Renders the direct API key creation link and a collapsed-by-default "取得手順" disclosure.
+pub(crate) fn render_api_key_guide(
+    id_prefix: &'static str,
+    guide: ApiKeyGuide,
+    open: bool,
+    busy: bool,
+    p: &ThemePalette,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_open_error: impl Fn(String, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let palette = *p;
+    let url = guide.url;
+    let steps = reveal_lazy(
+        SharedString::from(format!("{id_prefix}-key-guide-reveal")),
+        open,
+        move |_, _| {
+            let step1 = if guide.is_gemini {
+                ui_text!("settings.providers.api_key_guide.step_1_gemini").to_owned()
+            } else {
+                ui_fmt!(
+                    "settings.providers.api_key_guide.step_1_generic",
+                    service = guide.service_name
+                )
+            };
+            let step2 = if guide.is_gemini {
+                ui_text!("settings.providers.api_key_guide.step_2_gemini")
+            } else {
+                ui_text!("settings.providers.api_key_guide.step_2_generic")
+            };
+            let step3 = ui_text!("settings.providers.api_key_guide.step_3");
+            let steps = [SharedString::from(step1), step2.into(), step3.into()];
+            group_surface(&palette)
+                .p(px(12.))
+                .children(steps.into_iter().enumerate().map(|(index, text)| {
+                    div()
+                        .flex()
+                        .items_stretch()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .size(px(22.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_full()
+                                        .bg(rgba_alpha(palette.primary, 0.12))
+                                        .text_color(rgb(palette.primary.rgb()))
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child((index + 1).to_string()),
+                                )
+                                .when(index < 2, |rail| {
+                                    rail.child(
+                                        div()
+                                            .w(px(1.))
+                                            .min_h(px(12.))
+                                            .flex_1()
+                                            .bg(rgb(palette.border.rgb())),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .line_height(px(22.))
+                                .text_color(rgb(palette.foreground.rgb()))
+                                .child(text),
+                        )
+                }))
+                .into_any_element()
+        },
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(
+                    mumo_button(
+                        SharedString::from(format!("{id_prefix}-key-create-link")),
+                        ButtonVariant::Outline,
+                        ButtonSize::Sm,
+                        p,
+                    )
+                    .disabled(busy)
+                    .child(icon(I::ArrowSquareOut, 14.))
+                    .child((guide.create_label)())
+                    .on_click(move |_, window, cx| {
+                        if let Err(err) = open::that(url) {
+                            on_open_error(
+                                ui_fmt!("settings.providers.api_key_guide.open_error", err = err),
+                                window,
+                                cx,
+                            );
+                        }
+                    }),
+                )
+                .child(
+                    mumo_button(
+                        SharedString::from(format!("{id_prefix}-key-guide-toggle")),
+                        ButtonVariant::Ghost,
+                        ButtonSize::Sm,
+                        p,
+                    )
+                    .disabled(busy)
+                    .child(icon(if open { I::CaretDown } else { I::CaretRight }, 13.))
+                    .child(ui_text!("settings.providers.api_key_guide.toggle"))
+                    .on_click(on_toggle),
+                ),
+        )
+        .child(steps)
+        .into_any_element()
+}
+
+/// Official-style Sign in with ChatGPT button using the OpenAI mark instead of a generic globe icon.
+pub(crate) fn render_chatgpt_sign_in_button(
+    id: &'static str,
+    connected: bool,
+    signing_in: bool,
+    busy: bool,
+    p: &ThemePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let variant = if connected {
+        ButtonVariant::Outline
+    } else {
+        ButtonVariant::Default
+    };
+    let icon_color = if connected {
+        rgb(p.foreground.rgb()).into()
+    } else {
+        rgb(p.primary_foreground.rgb()).into()
+    };
+    let label = if signing_in {
+        ui_text!("settings.providers.oauth.signing_in")
+    } else if connected {
+        ui_text!("settings.providers.oauth.re_sign_in")
+    } else {
+        ui_text!("settings.providers.oauth.sign_in")
+    };
+    mumo_button(id, variant, ButtonSize::Default, p)
+        .disabled(busy)
+        .px(px(16.))
+        .gap(px(8.))
+        .child(mono_logo_svg("logos/openai.svg", 16., icon_color))
+        .child(label)
+        .on_click(on_click)
+        .into_any_element()
+}
+
+pub(crate) fn mark_chatgpt_welcome(settings: &mut SettingsFile) -> bool {
+    settings
+        .extra
+        .insert("chatgptWelcomeShown".into(), json!(true))
+        != Some(json!(true))
+}
+
+pub(crate) fn render_chatgpt_welcome(
+    palette: &ThemePalette,
+    scheme: mumo_core::theme::ColorScheme,
+    dismiss: impl Fn(&(), &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    use crate::components::{DialogSize, mumo_dialog};
+    let close = std::rc::Rc::new(dismiss);
+    let click = close.clone();
+    let content = div()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .p(px(24.))
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(17.))
+                .child(ui_text!("settings.providers.oauth.welcome_title")),
+        )
+        .child(
+            div()
+                .text_size(px(14.))
+                .line_height(px(21.))
+                .child(ui_text!("settings.providers.oauth.welcome_body")),
+        )
+        .child(
+            div().flex().justify_end().child(
+                mumo_button(
+                    "chatgpt-welcome-ok",
+                    ButtonVariant::Default,
+                    ButtonSize::Default,
+                    palette,
+                )
+                .child(ui_text!("settings.providers.oauth.welcome_done"))
+                .on_click(move |_, window, cx| click(&(), window, cx)),
+            ),
+        );
+    mumo_dialog(
+        "chatgpt-welcome",
+        true,
+        DialogSize::Center,
+        palette,
+        scheme,
+        content,
+    )
+    .max_width(420.)
+    .on_dismiss(move |_, window, cx| close(&(), window, cx))
+    .into_any_element()
+}
+
+/// Displays ChatGPT plan usage info (or usage-limit guidance) with a direct link to ChatGPT usage settings.
+pub(crate) fn render_chatgpt_usage_banner(
+    id_prefix: &'static str,
+    limit_reached: bool,
+    p: &ThemePalette,
+    on_open_error: impl Fn(String, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let text_color = if limit_reached {
+        rgb(p.foreground.rgb())
+    } else {
+        rgb(p.muted_foreground.rgb())
+    };
+    let message = if limit_reached {
+        ui_text!("settings.providers.oauth.limit_reached_guidance")
+    } else {
+        ui_text!("settings.models.chatgpt_usage.notice")
+    };
+
+    let row = group_row(p, false)
+        .flex_wrap()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .flex_1()
+                .min_w(px(180.))
+                .when(limit_reached, |row| {
+                    row.child(
+                        div()
+                            .text_color(rgb(p.status.warn.color.rgb()))
+                            .child(icon(I::WarningCircle, 16.)),
+                    )
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(text_color)
+                        .child(message),
+                ),
+        )
+        .child(
+            mumo_button(
+                SharedString::from(format!("{id_prefix}-chatgpt-usage-link")),
+                if limit_reached {
+                    ButtonVariant::Default
+                } else {
+                    ButtonVariant::Outline
+                },
+                ButtonSize::Default,
+                p,
+            )
+            .child(icon(I::ArrowSquareOut, 16.))
+            .child(ui_text!("settings.providers.oauth.manage_usage"))
+            .on_click(move |_, window, cx| {
+                if let Err(err) = open::that(CHATGPT_USAGE_SETTINGS_URL) {
+                    on_open_error(
+                        ui_fmt!("settings.providers.oauth.open_usage_error", err = err),
+                        window,
+                        cx,
+                    );
+                }
+            }),
+        );
+
+    group_surface(p)
+        .when(limit_reached, |card| {
+            card.border_color(rgba_alpha(p.status.warn.color, 0.45))
+                .bg(rgba_alpha(
+                    p.status.warn.color,
+                    p.status.warn.background_alpha,
+                ))
+        })
+        .child(row)
+        .into_any_element()
+}
+
+/// Returns true when any saved enabled provider uses ChatGPT OAuth.
+pub(crate) fn has_chatgpt_oauth_provider(paths: &AppPaths) -> bool {
+    let store = ProviderStore::new(paths);
+    let Ok(ids) = store.list_ids() else {
+        return false;
+    };
+    ids.into_iter().any(|id| {
+        store.load(&id).is_ok_and(|file| {
+            file.enabled && parse_auth_mode(file.extra.get("authMode")) == AuthMode::OAuth
+        })
+    })
+}
+
+pub(crate) fn require_models(
+    result: mumo_core::byok::types::FetchModelsResult,
+) -> Result<mumo_core::byok::types::FetchModelsResult, String> {
+    if result.models.is_empty() {
+        return Err(ui_text!("settings.models.models_page.model").to_owned());
+    }
+    Ok(result)
+}
+
+/// Strips internal BYOK classification prefixes before presenting error text in the UI.
+pub(crate) fn format_byok_error(err: &str) -> String {
+    ByokErrorKind::strip_prefix(err).to_owned()
+}
+
+type AuthOption = (AuthMode, &'static str, fn() -> &'static str);
+type GatewayKindOption = (ProviderKind, fn() -> &'static str);
+
+const AUTH_OPTIONS: [AuthOption; 7] = [
+    (AuthMode::Default, "default", || {
+        ui_text!("settings.providers.labels.label")
+    }),
+    (AuthMode::OAuth, "oauth", || {
+        ui_text!("settings.providers.oauth_label")
+    }),
+    (AuthMode::Bearer, "bearer", || {
+        ui_text!("settings.providers.labels.label_2")
+    }),
+    (AuthMode::XApiKey, "x_api_key", || {
+        ui_text!("settings.providers.header")
+    }),
+    (AuthMode::ApiKey, "api_key", || {
+        ui_text!("settings.providers.header_2")
+    }),
+    (AuthMode::CustomHeader, "custom_header", || {
+        ui_text!("settings.providers.provider_editor_subpage.custom_header")
+    }),
+    (AuthMode::None, "none", || {
+        ui_text!("settings.providers.auth")
+    }),
 ];
 
-const GATEWAY_KINDS: [(ProviderKind, fn() -> &'static str); 4] = [
-    (
-        ProviderKind::OpenaiCompat,
-        || ui_text!("settings.providers.openai_2"),
-    ),
-    (
-        ProviderKind::AnthropicCompat,
-        || ui_text!("settings.providers.labels.label_3"),
-    ),
+const GATEWAY_KINDS: [GatewayKindOption; 4] = [
+    (ProviderKind::OpenaiCompat, || {
+        ui_text!("settings.providers.openai_2")
+    }),
+    (ProviderKind::AnthropicCompat, || {
+        ui_text!("settings.providers.labels.label_3")
+    }),
     (ProviderKind::Gemini, || "Gemini"),
     (ProviderKind::Ollama, || "Ollama"),
 ];
@@ -204,9 +610,9 @@ fn parse_auth_mode(raw: Option<&Value>) -> AuthMode {
         .unwrap_or_default()
 }
 
-fn requires_api_key(kind: ProviderKind, auth: AuthMode) -> bool {
+pub(crate) fn requires_api_key(kind: ProviderKind, auth: AuthMode) -> bool {
     match auth {
-        AuthMode::None => false,
+        AuthMode::None | AuthMode::OAuth => false,
         AuthMode::Default => !matches!(
             kind,
             ProviderKind::Ollama | ProviderKind::OpenaiCompat | ProviderKind::ManagedLocal
@@ -263,8 +669,13 @@ pub(in crate::settings) struct ProviderEditorState {
     pub(in crate::settings) custom_headers: Vec<PairInputRow>,
     pub(in crate::settings) query_params: Vec<PairInputRow>,
     pub(in crate::settings) advanced_open: bool,
+    pub(in crate::settings) key_guide_open: bool,
     pub(in crate::settings) reveal_key: bool,
     pub(in crate::settings) key_saved: bool,
+    pub(in crate::settings) oauth_status: OAuthStatus,
+    pub(in crate::settings) oauth_signing_in: bool,
+    pub(in crate::settings) models_fetch_failed: bool,
+    pub(in crate::settings) usage_limit_reached: bool,
     key_editing: bool,
     original_key: Option<String>,
     pub(in crate::settings) busy: bool,
@@ -280,9 +691,13 @@ pub(in crate::settings) struct ProviderEditorState {
 }
 
 pub(in crate::settings) struct ProvidersState {
+    chatgpt_welcome: bool,
     pub(in crate::settings) choosing_preset: bool,
+    pub(in crate::settings) other_presets_open: bool,
     preset_scroll: ScrollHandle,
     pub(in crate::settings) has_key: HashMap<String, bool>,
+    pub(in crate::settings) oauth_connected: HashMap<String, bool>,
+    pub(in crate::settings) oauth_reauth: HashMap<String, bool>,
     pub(in crate::settings) testing: HashSet<String>,
     pub(in crate::settings) editor: Option<ProviderEditorState>,
 }
@@ -290,9 +705,13 @@ pub(in crate::settings) struct ProvidersState {
 impl ProvidersState {
     pub(in crate::settings) fn new() -> Self {
         Self {
+            chatgpt_welcome: false,
             choosing_preset: false,
+            other_presets_open: true,
             preset_scroll: ScrollHandle::new(),
             has_key: HashMap::new(),
+            oauth_connected: HashMap::new(),
+            oauth_reauth: HashMap::new(),
             testing: HashSet::new(),
             editor: None,
         }
@@ -315,6 +734,30 @@ fn provider_status(provider: &ProviderFile, state: &ProvidersState) -> (String, 
     }
     let kind = parse_kind(&provider.kind);
     let auth = parse_auth_mode(provider.extra.get("authMode"));
+    if auth == AuthMode::OAuth {
+        let needs_reauth = state
+            .oauth_reauth
+            .get(&provider.id)
+            .copied()
+            .unwrap_or(false);
+        if needs_reauth {
+            return (
+                ui_text!("settings.providers.provider_status.oauth_reauth_required").into(),
+                StatusTone::Warn,
+            );
+        }
+        let connected = state
+            .oauth_connected
+            .get(&provider.id)
+            .copied()
+            .unwrap_or(true);
+        if !connected {
+            return (
+                ui_text!("settings.providers.provider_status.oauth_required").into(),
+                StatusTone::Warn,
+            );
+        }
+    }
     let saved_key = state.has_key.get(&provider.id).copied().unwrap_or(true);
     if requires_api_key(kind, auth) && !saved_key {
         return (
@@ -330,16 +773,15 @@ fn provider_status(provider: &ProviderFile, state: &ProvidersState) -> (String, 
         || (last_connection.is_none() && provider.extra.contains_key("lastFetchedAt"))
     {
         return (
-            ui_fmt!("settings.providers.provider_status.connection_model",
+            ui_fmt!(
+                "settings.providers.provider_status.connection_model",
                 provider.models.len()
             ),
             StatusTone::Good,
         );
     }
     (
-        ui_fmt!("settings.providers.model_count",
-            provider.models.len()
-        ),
+        ui_fmt!("settings.providers.model_count", provider.models.len()),
         StatusTone::Muted,
     )
 }
@@ -350,18 +792,26 @@ impl SettingsView {
         let settings = self.store.snapshot();
         let ids = merged_provider_ids(&store, &settings);
         let task = self.runtime.spawn(async move {
-            let mut out = HashMap::new();
+            let mut keys = HashMap::new();
+            let mut oauth = HashMap::new();
+            let mut reauth = HashMap::new();
             for id in ids {
                 if let Ok(saved) = byok_has_api_key(id.clone()).await {
-                    out.insert(id, saved);
+                    keys.insert(id.clone(), saved);
+                }
+                if let Ok(status) = get_oauth_status(&id) {
+                    oauth.insert(id.clone(), status.as_ref().is_some_and(|s| s.connected));
+                    reauth.insert(id, status.as_ref().is_some_and(|s| s.needs_reauth));
                 }
             }
-            out
+            (keys, oauth, reauth)
         });
         cx.spawn(async move |weak, cx| {
-            if let Ok(map) = task.await {
+            if let Ok((keys, oauth, reauth)) = task.await {
                 let _ = weak.update(cx, |this, cx| {
-                    this.providers.has_key = map;
+                    this.providers.has_key = keys;
+                    this.providers.oauth_connected = oauth;
+                    this.providers.oauth_reauth = reauth;
                     cx.notify();
                 });
             }
@@ -375,8 +825,12 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let store = ProviderStore::new(&self.paths);
-        let Ok(file) = store.load(provider_id) else {
-            return;
+        let file = match store.load(provider_id) {
+            Ok(file) => file,
+            Err(err) => {
+                self.error(err.to_string(), cx);
+                return;
+            }
         };
         let Some(input) = fetch_models_input(&file) else {
             self.error(
@@ -386,7 +840,14 @@ impl SettingsView {
             return;
         };
 
-        self.providers.testing.insert(provider_id.to_owned());
+        if !self.providers.testing.insert(provider_id.to_owned()) {
+            return;
+        }
+        if let Some(ed) = &mut self.providers.editor
+            && ed.editing_id.as_deref() == Some(provider_id)
+        {
+            ed.set_busy(true, cx);
+        }
         cx.notify();
 
         let id = provider_id.to_owned();
@@ -399,6 +860,11 @@ impl SettingsView {
             let res = task.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = weak.update(cx, |this, cx| {
                 this.providers.testing.remove(&id);
+                if let Some(ed) = &mut this.providers.editor
+                    && ed.editing_id.as_deref() == Some(id.as_str())
+                {
+                    ed.set_busy(false, cx);
+                }
                 let store = ProviderStore::new(&paths);
                 let Ok(mut current) = store.load(&id) else {
                     cx.notify();
@@ -422,6 +888,15 @@ impl SettingsView {
                                 merged.push(m);
                             }
                         }
+                        if merged.is_empty() {
+                            if let Some(ed) = &mut this.providers.editor
+                                && ed.editing_id.as_deref() == Some(id.as_str())
+                            {
+                                ed.models_fetch_failed = true;
+                            }
+                            this.error(ui_text!("settings.models.models_page.model"), cx);
+                            return;
+                        }
                         current.models = merged;
                         current.extra.insert(
                             "lastFetchedAt".into(),
@@ -436,11 +911,26 @@ impl SettingsView {
                             .extra
                             .insert("lastConnectionStatus".into(), json!("verified"));
                         let count = current.models.len();
-                        if store.save(&current).is_ok() {
-                            this.sync_provider_editor(current);
+                        if let Err(err) = store.save(&current) {
+                            this.error(
+                                ui_fmt!(
+                                    "settings.providers.save_provider_editor.save_error",
+                                    err = err
+                                ),
+                                cx,
+                            );
+                            return;
+                        }
+                        this.sync_provider_editor(current);
+                        if let Some(ed) = &mut this.providers.editor
+                            && ed.editing_id.as_deref() == Some(id.as_str())
+                        {
+                            ed.models_fetch_failed = false;
+                            ed.usage_limit_reached = false;
                         }
                         this.status(
-                            ui_fmt!("settings.providers.refresh_provider.model_update_done",
+                            ui_fmt!(
+                                "settings.providers.refresh_provider.model_update_done",
                                 count = count
                             ),
                             cx,
@@ -448,13 +938,27 @@ impl SettingsView {
                         cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
                     }
                     Err(err) => {
+                        let kind = ByokErrorKind::classify(&err);
                         current
                             .extra
                             .insert("lastConnectionStatus".into(), json!("failed"));
                         if store.save(&current).is_ok() {
                             this.sync_provider_editor(current);
                         }
-                        this.error(err, cx);
+                        if let Some(ed) = &mut this.providers.editor
+                            && ed.editing_id.as_deref() == Some(id.as_str())
+                        {
+                            ed.models_fetch_failed = true;
+                            ed.usage_limit_reached =
+                                kind == ByokErrorKind::ChatGptUsageLimitReached;
+                            if kind == ByokErrorKind::OAuthReauthRequired {
+                                ed.oauth_status.connected = false;
+                                ed.oauth_status.needs_reauth = true;
+                                this.providers.oauth_connected.insert(id.clone(), false);
+                                this.providers.oauth_reauth.insert(id.clone(), true);
+                            }
+                        }
+                        this.error(format_byok_error(&err), cx);
                     }
                 }
                 cx.notify();
@@ -470,8 +974,8 @@ impl SettingsView {
         let Some(id) = editor.editing_id.clone() else {
             return;
         };
-        editor.busy = true;
         let field = editor.key_input.clone();
+        editor.set_busy(true, cx);
         let delete_id = id.clone();
         let task = self
             .runtime
@@ -486,7 +990,7 @@ impl SettingsView {
                     .as_mut()
                     .filter(|editor| editor.key_input == field)
                 {
-                    editor.busy = false;
+                    editor.set_busy(false, cx);
                     editor.confirm_delete_key = false;
                     if result.is_ok() {
                         editor.key_saved = false;
@@ -495,7 +999,7 @@ impl SettingsView {
                     }
                 }
                 if let Err(err) = result {
-                    this.error(err, cx);
+                    this.error(format_byok_error(&err), cx);
                 } else {
                     this.providers.has_key.insert(id, false);
                     this.status(
@@ -524,6 +1028,7 @@ impl SettingsView {
         let del_key_id = id.clone();
         self.runtime.spawn_blocking(move || {
             let _ = byok_store_api_key(&del_key_id, None);
+            let _ = delete_oauth_credentials(&del_key_id);
         });
         let rem_id = id.clone();
         self.change(
@@ -536,9 +1041,12 @@ impl SettingsView {
             cx,
         );
         self.providers.has_key.remove(&id);
+        self.providers.oauth_connected.remove(&id);
+        self.providers.oauth_reauth.remove(&id);
         self.providers.editor = None;
         self.status(
-            ui_fmt!("settings.providers.delete_provider.delete_done",
+            ui_fmt!(
+                "settings.providers.delete_provider.delete_done",
                 name = name
             ),
             cx,
@@ -562,13 +1070,24 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let store = ProviderStore::new(&self.paths);
-        if let Ok(mut file) = store.load(id) {
+        let result = store.load(id).and_then(|mut file| {
             file.enabled = enabled;
-            if store.save(&file).is_ok() {
+            store.save(&file)?;
+            Ok(file)
+        });
+        match result {
+            Ok(file) => {
                 self.sync_provider_editor(file);
                 cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
                 cx.notify();
             }
+            Err(err) => self.error(
+                ui_fmt!(
+                    "settings.providers.save_provider_editor.save_error",
+                    err = err
+                ),
+                cx,
+            ),
         }
     }
 
@@ -576,6 +1095,16 @@ impl SettingsView {
         &self,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
+        if self.providers.chatgpt_welcome {
+            return Some(render_chatgpt_welcome(
+                &self.palette,
+                self.scheme,
+                cx.listener(|this, _, _, cx| {
+                    this.providers.chatgpt_welcome = false;
+                    cx.notify();
+                }),
+            ));
+        }
         let editor = self.providers.editor.as_ref()?;
         let p = self.palette;
         let scheme = self.scheme;
@@ -624,7 +1153,8 @@ impl SettingsView {
                 "provider-model-del-confirm",
                 true,
                 ui_text!("settings.providers.provider_confirmation.model_delete"),
-                ui_fmt!("settings.providers.provider_confirmation.add_delete",
+                ui_fmt!(
+                    "settings.providers.provider_confirmation.add_delete",
                     mid = mid
                 ),
                 ui_text!("common.delete"),
@@ -645,6 +1175,9 @@ impl SettingsView {
     }
 
     pub(in crate::settings) fn dismiss_provider_confirmation(&mut self) -> bool {
+        if std::mem::take(&mut self.providers.chatgpt_welcome) {
+            return true;
+        }
         let Some(editor) = self.providers.editor.as_mut().filter(|editor| {
             editor.confirm_delete_provider
                 || editor.confirm_delete_key
@@ -658,5 +1191,98 @@ impl SettingsView {
             editor.deleting_model = None;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chatgpt_welcome_is_shown_only_once() {
+        let mut settings = SettingsFile::default();
+        assert!(mark_chatgpt_welcome(&mut settings));
+        assert!(!mark_chatgpt_welcome(&mut settings));
+    }
+
+    #[test]
+    fn empty_discovery_is_not_a_ready_connection() {
+        let result = mumo_core::byok::types::FetchModelsResult {
+            models: Vec::new(),
+            latency_ms: 0,
+        };
+        assert!(require_models(result).is_err());
+    }
+
+    #[test]
+    fn primary_presets_contain_exact_three_main_options() {
+        let ids: Vec<&str> = PRIMARY_PRESETS.iter().map(|p| p.preset_id).collect();
+        assert_eq!(ids, vec!["gemini", "chatgpt-oauth", "mumo-local"]);
+        assert_eq!(PRIMARY_PRESETS[1].default_auth_mode, AuthMode::OAuth);
+        assert_eq!(PRIMARY_PRESETS[1].default_url, OPENAI_OFFICIAL_BASE_URL);
+        assert_eq!(PRIMARY_PRESETS[2].kind, ProviderKind::ManagedLocal);
+    }
+
+    #[test]
+    fn other_presets_keep_ollama_lmstudio_and_gateway_accessible() {
+        let ids: Vec<&str> = OTHER_PRESETS.iter().map(|p| p.preset_id).collect();
+        assert!(ids.contains(&"openai"));
+        assert!(ids.contains(&"anthropic"));
+        assert!(ids.contains(&"ollama"));
+        assert!(ids.contains(&"lmstudio"));
+        assert!(ids.contains(&"gateway"));
+    }
+
+    #[test]
+    fn api_key_guide_exposes_official_gemini_and_hides_for_oauth_and_gateway() {
+        let gemini = api_key_guide(ProviderKind::Gemini, "gemini").expect("gemini guide");
+        assert_eq!(gemini.url, "https://aistudio.google.com/apikey");
+        assert!(gemini.is_gemini);
+
+        assert!(api_key_guide(ProviderKind::Openai, "openai").is_some());
+        assert!(api_key_guide(ProviderKind::Anthropic, "anthropic").is_some());
+        assert!(api_key_guide(ProviderKind::Openai, "chatgpt-oauth").is_none());
+        assert!(api_key_guide(ProviderKind::OpenaiCompat, "gateway").is_none());
+        assert!(api_key_guide(ProviderKind::Ollama, "ollama").is_none());
+    }
+
+    #[test]
+    fn format_byok_error_strips_internal_prefixes() {
+        assert_eq!(
+            format_byok_error("MUMO_CHATGPT_USAGE_LIMIT:上限に達しました"),
+            "上限に達しました"
+        );
+        assert_eq!(
+            format_byok_error("MUMO_OAUTH_REAUTH:再認証が必要です"),
+            "再認証が必要です"
+        );
+        assert_eq!(format_byok_error("plain error"), "plain error");
+    }
+
+    #[test]
+    fn provider_status_distinguishes_oauth_reauth_from_not_connected() {
+        let mut provider = ProviderFile::new(
+            "chatgpt-oauth".into(),
+            "ChatGPT".into(),
+            "openai".into(),
+            OPENAI_OFFICIAL_BASE_URL.into(),
+        );
+        provider.extra.insert("authMode".into(), json!("oauth"));
+
+        let mut state = ProvidersState::new();
+        state.oauth_connected.insert("chatgpt-oauth".into(), false);
+        state.oauth_reauth.insert("chatgpt-oauth".into(), true);
+        let (reauth_text, _) = provider_status(&provider, &state);
+        assert_eq!(
+            reauth_text,
+            ui_text!("settings.providers.provider_status.oauth_reauth_required")
+        );
+
+        state.oauth_reauth.insert("chatgpt-oauth".into(), false);
+        let (not_signed_text, _) = provider_status(&provider, &state);
+        assert_eq!(
+            not_signed_text,
+            ui_text!("settings.providers.provider_status.oauth_required")
+        );
     }
 }
