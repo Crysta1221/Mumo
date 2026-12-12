@@ -16,6 +16,7 @@
   "hud.toggle_peek": "原文 / 訳文を切り替え",
   "install.mumo": "Mumo を開く",
   "install.quit": "終了",
+  "install.tooltip": "Mumo（クリックして開く）",
   "render.region": "範囲を選び直す",
   "render.source_language_select": "原文の言語を選択",
   "render.source_translation": "原文と訳文を切り替え",

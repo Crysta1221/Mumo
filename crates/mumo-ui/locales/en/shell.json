@@ -16,6 +16,7 @@
   "hud.toggle_peek": "Toggle source / translation",
   "install.mumo": "Open Mumo",
   "install.quit": "Quit",
+  "install.tooltip": "Mumo (Click to open)",
   "render.region": "Reselect region",
   "render.source_language_select": "Select source language",
   "render.source_translation": "Toggle source / translation",

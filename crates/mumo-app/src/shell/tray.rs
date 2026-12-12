@@ -32,7 +32,7 @@ pub(crate) fn install(
     let menu = Menu::with_items(&[&open, &quit])?;
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("Mumo")
+        .with_tooltip(mumo_ui::ui_text!("shell.install.tooltip"))
         .with_menu_on_left_click(false)
         .with_icon(Icon::from_resource(1, Some((16, 16)))?)
         .build()?;
