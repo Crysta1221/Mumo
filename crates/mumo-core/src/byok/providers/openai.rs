@@ -8,7 +8,7 @@ use crate::byok::completion::PreparedTarget;
 use crate::byok::http::{send_get_json, send_post_json};
 use crate::byok::managed_local::Profile;
 use crate::byok::stream::{StreamAttempt, StreamFormat};
-use crate::byok::types::{CompleteResult, ProviderKind};
+use crate::byok::types::{AuthMode, CompleteResult, ProviderKind};
 
 use super::RawModelItem;
 
@@ -61,12 +61,61 @@ pub(super) async fn complete(
     Ok(CompleteResult { text, model })
 }
 
+const SIWC_UNSUPPORTED_FIELDS: &[&str] = &[
+    "background",
+    "conversation",
+    "max_output_tokens",
+    "max_tool_calls",
+    "metadata",
+    "moderation",
+    "multi_agent",
+    "previous_response_id",
+    "prompt",
+    "prompt_cache_retention",
+    "safety_identifier",
+    "temperature",
+    "top_logprobs",
+    "top_p",
+    "truncation",
+    "user",
+];
+
+fn strip_siwc_unsupported_fields(body: &mut Value) {
+    if let Some(obj) = body.as_object_mut() {
+        for field in SIWC_UNSUPPORTED_FIELDS {
+            obj.remove(*field);
+        }
+    }
+}
+
 pub(super) fn stream_attempts(
     target: &PreparedTarget,
     system_prompt: &str,
     user_prompt: &str,
     temperature: Option<f32>,
 ) -> Vec<StreamAttempt> {
+    if target.auth_mode == AuthMode::OAuth {
+        // Per OpenAI SIWC preview limitations:
+        // - Always send `store: false`, `stream: true`, `input` as an array, and `instructions`
+        //   (never `{role: "system"}` input items).
+        // - Omit all unsupported fields (`temperature`, `top_p`, `max_output_tokens`, etc.).
+        let mut body = json!({
+            "model": target.model,
+            "input": [{ "role": "user", "content": user_prompt }],
+            "store": false,
+            "stream": true,
+        });
+        if !system_prompt.trim().is_empty() {
+            body["instructions"] = json!(system_prompt);
+        }
+        strip_siwc_unsupported_fields(&mut body);
+        return vec![StreamAttempt {
+            url: format!("{}/responses", target.base_url),
+            format: StreamFormat::OpenAiResponses,
+            body,
+            extra_query: Vec::new(),
+        }];
+    }
     let mut body = json!({
         "model": target.model,
         "messages": build_openai_messages(system_prompt, user_prompt),
@@ -169,12 +218,21 @@ pub(in crate::byok) fn parse_openai_models(val: &Value) -> Result<Vec<RawModelIt
 
     let mut items = Vec::with_capacity(arr.len());
     for entry in arr {
-        let Some(id) = entry.get("id").and_then(Value::as_str) else {
+        if let Some(visibility) = entry.get("visibility").and_then(Value::as_str)
+            && visibility != "list"
+        {
+            continue;
+        }
+        let Some(id) = entry
+            .get("slug")
+            .or_else(|| entry.get("id"))
+            .and_then(Value::as_str)
+        else {
             continue;
         };
         let name = entry
-            .get("name")
-            .or_else(|| entry.get("display_name"))
+            .get("display_name")
+            .or_else(|| entry.get("name"))
             .and_then(Value::as_str)
             .map(ToString::to_string);
         let context_window = entry
@@ -201,6 +259,7 @@ mod tests {
             model: "test-model".into(),
             translation_only: local_profile.is_some_and(Profile::translation_only),
             kind: ProviderKind::ManagedLocal,
+            auth_mode: AuthMode::Default,
             base_url: "http://127.0.0.1:0/v1".into(),
             headers: HeaderMap::new(),
             query: Vec::new(),
@@ -234,5 +293,53 @@ mod tests {
         let mut none_body = json!({});
         apply_local_profile_options(&target_with_profile(None), &mut none_body);
         assert_eq!(none_body, json!({}));
+    }
+
+    #[test]
+    fn oauth_stream_request_omits_unsupported_siwc_fields_and_uses_instructions() {
+        let mut target = target_with_profile(None);
+        target.kind = ProviderKind::Openai;
+        target.auth_mode = AuthMode::OAuth;
+        target.base_url = crate::byok::types::OPENAI_OFFICIAL_BASE_URL.into();
+        target.model = "gpt-5.4".into();
+
+        let attempts = stream_attempts(&target, "Translate to Japanese.", "Hello", Some(0.3));
+        assert_eq!(attempts.len(), 1);
+        let attempt = &attempts[0];
+        assert_eq!(attempt.url, "https://api.openai.com/v1/responses");
+        assert_eq!(attempt.format, StreamFormat::OpenAiResponses);
+        assert_eq!(attempt.body["store"], json!(false));
+        assert_eq!(attempt.body["stream"], json!(true));
+        assert_eq!(attempt.body["instructions"], json!("Translate to Japanese."));
+        assert_eq!(
+            attempt.body["input"],
+            json!([{ "role": "user", "content": "Hello" }])
+        );
+        for forbidden in SIWC_UNSUPPORTED_FIELDS {
+            assert!(
+                attempt.body.get(*forbidden).is_none(),
+                "SIWC unsupported field `{forbidden}` must not be sent"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_openai_models_filters_visibility_and_preserves_server_order() {
+        let payload = json!({
+            "models": [
+                { "slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list" },
+                { "slug": "hidden-internal", "display_name": "Hidden", "visibility": "hide" },
+                { "slug": "gpt-5.4-mini", "display_name": "GPT-5.4 Mini", "visibility": "list" },
+                { "slug": "aaa-last-model", "display_name": "AAA Last", "visibility": "list" }
+            ]
+        });
+        let parsed = parse_openai_models(&payload).unwrap();
+        let ids: Vec<&str> = parsed.iter().map(|m| m.id.as_str()).collect();
+        let names: Vec<Option<&str>> = parsed.iter().map(|m| m.name.as_deref()).collect();
+        assert_eq!(ids, vec!["gpt-6.2-sol", "gpt-5.4-mini", "aaa-last-model"]);
+        assert_eq!(
+            names,
+            vec![Some("GPT-6.2 Sol"), Some("GPT-5.4 Mini"), Some("AAA Last")]
+        );
     }
 }

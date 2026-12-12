@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::byok::completion::{PreparedTarget, refuses_temperature};
-use crate::byok::http::{append_query_params, http_error_message, map_reqwest_error};
+use crate::byok::http::{append_query_params, http_error_message_for_auth, map_reqwest_error};
 use crate::byok::providers;
 use crate::byok::types::{CompleteResult, EMPTY_RESPONSE, ProviderKind};
 
@@ -79,6 +79,16 @@ impl AttachmentInput {
                 };
                 user["content"] = json!([{"type": "text", "text": user_prompt}, part]);
             }
+            StreamFormat::OpenAiResponses => {
+                let user = body["input"].as_array_mut().unwrap().last_mut().unwrap();
+                let url = format!("data:{};base64,{}", self.mime_type, self.data);
+                let part = if self.is_pdf() {
+                    json!({"type": "input_file", "filename": self.name, "file_data": url})
+                } else {
+                    json!({"type": "input_image", "image_url": url})
+                };
+                user["content"] = json!([{"type": "input_text", "text": user_prompt}, part]);
+            }
             StreamFormat::Ollama => {
                 let user = body["messages"].as_array_mut().unwrap().last_mut().unwrap();
                 user["images"] = json!([self.data]);
@@ -113,6 +123,7 @@ async fn send_post_stream(
     headers: &HeaderMap,
     query: &[(String, String)],
     body: &Value,
+    auth_mode: crate::byok::types::AuthMode,
 ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, String)> {
     let full_url = append_query_params(url, query);
     let resp = client
@@ -125,7 +136,10 @@ async fn send_post_stream(
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        return Err((Some(status), http_error_message(status, &body)));
+        return Err((
+            Some(status),
+            http_error_message_for_auth(status, &body, Some(auth_mode)),
+        ));
     }
     Ok(resp)
 }
@@ -237,7 +251,15 @@ impl PreparedTarget {
         for (i, attempt) in attempts.iter().enumerate() {
             let mut query = self.query.clone();
             query.extend(attempt.extra_query.iter().cloned());
-            match send_post_stream(client, &attempt.url, &self.headers, &query, &attempt.body).await
+            match send_post_stream(
+                client,
+                &attempt.url,
+                &self.headers,
+                &query,
+                &attempt.body,
+                self.auth_mode,
+            )
+            .await
             {
                 Ok(resp) => {
                     opened = Some((resp, attempt.format));
@@ -295,7 +317,16 @@ async fn read_stream(
     if !finished
         && let Some(line) = splitter.finish()
     {
-        apply_stream_item(parse_stream_line(format, &line), &mut text, on_delta)?;
+        finished = apply_stream_item(parse_stream_line(format, &line), &mut text, on_delta)?;
+    }
+    // OpenAI Responses API (SIWC) must only be treated as successful after an explicit
+    // `response.completed` terminal event; an interrupted stream must error instead of
+    // returning partial text as a completed translation.
+    if format == StreamFormat::OpenAiResponses && !finished {
+        return Err(
+            "MUMO_STREAM_INTERRUPTED:応答ストリームが完了イベントを受け取る前に中断されました。"
+                .to_string(),
+        );
     }
     if text.trim().is_empty() {
         return Err(EMPTY_RESPONSE.to_string());
@@ -542,6 +573,7 @@ mod tests {
             model: "m".to_string(),
             translation_only: false,
             kind: ProviderKind::OpenaiCompat,
+            auth_mode: crate::byok::types::AuthMode::Default,
             base_url,
             headers: HeaderMap::new(),
             query: Vec::new(),
@@ -586,6 +618,10 @@ mod tests {
                         body["contents"][0]["parts"][1]["inlineData"],
                         json!({"mimeType": "image/png", "data": "original"})
                     ),
+                    StreamFormat::OpenAiResponses => assert_eq!(
+                        body["input"][0]["content"][1]["image_url"],
+                        json!("data:image/png;base64,original")
+                    ),
                 }
             }
         }
@@ -620,6 +656,10 @@ mod tests {
                     StreamFormat::Gemini => assert_eq!(
                         attempt.body["contents"][0]["parts"][1]["inlineData"],
                         json!({"mimeType": "application/pdf", "data": file.data}),
+                    ),
+                    StreamFormat::OpenAiResponses => assert_eq!(
+                        attempt.body["input"][0]["content"][1]["file_data"],
+                        json!("data:application/pdf;base64,JVBERi0xLjcK"),
                     ),
                     StreamFormat::Ollama => unreachable!(),
                 }
@@ -724,5 +764,92 @@ mod tests {
         // A gateway speaking Anthropic's protocol keeps it, on the older API version that still accepts it.
         target.kind = ProviderKind::AnthropicCompat;
         assert_eq!(target.effective_temperature(Some(0.2)), Some(0.2));
+
+        // ChatGPT OAuth (SIWC Responses API preview) also drops temperature.
+        target.kind = ProviderKind::Openai;
+        target.auth_mode = crate::byok::types::AuthMode::OAuth;
+        assert_eq!(target.effective_temperature(Some(0.2)), None);
+    }
+
+    #[tokio::test]
+    async fn responses_stream_requires_explicit_response_completed_event() {
+        use crate::byok::types::ByokErrorKind;
+        use crate::test_http::{Response, serve};
+
+        // 1. Truncated stream with text delta but NO `response.completed` must error.
+        let truncated_body = concat!(
+            "event: response.output_text.delta\n",
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"途中まで\"}\n\n",
+        );
+        // 2. Stream ending with `[DONE]` but NO `response.completed` must also error.
+        let done_only_body = concat!(
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"途中まで\"}\n\n",
+            "data: [DONE]\n\n",
+        );
+        // 3. Stream with `response.failed` and SIWC usage-limit error surfaces structured error.
+        let limit_body = concat!(
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"一部\"}\n\n",
+            "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"limit\"}}}\n\n",
+        );
+        // 4. Stream ending with `response.completed` succeeds.
+        let complete_body = concat!(
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"こんにちは\"}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\"}}\n\n",
+        );
+
+        let (url, server) = serve(
+            [truncated_body, done_only_body, limit_body, complete_body]
+                .into_iter()
+                .map(|b| Response {
+                    status: "200 OK",
+                    content_type: "text/event-stream",
+                    extra_headers: String::new(),
+                    body: b.as_bytes().to_vec(),
+                })
+                .collect(),
+        )
+        .await;
+        let client = Client::builder().no_proxy().build().unwrap();
+
+        let err1 = read_stream(
+            client.get(&url).send().await.unwrap(),
+            StreamFormat::OpenAiResponses,
+            &mut |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(ByokErrorKind::classify(&err1), ByokErrorKind::StreamInterrupted);
+
+        let err2 = read_stream(
+            client.get(&url).send().await.unwrap(),
+            StreamFormat::OpenAiResponses,
+            &mut |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(ByokErrorKind::classify(&err2), ByokErrorKind::StreamInterrupted);
+
+        let err3 = read_stream(
+            client.get(&url).send().await.unwrap(),
+            StreamFormat::OpenAiResponses,
+            &mut |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            ByokErrorKind::classify(&err3),
+            ByokErrorKind::ChatGptUsageLimitReached
+        );
+
+        let ok = read_stream(
+            client.get(&url).send().await.unwrap(),
+            StreamFormat::OpenAiResponses,
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok, "こんにちは");
+
+        server.await.unwrap();
     }
 }

@@ -61,12 +61,30 @@ pub(super) fn resolve_api_key(
     let requires_key = match auth_mode {
         AuthMode::None => false,
         AuthMode::Default => !providers::key_optional(kind),
-        AuthMode::Bearer | AuthMode::XApiKey | AuthMode::ApiKey | AuthMode::CustomHeader => true,
+        AuthMode::Bearer
+        | AuthMode::OAuth
+        | AuthMode::XApiKey
+        | AuthMode::ApiKey
+        | AuthMode::CustomHeader => true,
     };
     if requires_key && key.is_none() {
         return Err("APIキーが設定されていません。".to_string());
     }
     Ok(key)
+}
+
+/// Resolves either a stored API key or a live (auto-refreshed) OAuth access token.
+pub(super) async fn resolve_auth_secret(
+    provider_id: &str,
+    kind: ProviderKind,
+    auth_mode: AuthMode,
+    api_key_override: Option<&str>,
+) -> Result<Option<String>, String> {
+    if auth_mode == AuthMode::OAuth {
+        let token = super::oauth::resolve_oauth_access_token(provider_id).await?;
+        return Ok(Some(token));
+    }
+    resolve_api_key(provider_id, kind, auth_mode, api_key_override)
 }
 
 pub async fn byok_has_api_key(provider_id: String) -> Result<bool, String> {

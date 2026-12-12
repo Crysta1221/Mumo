@@ -1,6 +1,6 @@
 //! Bring-your-own-key providers: stored API keys, model discovery and completions.
 
-mod http;
+pub(crate) mod http;
 mod providers;
 mod stream;
 pub mod types;
@@ -8,6 +8,7 @@ pub mod types;
 pub mod completion;
 pub mod keys;
 pub mod managed_local;
+pub mod oauth;
 pub(crate) mod ollama_template;
 pub use ollama_template::is_plamo_ollama_model;
 pub mod models;

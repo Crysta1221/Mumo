@@ -4,39 +4,24 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use crate::byok::http::{
-    DISCOVERY_TIMEOUT, build_client, build_query_pairs, build_request_headers, normalize_base_url,
+    DISCOVERY_TIMEOUT, build_client, build_query_pairs_for_auth, build_request_headers,
+    normalize_base_url, resolve_base_url,
 };
-use crate::byok::keys::resolve_api_key;
+use crate::byok::keys::resolve_auth_secret;
 use crate::byok::types::{
-    ConnectionTestResult, FetchModelsInput, FetchModelsResult, ModelModalities, ProviderKind,
+    AuthMode, ByokErrorKind, ConnectionTestResult, ERROR_PREFIX_MODEL_FETCH_FAILED,
+    FetchModelsInput, FetchModelsResult, ModelModalities, ProviderKind, tag_error,
 };
 
 use crate::byok::providers::{self};
 use classify::{classify_model, enrich_model};
 
-async fn fetch_models_inner(input: &FetchModelsInput) -> Result<FetchModelsResult, String> {
-    let started = Instant::now();
-    let api_key = resolve_api_key(
-        &input.provider_id,
-        input.kind,
-        input.auth_mode,
-        input.api_key_override.as_deref(),
-    )?;
-    let base_url = normalize_base_url(input.kind, &input.base_url)?;
-    let headers = build_request_headers(
-        input.kind,
-        input.auth_mode,
-        input.auth_header_name.as_deref(),
-        input.auth_header_prefix.as_deref(),
-        api_key.as_deref(),
-        &input.custom_headers,
-    )?;
-    let query = build_query_pairs(&input.query_params);
-    let client = build_client(DISCOVERY_TIMEOUT)?;
-
-    let raw_items =
-        providers::list_models(input.kind, &client, &base_url, &headers, &query).await?;
-
+fn build_discovered_models(
+    raw_items: Vec<providers::RawModelItem>,
+    kind: ProviderKind,
+    auth_mode: AuthMode,
+    base_url: &str,
+) -> Vec<crate::byok::types::DiscoveredModel> {
     let mut seen = HashSet::new();
     let mut models = Vec::new();
     for item in raw_items {
@@ -51,13 +36,76 @@ async fn fetch_models_inner(input: &FetchModelsInput) -> Result<FetchModelsResul
             trimmed_id.to_string(),
             item.name,
             item.context_window,
-            input.kind,
-            &base_url,
+            kind,
+            base_url,
         );
-        model.modalities = classify_model(input.kind, &base_url, trimmed_id, Some(&item.metadata));
+        let mut modalities = classify_model(kind, base_url, trimmed_id, Some(&item.metadata));
+        // Per OpenAI SIWC models-and-inference spec, models returned with `visibility: "list"` on
+        // the ChatGPT OAuth route are directly usable for Responses API inference even if they are
+        // newer than our bundled catalog.
+        if auth_mode == AuthMode::OAuth
+            && item
+                .metadata
+                .get("visibility")
+                .and_then(serde_json::Value::as_str)
+                == Some("list")
+            && modalities.unverified
+        {
+            modalities.input = vec!["text".to_string()];
+            modalities.output = vec!["text".to_string()];
+            modalities.text_chat = true;
+            modalities.unverified = false;
+            modalities.source = Some("provider");
+        }
+        model.modalities = modalities;
         models.push(model);
     }
-    models.sort_by(|a, b| a.id.cmp(&b.id));
+    // Preserve the server's official display ordering for ChatGPT OAuth (SIWC) model catalogs.
+    if auth_mode != AuthMode::OAuth {
+        models.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+    models
+}
+
+async fn fetch_models_inner(input: &FetchModelsInput) -> Result<FetchModelsResult, String> {
+    let started = Instant::now();
+    let api_key = resolve_auth_secret(
+        &input.provider_id,
+        input.kind,
+        input.auth_mode,
+        input.api_key_override.as_deref(),
+    )
+    .await?;
+    let base_url = resolve_base_url(input.kind, input.auth_mode, &input.base_url)?;
+    let headers = build_request_headers(
+        input.kind,
+        input.auth_mode,
+        input.auth_header_name.as_deref(),
+        input.auth_header_prefix.as_deref(),
+        api_key.as_deref(),
+        &input.custom_headers,
+    )?;
+    let query = build_query_pairs_for_auth(input.auth_mode, &input.query_params);
+    let client = build_client(DISCOVERY_TIMEOUT)?;
+
+    let raw_items = providers::list_models(input.kind, &client, &base_url, &headers, &query)
+        .await
+        .map_err(|err| {
+            // Preserve specific auth / usage-limit classifications; tag OAuth 401s as reauth
+            // and generic discovery errors as model fetch failures.
+            if ByokErrorKind::classify(&err) != ByokErrorKind::Other {
+                err
+            } else if input.auth_mode == AuthMode::OAuth && err.contains("（401）") {
+                tag_error(
+                    crate::byok::types::ERROR_PREFIX_OAUTH_REAUTH,
+                    "ChatGPT の認証に失敗しました（401）。設定から再サインインしてください。",
+                )
+            } else {
+                tag_error(ERROR_PREFIX_MODEL_FETCH_FAILED, err)
+            }
+        })?;
+
+    let models = build_discovered_models(raw_items, input.kind, input.auth_mode, &base_url);
 
     Ok(FetchModelsResult {
         models,
@@ -358,5 +406,61 @@ mod tests {
         let text = classify(example(vec!["text", "image"], vec!["text"], "active"));
         assert!(text.text_chat);
         assert_eq!(text.source, Some("provider"));
+    }
+
+    #[test]
+    fn oauth_model_discovery_preserves_order_and_marks_list_models_as_text_chat() {
+        let raw_items = vec![
+            providers::RawModelItem {
+                id: "gpt-6.2-sol".into(),
+                name: Some("GPT-6.2 Sol".into()),
+                context_window: None,
+                metadata: json!({ "slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list" }),
+            },
+            providers::RawModelItem {
+                id: "aaa-second".into(),
+                name: Some("AAA Second".into()),
+                context_window: None,
+                metadata: json!({ "slug": "aaa-second", "display_name": "AAA Second", "visibility": "list" }),
+            },
+        ];
+
+        let models = build_discovered_models(
+            raw_items,
+            ProviderKind::Openai,
+            AuthMode::OAuth,
+            crate::byok::types::OPENAI_OFFICIAL_BASE_URL,
+        );
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        // Server ordering MUST be preserved for OAuth (not alphabetically re-sorted).
+        assert_eq!(ids, vec!["gpt-6.2-sol", "aaa-second"]);
+        assert_eq!(models[0].name, "GPT-6.2 Sol");
+        assert!(models[0].modalities.text_chat);
+        assert!(!models[0].modalities.unverified);
+        assert!(models[1].modalities.text_chat);
+        assert!(!models[1].modalities.unverified);
+
+        // Non-OAuth still sorts alphabetically by ID.
+        let sorted = build_discovered_models(
+            vec![
+                providers::RawModelItem {
+                    id: "z-model".into(),
+                    name: None,
+                    context_window: None,
+                    metadata: json!({ "id": "z-model" }),
+                },
+                providers::RawModelItem {
+                    id: "a-model".into(),
+                    name: None,
+                    context_window: None,
+                    metadata: json!({ "id": "a-model" }),
+                },
+            ],
+            ProviderKind::Openai,
+            AuthMode::Default,
+            crate::byok::types::OPENAI_OFFICIAL_BASE_URL,
+        );
+        let sorted_ids: Vec<&str> = sorted.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(sorted_ids, vec!["a-model", "z-model"]);
     }
 }

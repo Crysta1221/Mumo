@@ -1,7 +1,88 @@
 use serde::{Deserialize, Serialize};
 
+pub const CHATGPT_USAGE_SETTINGS_URL: &str = "https://chatgpt.com/settings/usage";
+pub const OPENAI_OFFICIAL_BASE_URL: &str = "https://api.openai.com/v1";
+
 pub(crate) const EMPTY_RESPONSE: &str =
     "HARNESS_EMPTY_RESPONSE:応答テキストが見つかりませんでした。";
+
+pub(crate) const ERROR_PREFIX_OAUTH_REAUTH: &str = "MUMO_OAUTH_REAUTH:";
+pub(crate) const ERROR_PREFIX_CHATGPT_USAGE_LIMIT: &str = "MUMO_CHATGPT_USAGE_LIMIT:";
+pub(crate) const ERROR_PREFIX_CHATGPT_USAGE_UNAVAILABLE: &str = "MUMO_CHATGPT_USAGE_UNAVAILABLE:";
+pub(crate) const ERROR_PREFIX_CHATGPT_NOT_ELIGIBLE: &str = "MUMO_CHATGPT_NOT_ELIGIBLE:";
+pub(crate) const ERROR_PREFIX_OAUTH_SAVE_FAILED: &str = "MUMO_OAUTH_SAVE_FAILED:";
+pub(crate) const ERROR_PREFIX_MODEL_FETCH_FAILED: &str = "MUMO_MODEL_FETCH_FAILED:";
+
+/// Machine-readable error classification extracted from BYOK / OAuth error strings so UI layers can
+/// show targeted recovery actions without fragile string matching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByokErrorKind {
+    OAuthReauthRequired,
+    ChatGptUsageLimitReached,
+    ChatGptUsageUnavailable,
+    ChatGptNotEligible,
+    OAuthSaveFailed,
+    ModelFetchFailed,
+    StreamInterrupted,
+    Other,
+}
+
+impl ByokErrorKind {
+    pub fn classify(message: &str) -> Self {
+        let trimmed = message.trim();
+        if trimmed.starts_with(ERROR_PREFIX_OAUTH_REAUTH) {
+            Self::OAuthReauthRequired
+        } else if trimmed.starts_with(ERROR_PREFIX_CHATGPT_USAGE_LIMIT)
+            || trimmed.contains("subscription_sharing_usage_limit_exceeded")
+        {
+            Self::ChatGptUsageLimitReached
+        } else if trimmed.starts_with(ERROR_PREFIX_CHATGPT_USAGE_UNAVAILABLE)
+            || trimmed.contains("subscription_sharing_usage_unavailable")
+            || trimmed.contains("subscription_sharing_user_unavailable")
+        {
+            Self::ChatGptUsageUnavailable
+        } else if trimmed.starts_with(ERROR_PREFIX_CHATGPT_NOT_ELIGIBLE)
+            || trimmed.contains("subscription_sharing_user_not_eligible")
+        {
+            Self::ChatGptNotEligible
+        } else if trimmed.starts_with(ERROR_PREFIX_OAUTH_SAVE_FAILED) {
+            Self::OAuthSaveFailed
+        } else if trimmed.starts_with(ERROR_PREFIX_MODEL_FETCH_FAILED) {
+            Self::ModelFetchFailed
+        } else if trimmed.contains("MUMO_STREAM_INTERRUPTED:") {
+            Self::StreamInterrupted
+        } else {
+            Self::Other
+        }
+    }
+
+    pub fn strip_prefix(message: &str) -> &str {
+        for prefix in [
+            ERROR_PREFIX_OAUTH_REAUTH,
+            ERROR_PREFIX_CHATGPT_USAGE_LIMIT,
+            ERROR_PREFIX_CHATGPT_USAGE_UNAVAILABLE,
+            ERROR_PREFIX_CHATGPT_NOT_ELIGIBLE,
+            ERROR_PREFIX_OAUTH_SAVE_FAILED,
+            ERROR_PREFIX_MODEL_FETCH_FAILED,
+            "MUMO_STREAM_INTERRUPTED:",
+            "HARNESS_EMPTY_RESPONSE:",
+        ] {
+            if let Some(rest) = message.strip_prefix(prefix) {
+                return rest.trim();
+            }
+        }
+        message
+    }
+}
+
+pub(crate) fn tag_error(prefix: &str, message: impl AsRef<str>) -> String {
+    let msg = message.as_ref();
+    if msg.starts_with(prefix) {
+        msg.to_string()
+    } else {
+        format!("{prefix}{msg}")
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +107,8 @@ pub enum AuthMode {
     XApiKey,
     ApiKey,
     CustomHeader,
+    #[serde(rename = "oauth")]
+    OAuth,
     None,
 }
 

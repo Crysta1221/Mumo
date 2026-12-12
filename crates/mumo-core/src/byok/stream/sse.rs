@@ -1,8 +1,11 @@
 use serde_json::Value;
 
+use crate::byok::http::siwc_error_from_code;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::byok) enum StreamFormat {
     OpenAi,
+    OpenAiResponses,
     Anthropic,
     Gemini,
     Ollama,
@@ -32,17 +35,28 @@ pub(super) fn parse_stream_line(format: StreamFormat, line: &str) -> StreamItem 
         }
     };
     if payload == "[DONE]" {
-        return StreamItem::Done;
+        return if format == StreamFormat::OpenAiResponses {
+            // OpenAI Responses API completion is signalled strictly by `response.completed`.
+            StreamItem::Skip
+        } else {
+            StreamItem::Done
+        };
     }
     let Ok(val) = serde_json::from_str::<Value>(payload) else {
         return StreamItem::Skip;
     };
     if let Some(err) = val.get("error") {
-        let message = err
+        let code = err.get("code").and_then(Value::as_str);
+        let detail = err
             .get("message")
             .and_then(Value::as_str)
-            .or_else(|| err.as_str())
-            .unwrap_or("ストリームの途中でエラーが返されました。");
+            .or_else(|| err.as_str());
+        if let Some(code) = code
+            && let Some(msg) = siwc_error_from_code(code, detail)
+        {
+            return StreamItem::Error(msg);
+        }
+        let message = detail.unwrap_or("ストリームの途中でエラーが返されました。");
         return StreamItem::Error(message.to_string());
     }
 
@@ -53,6 +67,52 @@ pub(super) fn parse_stream_line(format: StreamFormat, line: &str) -> StreamItem 
                 .iter()
                 .filter_map(|p| p.get("text").and_then(Value::as_str))
                 .collect(),
+            _ => String::new(),
+        },
+        StreamFormat::OpenAiResponses => match val.get("type").and_then(Value::as_str) {
+            Some("response.output_text.delta") => val
+                .get("delta")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            Some("response.completed") => return StreamItem::Done,
+            Some("response.failed") => {
+                let code = val.pointer("/response/error/code").and_then(Value::as_str);
+                let detail = val
+                    .pointer("/response/error/message")
+                    .and_then(Value::as_str);
+                if let Some(code) = code
+                    && let Some(msg) = siwc_error_from_code(code, detail)
+                {
+                    return StreamItem::Error(msg);
+                }
+                let message = detail
+                    .or(code)
+                    .unwrap_or("応答の生成に失敗しました。");
+                return StreamItem::Error(message.to_string());
+            }
+            Some("response.incomplete") => {
+                let reason = val
+                    .pointer("/response/incomplete_details/reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("incomplete");
+                return StreamItem::Error(format!(
+                    "MUMO_STREAM_INTERRUPTED:応答が途中で終了しました ({reason})。"
+                ));
+            }
+            Some("error") => {
+                let code = val.get("code").and_then(Value::as_str);
+                let detail = val.get("message").and_then(Value::as_str);
+                if let Some(code) = code
+                    && let Some(msg) = siwc_error_from_code(code, detail)
+                {
+                    return StreamItem::Error(msg);
+                }
+                let message = detail
+                    .or(code)
+                    .unwrap_or("ストリームの途中でエラーが返されました。");
+                return StreamItem::Error(message.to_string());
+            }
             _ => String::new(),
         },
         StreamFormat::Anthropic => match val.get("type").and_then(Value::as_str) {

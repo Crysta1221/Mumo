@@ -6,11 +6,13 @@ use crate::paths::AppPaths;
 use reqwest::Client;
 use reqwest::header::HeaderMap;
 
-use super::http::{build_client, build_query_pairs, build_request_headers, normalize_base_url};
-use super::keys::resolve_api_key;
+use super::http::{
+    build_client, build_query_pairs_for_auth, build_request_headers, resolve_base_url,
+};
+use super::keys::resolve_auth_secret;
 use super::managed_local::{self, Profile, Server};
 use super::providers;
-use super::types::{CompleteInput, CompleteResult, ProviderKind, ProviderTarget};
+use super::types::{AuthMode, CompleteInput, CompleteResult, ProviderKind, ProviderTarget};
 
 const COMPLETION_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -20,6 +22,7 @@ pub(crate) struct PreparedTarget {
     pub(crate) model: String,
     pub(crate) translation_only: bool,
     pub(super) kind: ProviderKind,
+    pub(super) auth_mode: AuthMode,
     pub(super) base_url: String,
     pub(super) headers: HeaderMap,
     pub(super) query: Vec<(String, String)>,
@@ -39,6 +42,7 @@ impl PreparedTarget {
             model: "plamo-3-translate-2b".into(),
             translation_only,
             kind: ProviderKind::ManagedLocal,
+            auth_mode: AuthMode::Default,
             base_url,
             headers: HeaderMap::new(),
             query: Vec::new(),
@@ -101,6 +105,7 @@ pub(crate) async fn prepare_target(
             model: model.into(),
             translation_only: profile.translation_only() || target.translation_only,
             kind: target.kind,
+            auth_mode: target.auth_mode,
             base_url: server.url.clone(),
             headers,
             query: Vec::new(),
@@ -108,8 +113,9 @@ pub(crate) async fn prepare_target(
             local_profile: Some(profile),
         });
     }
-    let api_key = resolve_api_key(&target.provider_id, target.kind, target.auth_mode, None)?;
-    let base_url = normalize_base_url(target.kind, &target.base_url)?;
+    let api_key =
+        resolve_auth_secret(&target.provider_id, target.kind, target.auth_mode, None).await?;
+    let base_url = resolve_base_url(target.kind, target.auth_mode, &target.base_url)?;
     let headers = build_request_headers(
         target.kind,
         target.auth_mode,
@@ -118,7 +124,7 @@ pub(crate) async fn prepare_target(
         api_key.as_deref(),
         &target.custom_headers,
     )?;
-    let query = build_query_pairs(&target.query_params);
+    let query = build_query_pairs_for_auth(target.auth_mode, &target.query_params);
     Ok(PreparedTarget {
         provider_id: target.provider_id.clone(),
         model: model.to_string(),
@@ -126,6 +132,7 @@ pub(crate) async fn prepare_target(
             || (target.kind == ProviderKind::Ollama
                 && super::ollama_template::is_plamo_ollama_model(model)),
         kind: target.kind,
+        auth_mode: target.auth_mode,
         base_url,
         headers,
         query,
@@ -150,10 +157,11 @@ impl PreparedTarget {
         format!("{}|{}", self.base_url, self.model)
     }
 
-    /// Newer models accept only the default sampling: Anthropic's latest API version drops the parameter outright and
-    /// OpenAI's reasoning models refuse it. Anthropic is never sent one, and a model that refused once is not asked again.
+    /// Newer models accept only the default sampling: Anthropic's latest API version and ChatGPT
+    /// OAuth (SIWC Responses API preview) drop the parameter outright, and OpenAI's reasoning
+    /// models refuse it. A model that refused once is not asked again.
     pub(super) fn effective_temperature(&self, temperature: Option<f32>) -> Option<f32> {
-        if providers::drops_temperature(self.kind) {
+        if self.auth_mode == AuthMode::OAuth || providers::drops_temperature(self.kind) {
             return None;
         }
         let refused = no_temperature()
@@ -201,6 +209,13 @@ impl PreparedTarget {
         user_prompt: &str,
         temperature: Option<f32>,
     ) -> Result<CompleteResult, String> {
+        if self.auth_mode == AuthMode::OAuth {
+            // ChatGPT OAuth plan usage requires streaming the Responses API with store=false.
+            let mut sink = |_: &str| {};
+            return self
+                .stream(client, system_prompt, user_prompt, temperature, &mut sink)
+                .await;
+        }
         providers::complete(self, client, system_prompt, user_prompt, temperature).await
     }
 }

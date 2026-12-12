@@ -5,7 +5,11 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
 
 use super::providers;
-use super::types::{AuthMode, NameValuePair, ProviderKind};
+use super::types::{
+    AuthMode, ERROR_PREFIX_CHATGPT_NOT_ELIGIBLE, ERROR_PREFIX_CHATGPT_USAGE_LIMIT,
+    ERROR_PREFIX_CHATGPT_USAGE_UNAVAILABLE, ERROR_PREFIX_OAUTH_REAUTH, NameValuePair,
+    OPENAI_OFFICIAL_BASE_URL, ProviderKind, tag_error,
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 pub(in crate::byok) const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(20);
@@ -29,6 +33,18 @@ pub(super) fn build_request_headers(
 ) -> Result<HeaderMap, String> {
     let mut headers = HeaderMap::new();
 
+    if auth_mode == AuthMode::OAuth {
+        // ChatGPT OAuth (SIWC) must only send the official Bearer token; custom auth headers
+        // and custom provider headers must never be applied.
+        if let Some(key) = api_key {
+            let mut value = HeaderValue::from_str(&format!("Bearer {}", key.trim()))
+                .map_err(|_| "認証ヘッダーの構築に失敗しました。".to_string())?;
+            value.set_sensitive(true);
+            headers.insert(reqwest::header::AUTHORIZATION, value);
+        }
+        return Ok(headers);
+    }
+
     if let Some((name, value)) = providers::protocol_header(kind) {
         insert_header(&mut headers, name, value)?;
     }
@@ -42,6 +58,7 @@ pub(super) fn build_request_headers(
             AuthMode::Bearer => {
                 insert_header(&mut headers, "Authorization", &format!("Bearer {key}"))?
             }
+            AuthMode::OAuth => unreachable!(),
             AuthMode::XApiKey => insert_header(&mut headers, "x-api-key", key)?,
             AuthMode::ApiKey => insert_header(&mut headers, "api-key", key)?,
             AuthMode::CustomHeader => {
@@ -68,6 +85,16 @@ pub(super) fn build_request_headers(
     Ok(headers)
 }
 
+pub(super) fn build_query_pairs_for_auth(
+    auth_mode: AuthMode,
+    query_params: &[NameValuePair],
+) -> Vec<(String, String)> {
+    if auth_mode == AuthMode::OAuth {
+        return Vec::new();
+    }
+    build_query_pairs(query_params)
+}
+
 pub(super) fn build_query_pairs(query_params: &[NameValuePair]) -> Vec<(String, String)> {
     query_params
         .iter()
@@ -80,6 +107,18 @@ pub(super) fn build_query_pairs(query_params: &[NameValuePair]) -> Vec<(String, 
             }
         })
         .collect()
+}
+
+pub(super) fn resolve_base_url(
+    kind: ProviderKind,
+    auth_mode: AuthMode,
+    raw: &str,
+) -> Result<String, String> {
+    if auth_mode == AuthMode::OAuth {
+        // SIWC ChatGPT plan usage is strictly locked to the official public OpenAI endpoint.
+        return Ok(OPENAI_OFFICIAL_BASE_URL.to_string());
+    }
+    normalize_base_url(kind, raw)
 }
 
 pub(super) fn normalize_base_url(kind: ProviderKind, raw: &str) -> Result<String, String> {
@@ -160,6 +199,17 @@ fn map_http_status(status: reqwest::StatusCode) -> String {
 
 /// The status message with what the provider said, which is what tells a wrong model or parameter from a wrong key.
 pub(super) fn http_error_message(status: reqwest::StatusCode, body: &str) -> String {
+    http_error_message_for_auth(status, body, None)
+}
+
+pub(in crate::byok) fn http_error_message_for_auth(
+    status: reqwest::StatusCode,
+    body: &str,
+    auth_mode: Option<AuthMode>,
+) -> String {
+    if let Some(siwc_msg) = siwc_error_message(status, body, auth_mode) {
+        return siwc_msg;
+    }
     if status == reqwest::StatusCode::FORBIDDEN
         && let Some(hint) = forbidden_hint(body)
     {
@@ -172,6 +222,109 @@ pub(super) fn http_error_message(status: reqwest::StatusCode, body: &str) -> Str
     } else {
         format!("{base}（{detail}）")
     }
+}
+
+/// Formats structured OpenAI SIWC (ChatGPT plan usage) error responses by exact machine-readable
+/// `error.code` per https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery.
+pub(in crate::byok) fn siwc_error_from_code(code: &str, detail: Option<&str>) -> Option<String> {
+    let suffix = detail
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("（{s}）"))
+        .unwrap_or_default();
+    match code {
+        "subscription_sharing_usage_limit_exceeded" => Some(tag_error(
+            ERROR_PREFIX_CHATGPT_USAGE_LIMIT,
+            format!(
+                "ChatGPT プランの利用上限に達しました。ChatGPT 設定の「利用状況」から上限設定を確認してください。{suffix}"
+            ),
+        )),
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
+            Some(tag_error(
+                ERROR_PREFIX_CHATGPT_USAGE_UNAVAILABLE,
+                format!(
+                    "ChatGPT プランの利用状況を一時的に確認できませんでした。しばらく待ってから再試行してください。{suffix}"
+                ),
+            ))
+        }
+        "subscription_sharing_user_not_eligible" => Some(tag_error(
+            ERROR_PREFIX_CHATGPT_NOT_ELIGIBLE,
+            format!(
+                "この ChatGPT アカウントまたはワークスペースではプラン共有を利用できません。{suffix}"
+            ),
+        )),
+        "subscription_sharing_invalid_user" => Some(tag_error(
+            ERROR_PREFIX_OAUTH_REAUTH,
+            format!(
+                "ChatGPT の認証状態を確認できませんでした。設定から再サインインしてください。{suffix}"
+            ),
+        )),
+        "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => {
+            Some(tag_error(
+                ERROR_PREFIX_OAUTH_REAUTH,
+                format!(
+                    "ChatGPT プラン利用の権限が認可されていません。設定から再サインインして権限を許可してください。{suffix}"
+                ),
+            ))
+        }
+        "subscription_sharing_unsupported_capability" => Some(format!(
+            "この機能またはパラメーターは ChatGPT プラン利用ではサポートされていません。{suffix}"
+        )),
+        "subscription_sharing_route_not_supported" => Some(format!(
+            "このエンドポイントは ChatGPT プラン利用ではサポートされていません。{suffix}"
+        )),
+        _ => None,
+    }
+}
+
+fn siwc_error_message(
+    status: reqwest::StatusCode,
+    body: &str,
+    auth_mode: Option<AuthMode>,
+) -> Option<String> {
+    let payload: Value = serde_json::from_str(body).ok()?;
+    let code = payload
+        .pointer("/error/code")
+        .or_else(|| payload.get("code"))
+        .and_then(Value::as_str);
+    let param = payload
+        .pointer("/error/param")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let detail = payload
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .or_else(|| payload.get("detail").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let combined_detail = match (param, detail) {
+        (Some(p), Some(d)) => Some(format!("{p}: {d}")),
+        (Some(p), None) => Some(p.to_string()),
+        (None, Some(d)) => Some(d.to_string()),
+        (None, None) => None,
+    };
+    if let Some(code) = code
+        && let Some(msg) = siwc_error_from_code(code, combined_detail.as_deref())
+    {
+        return Some(msg);
+    }
+    // Direct-route admission errors on ChatGPT OAuth can return `{"detail":"..."}` with 401.
+    // Strictly gate on `AuthMode::OAuth` so non-OAuth providers (e.g., FastAPI/OpenAI-compat)
+    // returning `{"detail":"..."}` are never misclassified as ChatGPT OAuth failures.
+    if auth_mode == Some(AuthMode::OAuth) && status == reqwest::StatusCode::UNAUTHORIZED {
+        let suffix = payload
+            .get("detail")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|d| format!("（{d}）"))
+            .unwrap_or_default();
+        return Some(tag_error(
+            ERROR_PREFIX_OAUTH_REAUTH,
+            format!("ChatGPT の認証に失敗しました（401）。設定から再サインインしてください。{suffix}"),
+        ));
+    }
+    None
 }
 
 fn forbidden_hint(body: &str) -> Option<String> {
@@ -248,7 +401,7 @@ fn error_detail(body: &str) -> String {
         .collect()
 }
 
-pub(super) fn is_local_url(base_url: &str) -> bool {
+pub(crate) fn is_local_url(base_url: &str) -> bool {
     reqwest::Url::parse(base_url).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https")
             && matches!(
@@ -527,5 +680,110 @@ mod tests {
         assert!(message.contains("302"), "{message}");
 
         assert_eq!(server.await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn oauth_locks_endpoint_and_ignores_custom_headers_and_query_params() {
+        assert_eq!(
+            resolve_base_url(
+                ProviderKind::Openai,
+                AuthMode::OAuth,
+                "https://evil.proxy.example/v1"
+            )
+            .unwrap(),
+            OPENAI_OFFICIAL_BASE_URL
+        );
+
+        let custom = vec![NameValuePair {
+            name: "X-Custom-Leak".to_string(),
+            value: "leak".to_string(),
+        }];
+        let headers = build_request_headers(
+            ProviderKind::Openai,
+            AuthMode::OAuth,
+            Some("X-Override-Auth"),
+            Some("Token "),
+            Some("oauth-access-token"),
+            &custom,
+        )
+        .unwrap();
+        assert_eq!(headers.len(), 1);
+        assert_eq!(
+            headers.get("authorization").unwrap(),
+            "Bearer oauth-access-token"
+        );
+        assert!(headers.get("x-custom-leak").is_none());
+        assert!(headers.get("x-override-auth").is_none());
+
+        let query = build_query_pairs_for_auth(
+            AuthMode::OAuth,
+            &[NameValuePair {
+                name: "api-version".to_string(),
+                value: "2025-01-01".to_string(),
+            }],
+        );
+        assert!(query.is_empty());
+    }
+
+    #[test]
+    fn classifies_siwc_structured_errors() {
+        use crate::byok::types::ByokErrorKind;
+
+        let limit_msg = http_error_message(
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"limit reached"}}"#,
+        );
+        assert_eq!(
+            ByokErrorKind::classify(&limit_msg),
+            ByokErrorKind::ChatGptUsageLimitReached
+        );
+        assert!(!ByokErrorKind::strip_prefix(&limit_msg).starts_with("MUMO_"));
+
+        let unavail_msg = http_error_message(
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            r#"{"error":{"code":"subscription_sharing_usage_unavailable"}}"#,
+        );
+        assert_eq!(
+            ByokErrorKind::classify(&unavail_msg),
+            ByokErrorKind::ChatGptUsageUnavailable
+        );
+
+        let ineligible_msg = http_error_message(
+            reqwest::StatusCode::FORBIDDEN,
+            r#"{"error":{"code":"subscription_sharing_user_not_eligible"}}"#,
+        );
+        assert_eq!(
+            ByokErrorKind::classify(&ineligible_msg),
+            ByokErrorKind::ChatGptNotEligible
+        );
+
+        let reauth_msg = http_error_message(
+            reqwest::StatusCode::UNAUTHORIZED,
+            r#"{"error":{"code":"subscription_sharing_invalid_user"}}"#,
+        );
+        assert_eq!(
+            ByokErrorKind::classify(&reauth_msg),
+            ByokErrorKind::OAuthReauthRequired
+        );
+
+        // Non-OAuth provider returning 401 with `{"detail": "..."}` must NOT be misclassified
+        // as a ChatGPT OAuth failure, whereas AuthMode::OAuth maps it to OAuthReauthRequired.
+        let non_oauth_401 = http_error_message_for_auth(
+            reqwest::StatusCode::UNAUTHORIZED,
+            r#"{"detail":"Invalid API key"}"#,
+            Some(AuthMode::Default),
+        );
+        assert_eq!(ByokErrorKind::classify(&non_oauth_401), ByokErrorKind::Other);
+        assert!(!non_oauth_401.contains("ChatGPT"));
+
+        let oauth_401 = http_error_message_for_auth(
+            reqwest::StatusCode::UNAUTHORIZED,
+            r#"{"detail":"invalid token"}"#,
+            Some(AuthMode::OAuth),
+        );
+        assert_eq!(
+            ByokErrorKind::classify(&oauth_401),
+            ByokErrorKind::OAuthReauthRequired
+        );
     }
 }
