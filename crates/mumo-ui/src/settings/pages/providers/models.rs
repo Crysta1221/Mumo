@@ -1,5 +1,8 @@
 use super::*;
-use gpui_kit::{AvailableSpace, Pixels, canvas, point, size};
+use gpui_kit::{
+    AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    Pixels, Style, canvas, point, size,
+};
 use std::{ops::Range, rc::Rc};
 
 const MODEL_ROW_HEIGHT: f32 = 70.0;
@@ -71,7 +74,8 @@ impl ModelCatalog {
                     id: id.to_owned().into(),
                     name: name.to_owned().into(),
                     element_id: format!("provider-model-{id}").into(),
-                    enable_label: ui_fmt!("settings.providers.provider_editor_subpage.accessible_name",
+                    enable_label: ui_fmt!(
+                        "settings.providers.provider_editor_subpage.accessible_name",
                         name,
                     )
                     .into(),
@@ -83,7 +87,8 @@ impl ModelCatalog {
                 }
             })
             .collect();
-        let preserve_server_order = parse_auth_mode(provider.extra.get("authMode")) == AuthMode::OAuth;
+        let preserve_server_order =
+            parse_auth_mode(provider.extra.get("authMode")) == AuthMode::OAuth;
         let rank = |row: &ModelRow| {
             if !row.usable {
                 2
@@ -197,7 +202,8 @@ impl SettingsView {
             ed.deleting_model = None;
         }
         self.status(
-            ui_fmt!("settings.providers.remove_manual_model.delete_done",
+            ui_fmt!(
+                "settings.providers.remove_manual_model.delete_done",
                 model_id = model_id
             ),
             cx,
@@ -297,7 +303,8 @@ impl SettingsView {
         let heading = section_heading()
             .child(row_copy(
                 ui_text!("settings.providers.provider_models_card.model"),
-                Some(&ui_fmt!("settings.providers.model_count",
+                Some(&ui_fmt!(
+                    "settings.providers.model_count",
                     provider.models.len()
                 )),
                 p,
@@ -433,10 +440,11 @@ impl SettingsView {
             let provider_id: SharedString = provider.id.clone().into();
             let view = cx.entity().downgrade();
             let p = *p;
+            let header = settings_group(heading, card.rounded_b(px(0.)).border_b_0());
             let height = px(matching.len() as f32 * MODEL_ROW_HEIGHT);
             // Use the existing scroll area's clip to mount only the visible rows. The canvas
             // reserves the full height, so the form and model list share one scrollbar.
-            card = card.child(
+            let rows = group_surface(&p).rounded_t(px(0.)).border_t_0().child(
                 canvas(
                     move |bounds, window, cx| {
                         let clip = window.content_mask().bounds;
@@ -487,10 +495,106 @@ impl SettingsView {
                 .h(height)
                 .flex_shrink_0(),
             );
+            return ModelSection {
+                header: header.into_any_element(),
+                rows: rows.into_any_element(),
+            }
+            .into_any_element();
         }
 
         settings_group(heading, card).into_any_element()
     }
+}
+
+// Keep both parts in the page scroll layout so the scrollbar tracks the full list.
+struct ModelSection {
+    header: AnyElement,
+    rows: AnyElement,
+}
+
+impl Element for ModelSection {
+    type RequestLayoutState = LayoutId;
+    type PrepaintState = Pixels;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, LayoutId) {
+        let header = self.header.request_layout(window, cx);
+        let rows = self.rows.request_layout(window, cx);
+        (
+            window.request_layout(
+                Style {
+                    flex_direction: gpui_kit::FlexDirection::Column,
+                    ..Default::default()
+                },
+                [header, rows],
+                cx,
+            ),
+            header,
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        header: &mut LayoutId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Pixels {
+        let viewport = window.content_mask().bounds;
+        let height = window.layout_bounds(*header).size.height;
+        // Leave room for a row even when the manual entry form is open.
+        let top = bounds.top().max(
+            viewport
+                .top()
+                .min(viewport.bottom() - height - px(MODEL_ROW_HEIGHT)),
+        );
+        window.with_element_offset(point(px(0.), top - bounds.top()), |window| {
+            self.header.prepaint(window, cx);
+        });
+        let bottom = top + height;
+        below_header(window, bottom, |window| {
+            self.rows.prepaint(window, cx);
+        });
+        bottom
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut LayoutId,
+        bottom: &mut Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.header.paint(window, cx);
+        below_header(window, *bottom, |window| self.rows.paint(window, cx));
+    }
+}
+
+// Clip hit testing and painting to the same viewport.
+fn below_header(window: &mut Window, bottom: Pixels, draw: impl FnOnce(&mut Window)) {
+    let mut mask = window.content_mask();
+    let offset = (bottom - mask.bounds.top()).clamp(px(0.), mask.bounds.size.height);
+    mask.bounds.origin.y += offset;
+    mask.bounds.size.height -= offset;
+    window.with_content_mask(Some(mask), draw);
 }
 
 impl ModelRow {
