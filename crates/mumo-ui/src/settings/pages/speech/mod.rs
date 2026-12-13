@@ -301,7 +301,9 @@ impl SpeechState {
     ) {
         if !self.row_voice_lists.contains_key(code) {
             let list = cx.new(|cx| {
-                ListPopoverList::new(ui_text!("settings.speech.voice"), true, window, cx)
+                let mut list = ListPopoverList::new(ui_text!("settings.speech.voice"), true, window, cx);
+                list.match_trigger_width();
+                list
             });
             let code_owned = code.to_owned();
             let sub = cx.subscribe_in(

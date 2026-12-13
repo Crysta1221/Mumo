@@ -95,6 +95,7 @@ pub struct ListPopoverList {
     hide_search_when_empty: bool,
     fixed_list_height: Option<f32>,
     width: f32,
+    match_trigger_width: bool,
     available_height: Option<Pixels>,
     empty_label: SharedString,
     search: Entity<InputState>,
@@ -154,6 +155,7 @@ impl ListPopoverList {
             hide_search_when_empty: false,
             fixed_list_height: None,
             width: 256.,
+            match_trigger_width: false,
             available_height: None,
             empty_label: ui_text!("common.no_results").into(),
             search,
@@ -193,6 +195,10 @@ impl ListPopoverList {
 
     pub fn set_fixed_list_height(&mut self, height_px: Option<f32>) {
         self.fixed_list_height = height_px;
+    }
+
+    pub fn match_trigger_width(&mut self) {
+        self.match_trigger_width = true;
     }
 
     pub fn set_width(&mut self, width: f32) {
@@ -826,14 +832,18 @@ impl RenderOnce for ListPopover {
             );
             (anchor, Some(height))
         });
+        let full_width = self.list.read(cx).match_trigger_width;
+        let trigger_width = measured.get().map(|bounds| f32::from(bounds.size.width));
         let list_for_open = self.list.clone();
         let list_for_content = self.list;
         MumoPopover::new(self.id)
+            .when(full_width, |popover| popover.w_full())
             .anchor(anchor)
             .offset(POPOVER_GAP)
             .trigger_with(move |open, window, cx| {
                 div()
                     .relative()
+                    .when(full_width, |trigger| trigger.w_full())
                     .child((self.trigger)(open, window, cx))
                     .child(
                         canvas(
@@ -867,6 +877,10 @@ impl RenderOnce for ListPopover {
                 list_for_content.update(cx, |inner, cx| {
                     if state.is_open() {
                         inner.bind_popover(popover);
+                    }
+                    if full_width && let Some(width) = trigger_width && inner.width != width {
+                        inner.set_width(width);
+                        cx.notify();
                     }
                     if inner.available_height != available_height {
                         inner.available_height = available_height;

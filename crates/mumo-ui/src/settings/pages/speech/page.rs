@@ -425,7 +425,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .truncate()
-                                .child(ui_text!("settings.speech.speech_page.voice_2")),
+                                .child(ui_text!("settings.speech.speech_page.voice_none_for_lang")),
                         )
                         .child(
                             div()
@@ -466,6 +466,46 @@ impl SettingsView {
                     }
                 };
                 choices = choices.child(voice_select_slot().child(voice_control));
+            }
+
+            if let Some(conn) = active_conn
+                && !engine_controls
+            {
+                let voice_list = st.row_voice_lists.get(code).expect("row voice list");
+                let voice_label = route
+                    .and_then(|route| route.voice_label.clone().or_else(|| route.voice_id.clone()))
+                    .unwrap_or_else(|| ui_text!("settings.speech.speech_page.voice_select").into());
+                if ctrl_read
+                    .voices_for_connection(conn)
+                    .is_some_and(|voices| !voices_for_lang(voices, code).is_empty())
+                {
+                    choices = choices.child(
+                        list_popover(
+                            ("speech-voice-pop", index),
+                            voice_list,
+                            Anchor::TopLeft,
+                            move |_open, _, _| {
+                                mumo_button(
+                                    SharedString::from(format!("speech-voice-btn-{index}")),
+                                    ButtonVariant::Outline,
+                                    ButtonSize::Sm,
+                                    &p,
+                                )
+                                .w_full()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(SharedString::from(voice_label.clone())),
+                                )
+                                .child(icon(I::CaretDown, 12.))
+                                .into_any_element()
+                            },
+                        )
+                        .into_any_element(),
+                    );
+                }
             }
 
             controls_col = controls_col.child(
@@ -540,41 +580,6 @@ impl SettingsView {
             if let Some(conn) = active_conn
                 && !engine_controls
             {
-                let voice_list = st.row_voice_lists.get(code).expect("row voice list");
-                let voice_label = route
-                    .and_then(|route| route.voice_label.clone().or_else(|| route.voice_id.clone()))
-                    .unwrap_or_else(|| ui_text!("settings.speech.speech_page.voice_select").into());
-                let mut voice_row = div().flex().items_center().flex_wrap().gap(px(8.));
-                if ctrl_read
-                    .voices_for_connection(conn)
-                    .is_some_and(|voices| !voices_for_lang(voices, code).is_empty())
-                {
-                    voice_row = voice_row.child(
-                        list_popover(
-                            ("speech-voice-pop", index),
-                            voice_list,
-                            Anchor::TopLeft,
-                            move |_open, _, _| {
-                                mumo_button(
-                                    SharedString::from(format!("speech-voice-btn-{index}")),
-                                    ButtonVariant::Outline,
-                                    ButtonSize::Sm,
-                                    &p,
-                                )
-                                .max_w(px(210.))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .child(SharedString::from(voice_label.clone())),
-                                )
-                                .child(icon(I::CaretDown, 12.))
-                                .into_any_element()
-                            },
-                        )
-                        .into_any_element(),
-                    );
-                }
                 let loading = ctrl_read.is_loading_voices(&conn.id);
                 let fetch_error = ctrl_read.voice_error(&conn.id);
                 let cached = ctrl_read.voices_for_connection(conn);
@@ -583,7 +588,7 @@ impl SettingsView {
                 if conn.built_in_voices().is_none() {
                     let conn_fetch = conn.clone();
                     let ctrl_fetch = speech_ctrl.clone();
-                    voice_row = voice_row.child(
+                    controls_col = controls_col.child(div().flex().child(
                         mumo_button(
                             ("speech-reload-voices", index),
                             ButtonVariant::Outline,
@@ -601,9 +606,8 @@ impl SettingsView {
                         .on_click(move |_, _, cx| {
                             ctrl_fetch.update(cx, |c, cx| c.fetch_voices(conn_fetch.clone(), cx));
                         }),
-                    );
+                    ));
                 }
-                controls_col = controls_col.child(voice_row);
                 if availability == VoiceAvailability::FetchFailed {
                     controls_col = controls_col.child(
                         div()

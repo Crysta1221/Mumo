@@ -56,7 +56,6 @@
   "speech_page.speech_connection_add": "No external connections added. Leave empty to use built-in OS voices.",
   "speech_page.speech_feature": "Speech controller is not initialized.",
   "speech_page.voice": "OS Voice",
-  "speech_page.voice_2": "No OS voice installed for this language",
   "speech_page.voice_3": "OS voice for {lang_name}",
   "speech_page.voice_4": "Reload voices",
   "speech_page.voice_5": "Load voices",
