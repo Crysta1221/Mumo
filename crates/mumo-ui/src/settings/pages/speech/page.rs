@@ -31,6 +31,8 @@ impl SettingsView {
                 .into_any_element();
         };
 
+        let connections = speech_ctrl.read(cx).connections(settings);
+
         // Ensure per-row state and populate ListPopover items cleanly.
         let (preset_items, voice_lists) = {
             let ctrl_ref = speech_ctrl.read(cx);
@@ -54,7 +56,8 @@ impl SettingsView {
                 let mut voice_items = Vec::new();
                 let route = routes.get(code.as_str());
                 if let Some(route) = route
-                    && let Some(cached) = ctrl_ref.cached_voices(&route.connection_id)
+                    && let Some(conn) = connections.iter().find(|c| c.id == route.connection_id)
+                    && let Some(cached) = ctrl_ref.voices_for_connection(conn)
                 {
                     for voice in voices_for_lang(cached, code) {
                         voice_items.push(PopoverItem::new(&voice.id, &voice.label));
@@ -114,7 +117,6 @@ impl SettingsView {
         let rate_idx = rate_index(rate);
 
         let ctrl_read = speech_ctrl.read(cx);
-        let connections = ctrl_read.connections(settings);
         let st = self.speech_state.as_ref().expect("speech state");
 
         // 1. Speed section
@@ -544,7 +546,7 @@ impl SettingsView {
                     .unwrap_or_else(|| ui_text!("settings.speech.speech_page.voice_select").into());
                 let mut voice_row = div().flex().items_center().flex_wrap().gap(px(8.));
                 if ctrl_read
-                    .cached_voices(&conn.id)
+                    .voices_for_connection(conn)
                     .is_some_and(|voices| !voices_for_lang(voices, code).is_empty())
                 {
                     voice_row = voice_row.child(
@@ -575,30 +577,32 @@ impl SettingsView {
                 }
                 let loading = ctrl_read.is_loading_voices(&conn.id);
                 let fetch_error = ctrl_read.voice_error(&conn.id);
-                let cached = ctrl_read.cached_voices(&conn.id);
+                let cached = ctrl_read.voices_for_connection(conn);
                 let availability =
                     classify_connection_voice_availability(loading, fetch_error, cached, code);
-                let conn_fetch = conn.clone();
-                let ctrl_fetch = speech_ctrl.clone();
-                voice_row = voice_row.child(
-                    mumo_button(
-                        ("speech-reload-voices", index),
-                        ButtonVariant::Outline,
-                        ButtonSize::Sm,
-                        &p,
-                    )
-                    .child(if loading {
-                        ui_text!("settings.speech.speech_page.label_6")
-                    } else if fetch_error.is_some() {
-                        ui_text!("settings.speech.speech_page.voice_4")
-                    } else {
-                        ui_text!("settings.speech.speech_page.voice_5")
-                    })
-                    .disabled(loading)
-                    .on_click(move |_, _, cx| {
-                        ctrl_fetch.update(cx, |c, cx| c.fetch_voices(conn_fetch.clone(), cx));
-                    }),
-                );
+                if conn.built_in_voices().is_none() {
+                    let conn_fetch = conn.clone();
+                    let ctrl_fetch = speech_ctrl.clone();
+                    voice_row = voice_row.child(
+                        mumo_button(
+                            ("speech-reload-voices", index),
+                            ButtonVariant::Outline,
+                            ButtonSize::Sm,
+                            &p,
+                        )
+                        .child(if loading {
+                            ui_text!("settings.speech.speech_page.label_6")
+                        } else if fetch_error.is_some() {
+                            ui_text!("settings.speech.speech_page.voice_4")
+                        } else {
+                            ui_text!("settings.speech.speech_page.voice_5")
+                        })
+                        .disabled(loading)
+                        .on_click(move |_, _, cx| {
+                            ctrl_fetch.update(cx, |c, cx| c.fetch_voices(conn_fetch.clone(), cx));
+                        }),
+                    );
+                }
                 controls_col = controls_col.child(voice_row);
                 if availability == VoiceAvailability::FetchFailed {
                     controls_col = controls_col.child(

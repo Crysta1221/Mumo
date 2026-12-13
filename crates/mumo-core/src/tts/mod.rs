@@ -15,6 +15,7 @@ mod validate;
 pub mod keys;
 pub use keys::{tts_has_key, tts_store_key};
 
+pub use remote::gemini_voices;
 pub use service::Service;
 
 use std::{path::PathBuf, sync::Arc};

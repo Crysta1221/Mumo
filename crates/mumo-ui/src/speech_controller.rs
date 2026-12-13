@@ -109,6 +109,12 @@ pub struct SavedTtsConnection {
 }
 
 impl SavedTtsConnection {
+    pub fn built_in_voices(&self) -> Option<&'static [Voice]> {
+        static GEMINI: std::sync::LazyLock<Vec<Voice>> =
+            std::sync::LazyLock::new(mumo_core::tts::gemini_voices);
+        (self.kind == "gemini").then(|| GEMINI.as_slice())
+    }
+
     fn gemini_provider(id: &str, name: &str) -> Self {
         SavedTtsConnection {
             id: format!("byok-{id}"),
@@ -286,8 +292,10 @@ impl SpeechController {
         &self.system_voices
     }
 
-    pub fn cached_voices(&self, connection_id: &str) -> Option<&[Voice]> {
-        self.connection_voices.get(connection_id).map(Vec::as_slice)
+    pub fn voices_for_connection(&self, connection: &SavedTtsConnection) -> Option<&[Voice]> {
+        connection.built_in_voices().or_else(|| {
+            self.connection_voices.get(&connection.id).map(Vec::as_slice)
+        })
     }
 
     pub fn is_loading_voices(&self, connection_id: &str) -> bool {
@@ -689,4 +697,16 @@ fn gemini_route_survives_rename_and_manual_connections_never_inherit_keys() {
     assert_eq!(linked.into_connection().unwrap().kind, Engine::Gemini);
     let manual = SavedTtsConnection::from_json(&linked.to_json()).unwrap();
     assert_eq!(manual.gemini_provider_id, None);
+}
+
+#[test]
+fn gemini_voices_are_available_before_fetching() {
+    let linked = SavedTtsConnection::gemini_provider("p1", "Gemini");
+    let mut manual = SavedTtsConnection::from_json(&linked.to_json()).unwrap();
+    for conn in [&linked, &manual] {
+        let voices = conn.built_in_voices().unwrap();
+        assert!(voices.iter().any(|voice| voice.id == "Kore"));
+    }
+    manual.kind = "voicevox".into();
+    assert!(manual.built_in_voices().is_none());
 }

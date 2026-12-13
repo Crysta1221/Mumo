@@ -92,19 +92,23 @@ fn compatible_voices(value: &Value) -> Result<Vec<Voice>, String> {
         .collect())
 }
 
+pub fn gemini_voices() -> Vec<Voice> {
+    GEMINI_VOICES
+        .iter()
+        .map(|name| Voice {
+            id: (*name).into(),
+            label: (*name).into(),
+            language: None,
+        })
+        .collect()
+}
+
 pub(super) async fn list_voices(
     connection: &Connection,
     key: Option<&str>,
 ) -> Result<Vec<Voice>, String> {
     match connection.kind {
-        Engine::Gemini => Ok(GEMINI_VOICES
-            .iter()
-            .map(|name| Voice {
-                id: (*name).into(),
-                label: (*name).into(),
-                language: None,
-            })
-            .collect()),
+        Engine::Gemini => Ok(gemini_voices()),
         Engine::Bouyomi => {
             let address = bouyomi_address(connection)?;
             let _ = connect_bouyomi(&address).await?;

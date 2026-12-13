@@ -401,19 +401,14 @@ impl SettingsView {
         let chosen = voice_id.to_owned();
         let settings = self.store.snapshot();
         let routes = load_routes(&settings);
-        if let Some(route) = routes.get(&code).filter(|route| {
-            self.speech.as_ref().is_some_and(|s| {
-                s.read(cx)
-                    .connections(&settings)
-                    .iter()
-                    .any(|conn| conn.id == route.connection_id)
-            })
-        }) {
+        if let Some(route) = routes.get(&code)
+            && let Some(speech) = &self.speech
+            && let Some(conn) = speech.read(cx).connections(&settings).into_iter()
+                .find(|conn| conn.id == route.connection_id)
+        {
             let conn_id = route.connection_id.clone();
-            let voice_label = self
-                .speech
-                .as_ref()
-                .and_then(|s| s.read(cx).cached_voices(&conn_id))
+            let voice_label = speech.read(cx)
+                .voices_for_connection(&conn)
                 .and_then(|vs| vs.iter().find(|v| v.id == chosen).map(|v| v.label.clone()));
             self.change(
                 SettingsChange::Speech,
