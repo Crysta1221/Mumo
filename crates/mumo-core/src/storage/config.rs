@@ -94,6 +94,12 @@ impl SettingsStore {
         cleanup: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
         let mut snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        // Do not replace an unreadable or externally modified settings file.
+        if SettingsFile::load(&self.path)? != *snapshot {
+            return Err(io::Error::other(
+                "Settings changed on disk. Reopen Mumo before saving.",
+            ));
+        }
         let mut updated = snapshot.clone();
         edit(&mut updated);
         // Publish the snapshot only after the atomic replacement succeeds.
@@ -125,14 +131,63 @@ impl SettingsStore {
 fn quarantine(path: &Path) -> io::Result<()> {
     let mut backup = path.as_os_str().to_owned();
     backup.push(".broken");
-    let backup = PathBuf::from(backup);
-    std::fs::rename(path, &backup)
+    let mut target = PathBuf::from(&backup);
+    let mut index = 0;
+    while target.try_exists()? {
+        index += 1;
+        let mut numbered = backup.clone();
+        numbered.push(format!(".{index}"));
+        target = PathBuf::from(numbered);
+    }
+    std::fs::rename(path, target)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn unreadable_or_replaced_settings_block_edits_until_recovered() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path(), directory.path());
+        let path = paths.settings_file();
+        let store = SettingsStore::open(&paths).unwrap();
+        store.patch(|s| s.theme = "dark".into()).unwrap();
+        let original = store.snapshot();
+        for bytes in [b"{broken".as_slice(), br#"{"theme":"new"}"#] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(
+                store
+                    .patch_with_cleanup(|s| s.enter_to_send = true, || panic!())
+                    .is_err()
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(store.snapshot(), original);
+        }
+        original.save(&path).unwrap();
+        store.patch(|s| s.enter_to_send = true).unwrap();
+        assert!(SettingsFile::load(&path).unwrap().enter_to_send);
+    }
+
+    #[test]
+    fn repeated_corruption_keeps_both_recovery_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path(), directory.path());
+        let path = paths.settings_file();
+        for bytes in [b"first", b"other"] {
+            atomic::write(&path, bytes).unwrap();
+            SettingsStore::open(&paths).unwrap();
+        }
+        assert_eq!(
+            std::fs::read(path.with_extension("json.broken")).unwrap(),
+            b"first"
+        );
+        assert_eq!(
+            std::fs::read(path.with_extension("json.broken.1")).unwrap(),
+            b"other"
+        );
+    }
 
     #[test]
     fn cleanup_error_restores_settings() {

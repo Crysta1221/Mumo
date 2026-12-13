@@ -33,7 +33,10 @@ pub fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> io::Result<(
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     let reader = BufReader::new(File::open(path)?);
-    serde_json::from_reader(reader).map_err(super::invalid_data)
+    serde_json::from_reader(reader).map_err(|error| match error.io_error_kind() {
+        Some(kind) => io::Error::new(kind, error),
+        None => super::invalid_data(error),
+    })
 }
 
 pub fn hex_lower(bytes: &[u8]) -> String {

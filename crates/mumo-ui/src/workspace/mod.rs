@@ -460,6 +460,9 @@ impl Workspace {
             back_busy: HashSet::new(),
             _subscriptions: subscriptions,
         };
+        if view.services.settings.is_none() {
+            view.show_error(ui_text!("workspace.navigation.open_settings.settings_file_load"), cx);
+        }
         view.reload_models(window, cx);
         view.reload_history(window, cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -707,24 +710,25 @@ impl Workspace {
     }
 
     pub(crate) fn patch_settings(&mut self, edit: impl FnOnce(&mut SettingsFile)) {
-        if let Some(store) = &self.services.settings {
-            match store.patch(edit) {
-                Ok(()) => self.settings = store.snapshot(),
-                Err(error) => {
-                    self.toast_seq = self.toast_seq.wrapping_add(1);
-                    self.toast = Some(ToastMessage {
-                        id: self.toast_seq,
-                        tone: ToastTone::Error,
-                        text: ui_fmt!("workspace.session.patch_settings.settings_save_error",
-                            error = error
-                        ),
-                        title: None,
-                    });
+        let message = match &self.services.settings {
+            Some(store) => match store.patch(edit) {
+                Ok(()) => {
+                    self.settings = store.snapshot();
+                    return;
                 }
-            }
-        } else {
-            edit(&mut self.settings);
-        }
+                Err(error) => ui_fmt!("workspace.session.patch_settings.settings_save_error",
+                    error = error
+                ),
+            },
+            None => ui_text!("workspace.navigation.open_settings.settings_file_load").into(),
+        };
+        self.toast_seq = self.toast_seq.wrapping_add(1);
+        self.toast = Some(ToastMessage {
+            id: self.toast_seq,
+            tone: ToastTone::Error,
+            text: message,
+            title: None,
+        });
     }
 }
 
