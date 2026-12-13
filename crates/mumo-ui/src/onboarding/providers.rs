@@ -188,14 +188,9 @@ impl OnboardingLocalSetup {
 
 enum OnboardingSaveOutcome {
     Success {
-        provider_id: String,
         display_name: String,
     },
     FailedAtSave(String),
-    FailedAtKeySave {
-        provider_id: String,
-        err: String,
-    },
     FailedAtModelFetch {
         provider_id: String,
         key_saved: bool,
@@ -551,19 +546,10 @@ impl OnboardingView {
     }
 
     fn build_oauth_provider_file(
-        store: &ProviderStore,
-        provider_id: &str,
+        mut file: ProviderFile,
         preset_id: &str,
         preset_name: &str,
     ) -> ProviderFile {
-        let mut file = store.load(provider_id).unwrap_or_else(|_| {
-            ProviderFile::new(
-                provider_id.to_owned(),
-                preset_name.to_owned(),
-                String::new(),
-                String::new(),
-            )
-        });
         file.name = preset_name.to_owned();
         file.kind = "openai".into();
         file.base_url = OPENAI_OFFICIAL_BASE_URL.to_owned();
@@ -596,6 +582,7 @@ impl OnboardingView {
             };
         let preset_id = ed.preset_id.clone();
         let preset_name = ed.preset_name.clone();
+        let existing = ed.saved_provider_id.is_some();
 
         ed.oauth_signing_in = true;
         ed.models_fetch_failed = false;
@@ -608,13 +595,31 @@ impl OnboardingView {
         let paths = Arc::new(self.paths.clone());
         let id = provider_id.clone();
         let task = self.runtime.spawn(async move {
+            let store = ProviderStore::new(&paths);
+            let previous = match existing.then(|| store.load(&id)).transpose() {
+                Ok(value) => value,
+                Err(err) => {
+                    return OnboardingOAuthOutcome::Failed(ui_fmt!(
+                        "onboarding.providers.save_failed",
+                        err = err
+                    ));
+                }
+            };
             let status = match start_chatgpt_oauth(&id).await {
                 Ok(status) => status,
                 Err(err) => return OnboardingOAuthOutcome::Failed(err),
             };
-            let store = ProviderStore::new(&paths);
-            let mut file = Self::build_oauth_provider_file(&store, &id, &preset_id, &preset_name);
-            if let Err(err) = store.save(&file) {
+            let initial = previous.clone().unwrap_or_else(|| {
+                ProviderFile::new(
+                    id.clone(),
+                    preset_name.clone(),
+                    String::new(),
+                    String::new(),
+                )
+            });
+            let mut file = Self::build_oauth_provider_file(initial, &preset_id, &preset_name);
+            let before_fetch = file.clone();
+            if let Err(err) = store.save_edit(&file, previous.as_ref(), false, || Ok(())) {
                 return OnboardingOAuthOutcome::Failed(ui_fmt!(
                     "onboarding.providers.save_failed",
                     err = err
@@ -638,7 +643,7 @@ impl OnboardingView {
                         .collect();
                     file.extra
                         .insert("lastConnectionStatus".into(), json!("verified"));
-                    if let Err(err) = store.save(&file) {
+                    if let Err(err) = store.save_if_current(&file, &before_fetch) {
                         return OnboardingOAuthOutcome::SignedInModelFetchFailed {
                             provider_id: id,
                             status,
@@ -654,7 +659,10 @@ impl OnboardingView {
                 Err(err) => {
                     file.extra
                         .insert("lastConnectionStatus".into(), json!("failed"));
-                    let _ = store.save(&file);
+                    let err = match store.save_if_current(&file, &before_fetch) {
+                        Ok(()) => err,
+                        Err(error) => ui_fmt!("onboarding.providers.save_failed", err = error),
+                    };
                     let usage_limit =
                         ByokErrorKind::classify(&err) == ByokErrorKind::ChatGptUsageLimitReached;
                     OnboardingOAuthOutcome::SignedInModelFetchFailed {
@@ -694,14 +702,16 @@ impl OnboardingView {
                             ed.usage_limit_reached = false;
                         }
                         let mut welcome = false;
-                        this.patch_settings(
+                        if !this.patch_settings(
                             SettingsChange::Providers,
                             |settings| {
                                 register_provider_id(settings, &provider_id);
                                 welcome = mark_chatgpt_welcome(settings);
                             },
                             cx,
-                        );
+                        ) {
+                            return;
+                        }
                         this.chatgpt_welcome = welcome;
                         this.editor = None;
                         this.show_status(
@@ -726,14 +736,16 @@ impl OnboardingView {
                             ed.usage_limit_reached = usage_limit;
                         }
                         let mut welcome = false;
-                        this.patch_settings(
+                        if !this.patch_settings(
                             SettingsChange::Providers,
                             |settings| {
                                 register_provider_id(settings, &provider_id);
                                 welcome = mark_chatgpt_welcome(settings);
                             },
                             cx,
-                        );
+                        ) {
+                            return;
+                        }
                         this.chatgpt_welcome = welcome;
                         let clean_err = format_byok_error(&err);
                         this.show_error(
@@ -778,6 +790,7 @@ impl OnboardingView {
         let task = self.runtime.spawn(async move {
             let store = ProviderStore::new(&paths);
             let mut file = store.load(&id).map_err(|e| e.to_string())?;
+            let before_fetch = file.clone();
             let input = fetch_models_input(&file).ok_or_else(|| {
                 ui_text!("settings.providers.refresh_provider.connection_auth_error").to_owned()
             })?;
@@ -789,7 +802,9 @@ impl OnboardingView {
                 .collect();
             file.extra
                 .insert("lastConnectionStatus".into(), json!("verified"));
-            store.save(&file).map_err(|e| e.to_string())?;
+            store
+                .save_if_current(&file, &before_fetch)
+                .map_err(|e| e.to_string())?;
             Ok::<(), String>(())
         });
 
@@ -1007,6 +1022,7 @@ impl OnboardingView {
         let custom_headers = collect_pairs(&ed.custom_headers, cx);
         let query_params = collect_pairs(&ed.query_params, cx);
         let existing_id = ed.saved_provider_id.clone();
+        let existing = existing_id.is_some();
         let already_key_saved = ed.key_saved;
 
         let store = ProviderStore::new(&self.paths);
@@ -1018,7 +1034,14 @@ impl OnboardingView {
             }
         };
 
-        let mut file = store.load(&provider_id).unwrap_or_else(|_| {
+        let previous = match existing.then(|| store.load(&provider_id)).transpose() {
+            Ok(value) => value,
+            Err(err) => {
+                self.show_error(ui_fmt!("onboarding.providers.save_failed", err = err), cx);
+                return;
+            }
+        };
+        let mut file = previous.clone().unwrap_or_else(|| {
             ProviderFile::new(
                 provider_id.clone(),
                 clean_name.clone(),
@@ -1066,29 +1089,29 @@ impl OnboardingView {
         }
         cx.notify();
 
-        let paths = Arc::new(self.paths.clone());
+        let settings = self.store.clone();
         let key_id = provider_id.clone();
         let display_name = clean_name;
         let task = self.runtime.spawn(async move {
-            let store = ProviderStore::new(&paths);
-            if let Err(err) = store.save(&file) {
+            let key_saved = already_key_saved || !typed_key.is_empty();
+            if let Err(err) = store.save_edit(&file, previous.as_ref(), false, || {
+                settings.patch_with_cleanup(
+                    |settings| register_provider_id(settings, &key_id),
+                    || {
+                        if !typed_key.is_empty() {
+                            byok_store_api_key(&key_id, Some(&typed_key))
+                                .map_err(std::io::Error::other)?;
+                        }
+                        Ok(())
+                    },
+                )
+            }) {
                 return OnboardingSaveOutcome::FailedAtSave(ui_fmt!(
                     "onboarding.providers.save_failed",
                     err = err
                 ));
             }
-
-            let mut key_saved = already_key_saved;
-            if !typed_key.is_empty() {
-                if let Err(err) = byok_store_api_key(&key_id, Some(&typed_key)) {
-                    return OnboardingSaveOutcome::FailedAtKeySave {
-                        provider_id: key_id,
-                        err,
-                    };
-                }
-                key_saved = true;
-            }
-
+            let before_fetch = file.clone();
             let Some(input) = fetch_models_input(&file) else {
                 return OnboardingSaveOutcome::FailedAtModelFetch {
                     provider_id: key_id,
@@ -1108,7 +1131,7 @@ impl OnboardingView {
                         .collect();
                     file.extra
                         .insert("lastConnectionStatus".into(), json!("verified"));
-                    if let Err(err) = store.save(&file) {
+                    if let Err(err) = store.save_if_current(&file, &before_fetch) {
                         return OnboardingSaveOutcome::FailedAtModelFetch {
                             provider_id: key_id,
                             key_saved,
@@ -1116,15 +1139,15 @@ impl OnboardingView {
                             usage_limit: false,
                         };
                     }
-                    OnboardingSaveOutcome::Success {
-                        provider_id: key_id,
-                        display_name,
-                    }
+                    OnboardingSaveOutcome::Success { display_name }
                 }
                 Err(err) => {
                     file.extra
                         .insert("lastConnectionStatus".into(), json!("failed"));
-                    let _ = store.save(&file);
+                    let err = match store.save_if_current(&file, &before_fetch) {
+                        Ok(()) => err,
+                        Err(error) => ui_fmt!("onboarding.providers.save_failed", err = error),
+                    };
                     let usage_limit =
                         ByokErrorKind::classify(&err) == ByokErrorKind::ChatGptUsageLimitReached;
                     OnboardingSaveOutcome::FailedAtModelFetch {
@@ -1149,16 +1172,8 @@ impl OnboardingView {
                     ed.set_inputs_disabled(ed.is_busy(), cx);
                 }
                 match outcome {
-                    OnboardingSaveOutcome::Success {
-                        provider_id,
-                        display_name,
-                    } => {
-                        let pid = provider_id.clone();
-                        this.patch_settings(
-                            SettingsChange::Providers,
-                            move |settings| register_provider_id(settings, &pid),
-                            cx,
-                        );
+                    OnboardingSaveOutcome::Success { display_name } => {
+                        cx.emit(super::OnboardingEvent::Changed(SettingsChange::Providers));
                         this.editor = None;
                         this.show_status(
                             ui_fmt!("onboarding.providers.saved_status", name = display_name),
@@ -1167,12 +1182,6 @@ impl OnboardingView {
                         this.go_to_step(Step::Models, window, cx);
                     }
                     OnboardingSaveOutcome::FailedAtSave(err) => {
-                        this.show_error(format_byok_error(&err), cx);
-                    }
-                    OnboardingSaveOutcome::FailedAtKeySave { provider_id, err } => {
-                        if let Some(ed) = &mut this.editor {
-                            ed.saved_provider_id = Some(provider_id);
-                        }
                         this.show_error(format_byok_error(&err), cx);
                     }
                     OnboardingSaveOutcome::FailedAtModelFetch {
@@ -1189,12 +1198,7 @@ impl OnboardingView {
                             ed.models_fetch_failed = true;
                             ed.usage_limit_reached = usage_limit;
                         }
-                        let pid = provider_id.clone();
-                        this.patch_settings(
-                            SettingsChange::Providers,
-                            move |settings| register_provider_id(settings, &pid),
-                            cx,
-                        );
+                        cx.emit(super::OnboardingEvent::Changed(SettingsChange::Providers));
                         let clean_err = format_byok_error(&err);
                         this.show_error(
                             ui_fmt!("onboarding.providers.fetch_failed", err = clean_err),
@@ -2480,15 +2484,8 @@ mod tests {
 
     #[test]
     fn oauth_provider_file_locks_official_endpoint_and_strips_custom_fields() {
-        let root =
-            std::env::temp_dir().join(format!("mumo-ob-oauth-file-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let paths = AppPaths::new(root.join("config"), root.join("local"));
-        let store = ProviderStore::new(&paths);
-
         let file = OnboardingView::build_oauth_provider_file(
-            &store,
-            "chatgpt-oauth",
+            ProviderFile::default(),
             "chatgpt-oauth",
             "ChatGPT",
         );
@@ -2499,7 +2496,5 @@ mod tests {
         assert_eq!(file.extra.get("queryParams"), Some(&json!([])));
         assert!(!file.extra.contains_key("authHeaderName"));
         assert!(!file.extra.contains_key("authHeaderPrefix"));
-
-        let _ = fs::remove_dir_all(&root);
     }
 }

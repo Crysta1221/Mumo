@@ -75,6 +75,11 @@ impl ProviderStore {
     }
 
     pub fn load(&self, id: &str) -> io::Result<ProviderFile> {
+        let _guard = PROVIDER_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        self.load_locked(id)
+    }
+
+    fn load_locked(&self, id: &str) -> io::Result<ProviderFile> {
         let mut file: ProviderFile = atomic::read_json(&self.path(id)?)?;
         if file.id != id {
             return Err(invalid_data("Provider ID does not match its file name"));
@@ -93,42 +98,73 @@ impl ProviderStore {
 
     /// Saves an editor submission and returns false if the display name is in use.
     pub fn save_with_unique_name(&self, file: &ProviderFile, creating: bool) -> io::Result<bool> {
-        let _guard = PROVIDER_WRITES
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let name = file.name.trim().to_lowercase();
-        if !creating
-            && self
-                .load(&file.id)
-                .is_ok_and(|previous| previous.name.trim().to_lowercase() == name)
-        {
-            // Existing duplicates may still be edited without renaming them.
-            self.save_locked(file)?;
-            return Ok(true);
-        }
-        for id in self.list_ids()? {
-            if !creating && id == file.id {
-                continue;
+        let previous = (!creating).then(|| self.load(&file.id)).transpose()?;
+        self.save_edit(file, previous.as_ref(), true, || Ok(()))
+    }
+
+    /// Refuse stale edits and keep readers out until settings and credentials agree.
+    /// The commit callback must not re-enter ProviderStore.
+    pub fn save_edit(
+        &self,
+        file: &ProviderFile,
+        previous: Option<&ProviderFile>,
+        unique_name: bool,
+        commit: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<bool> {
+        let _guard = PROVIDER_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        let path = self.path(&file.id)?;
+        if let Some(old) = previous {
+            if self.load_locked(&file.id)? != *old {
+                return Err(io::Error::other("Provider changed during editing"));
             }
-            match self.load(&id) {
-                Ok(saved) if saved.name.trim().to_lowercase() == name => return Ok(false),
-                Ok(_) => {}
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                    ) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        if creating && self.path(&file.id)?.try_exists()? {
+        } else if path.try_exists()? {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "Provider ID is already in use",
             ));
         }
+        let name = file.name.trim().to_lowercase();
+        if unique_name && previous.is_none_or(|old| old.name.trim().to_lowercase() != name) {
+            for id in self.list_ids()? {
+                if id == file.id {
+                    continue;
+                }
+                match self.load_locked(&id) {
+                    Ok(other) if other.name.trim().to_lowercase() == name => return Ok(false),
+                    Ok(_) => {}
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+        }
         self.save_locked(file)?;
+        if let Err(error) = commit() {
+            let restored = match previous {
+                Some(old) => self.save_locked(old),
+                None => fs::remove_file(path),
+            };
+            if let Err(restore) = restored {
+                return Err(io::Error::other(format!("{error} (rollback: {restore})")));
+            }
+            return Err(error);
+        }
         Ok(true)
+    }
+
+    pub fn check_current(&self, expected: &ProviderFile) -> io::Result<()> {
+        if self.load(&expected.id)? != *expected {
+            return Err(io::Error::other("Provider changed during editing"));
+        }
+        Ok(())
+    }
+
+    pub fn save_if_current(&self, file: &ProviderFile, previous: &ProviderFile) -> io::Result<()> {
+        self.save_edit(file, Some(previous), false, || Ok(()))
+            .map(|_| ())
     }
 
     /// Installs a refreshed catalog only while the provider still matches the
@@ -141,7 +177,7 @@ impl ProviderStore {
         let _guard = PROVIDER_WRITES
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let mut current = match self.load(&previous.id) {
+        let mut current = match self.load_locked(&previous.id) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error),
@@ -176,7 +212,7 @@ impl ProviderStore {
         let _guard = PROVIDER_WRITES
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let file = self.load(id)?;
+        let file = self.load_locked(id)?;
         fs::remove_file(self.path(id)?)?;
         if let Err(error) = cleanup() {
             self.save_locked(&file)?;
@@ -217,6 +253,33 @@ fn valid_id(id: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn failed_provider_edits_preserve_files_and_skip_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProviderStore::new(&AppPaths::new(dir.path(), dir.path()));
+        let old = ProviderFile::new("p".into(), "Demo".into(), "gemini".into(), "old".into());
+        let mut edit = old.clone();
+        edit.base_url = "new".into();
+        let fail = || Err(io::Error::other("key unavailable"));
+        assert!(store.save_edit(&edit, None, true, fail).is_err());
+        assert!(store.list_ids().unwrap().is_empty());
+        store.save(&old).unwrap();
+        assert!(store.save_edit(&edit, Some(&old), true, fail).is_err());
+        assert_eq!(store.load("p").unwrap(), old);
+        store.save_if_current(&edit, &old).unwrap();
+        let reject =
+            || store.save_edit(&edit, Some(&old), true, || panic!("unexpected key update"));
+        assert!(reject().is_err());
+        assert_eq!(store.load("p").unwrap(), edit);
+        let path = store.path("p").unwrap();
+        fs::write(&path, b"{broken").unwrap();
+        assert!(reject().is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{broken");
+        fs::remove_file(&path).unwrap();
+        assert!(reject().is_err());
+        assert!(!path.exists());
+    }
 
     #[test]
     fn failed_cleanup_restores_the_provider_for_retry() {

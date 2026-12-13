@@ -204,6 +204,7 @@ impl SettingsView {
         if preset.is_none() {
             self.providers.choosing_preset = false;
         }
+        let field = key_input.clone();
         self.providers.editor = Some(ProviderEditorState {
             editing_id: editing_id.clone(),
             saved_provider: provider.map(Arc::new),
@@ -244,29 +245,41 @@ impl SettingsView {
         if let Some(id) = editing_id {
             let key_id = id.clone();
             let task = self.runtime.spawn(async move {
-                let has_key = byok_has_api_key(key_id.clone()).await.unwrap_or(false);
-                let oauth = get_oauth_status(&key_id).ok().flatten().unwrap_or_default();
-                (has_key, oauth)
+                if auth_mode == AuthMode::OAuth {
+                    let oauth = get_oauth_status(&key_id)?.unwrap_or_default();
+                    Ok::<_, String>((false, oauth))
+                } else {
+                    Ok((byok_has_api_key(key_id).await?, OAuthStatus::default()))
+                }
             });
             cx.spawn(async move |weak, cx| {
-                if let Ok((has, oauth)) = task.await {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.providers
-                            .oauth_connected
-                            .insert(id.clone(), oauth.connected);
-                        this.providers
-                            .oauth_reauth
-                            .insert(id.clone(), oauth.needs_reauth);
-                        if let Some(ed) = &mut this.providers.editor
-                            && ed.editing_id.as_deref() == Some(&id)
-                            && !ed.busy
-                        {
-                            ed.key_saved = has;
-                            ed.oauth_status = oauth;
-                            cx.notify();
+                let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
+                let _ = weak.update(cx, |this, cx| {
+                    let Some(ed) = this
+                        .providers
+                        .editor
+                        .as_mut()
+                        .filter(|ed| ed.key_input == field && !ed.busy)
+                    else {
+                        return;
+                    };
+                    let (has, oauth) = match result {
+                        Ok(values) => values,
+                        Err(err) => {
+                            this.error(format_byok_error(&err), cx);
+                            return;
                         }
-                    });
-                }
+                    };
+                    this.providers
+                        .oauth_connected
+                        .insert(id.clone(), oauth.connected);
+                    this.providers
+                        .oauth_reauth
+                        .insert(id.clone(), oauth.needs_reauth);
+                    ed.key_saved = has;
+                    ed.oauth_status = oauth;
+                    cx.notify();
+                });
             })
             .detach();
         }
@@ -369,7 +382,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ed) = &self.providers.editor else {
+        let Some(ed) = &mut self.providers.editor else {
             return;
         };
         if ed.busy {
@@ -431,7 +444,8 @@ impl SettingsView {
             }
         };
 
-        let mut file = store.load(&provider_id).unwrap_or_else(|_| {
+        let previous = ed.saved_provider.clone();
+        let mut file = previous.as_deref().cloned().unwrap_or_else(|| {
             ProviderFile::new(
                 provider_id.clone(),
                 clean_name.clone(),
@@ -474,86 +488,76 @@ impl SettingsView {
             .insert("customHeaders".into(), json!(custom_headers));
         file.extra.insert("queryParams".into(), json!(query_params));
 
-        match store.save_with_unique_name(&file, editing_id.is_none()) {
-            Ok(true) => {}
-            Ok(false) => {
-                ed.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
-                ed.name_input.focus_handle(cx).focus(window, cx);
-                self.error(
-                    ui_text!("settings.providers.save_provider_editor.duplicate_name"),
-                    cx,
-                );
-                return;
-            }
-            Err(err) => {
-                self.error(
-                    ui_fmt!(
-                        "settings.providers.save_provider_editor.save_error",
-                        err = err
-                    ),
-                    cx,
-                );
-                return;
-            }
-        }
-
-        if let Some(ed) = &mut self.providers.editor {
-            ed.set_busy(true, cx);
-            ed.editing_id = Some(provider_id.clone());
-        }
-        self.sync_provider_editor(file);
+        let field = ed.key_input.clone();
+        ed.set_busy(true, cx);
         cx.notify();
 
-        let id_for_settings = provider_id.clone();
-        if !self.change(
-            SettingsChange::Providers,
-            move |settings| {
-                let mut ids = str_array(settings.extra.get("providerIds"));
-                if !ids.iter().any(|x| x == &id_for_settings) {
-                    ids.push(id_for_settings);
-                    settings.extra.insert("providerIds".into(), json!(ids));
-                }
-            },
-            cx,
-        ) {
-            if let Some(ed) = &mut self.providers.editor {
-                ed.set_busy(false, cx);
-            }
-            return;
-        }
-
+        let settings = self.store.clone();
         let key_action = (!typed_key.is_empty() && key_changed).then_some(typed_key);
-        let key_id = provider_id.clone();
-
-        let key_task = self.runtime.spawn(async move {
-            if let Some(next_key) = key_action {
-                byok_store_api_key(&key_id, Some(&next_key))?;
-            }
-            byok_has_api_key(key_id).await
+        let task = self.runtime.spawn_blocking(move || {
+            let saved = key_saved || key_action.is_some();
+            let updated = store.save_edit(&file, previous.as_deref(), true, || {
+                settings.patch_with_cleanup(
+                    |settings| {
+                        let mut ids = str_array(settings.extra.get("providerIds"));
+                        if !ids.contains(&file.id) {
+                            ids.push(file.id.clone());
+                            settings.extra.insert("providerIds".into(), json!(ids));
+                        }
+                    },
+                    || {
+                        if let Some(key) = key_action {
+                            byok_store_api_key(&file.id, Some(&key))
+                                .map_err(std::io::Error::other)?;
+                        }
+                        Ok(())
+                    },
+                )
+            })?;
+            Ok::<_, std::io::Error>(updated.then_some((file, saved)))
         });
-
         cx.spawn_in(window, async move |weak, cx| {
-            let key_res = key_task.await.unwrap_or_else(|e| Err(e.to_string()));
+            let result = task
+                .await
+                .unwrap_or_else(|err| Err(std::io::Error::other(err)));
             let _ = weak.update_in(cx, |this, window, cx| {
-                match key_res {
-                    Ok(saved) => {
-                        this.providers.has_key.insert(provider_id.clone(), saved);
-                        if let Some(ed) = &mut this.providers.editor {
-                            ed.set_busy(false, cx);
-                            ed.key_saved = saved;
-                            ed.reset_key_input(window, cx);
-                        }
+                let editor = this
+                    .providers
+                    .editor
+                    .as_mut()
+                    .filter(|ed| ed.key_input == field);
+                if let Some(ed) = editor {
+                    ed.set_busy(false, cx);
+                    if matches!(result, Ok(None)) {
+                        ed.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+                        ed.name_input.focus_handle(cx).focus(window, cx);
                     }
-                    Err(err) => {
-                        if let Some(ed) = &mut this.providers.editor {
-                            ed.set_busy(false, cx);
-                        }
-                        this.error(format_byok_error(&err), cx);
-                        return;
+                    if let Ok(Some((_, saved))) = &result {
+                        ed.editing_id = Some(provider_id.clone());
+                        ed.key_saved = *saved;
+                        ed.reset_key_input(window, cx);
                     }
                 }
-                cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
-                this.refresh_provider(&provider_id, cx);
+                match result {
+                    Err(err) => this.error(
+                        ui_fmt!(
+                            "settings.providers.save_provider_editor.save_error",
+                            err = err
+                        ),
+                        cx,
+                    ),
+                    Ok(None) => this.error(
+                        ui_text!("settings.providers.save_provider_editor.duplicate_name"),
+                        cx,
+                    ),
+                    Ok(Some((file, saved))) => {
+                        this.providers.has_key.insert(provider_id.clone(), saved);
+                        this.sync_provider_editor(file);
+                        cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
+                        this.refresh_provider(&provider_id, cx);
+                    }
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -642,15 +646,26 @@ impl SettingsView {
             Failed(String),
         }
 
-        let paths = Arc::new(self.paths.clone());
+        let previous = self
+            .providers
+            .editor
+            .as_ref()
+            .and_then(|ed| ed.saved_provider.clone());
         let id = provider_id.clone();
         let task = self.runtime.spawn(async move {
+            if let Some(old) = previous.as_deref()
+                && let Err(err) = store.check_current(old)
+            {
+                return SettingsOAuthOutcome::Failed(ui_fmt!(
+                    "settings.providers.save_provider_editor.save_error",
+                    err = err
+                ));
+            }
             let status = match start_chatgpt_oauth(&id).await {
                 Ok(status) => status,
                 Err(err) => return SettingsOAuthOutcome::Failed(err),
             };
-            let store = ProviderStore::new(&paths);
-            let mut file = store.load(&id).unwrap_or_else(|_| {
+            let mut file = previous.as_deref().cloned().unwrap_or_else(|| {
                 ProviderFile::new(
                     id.clone(),
                     preset_name.clone(),
@@ -675,13 +690,14 @@ impl SettingsView {
             file.extra.remove("authHeaderName");
             file.extra.remove("authHeaderPrefix");
 
-            if let Err(err) = store.save(&file) {
+            if let Err(err) = store.save_edit(&file, previous.as_deref(), false, || Ok(())) {
                 return SettingsOAuthOutcome::Failed(ui_fmt!(
                     "settings.providers.save_provider_editor.save_error",
                     err = err
                 ));
             }
 
+            let before_fetch = file.clone();
             let Some(input) = fetch_models_input(&file) else {
                 return SettingsOAuthOutcome::SignedInModelFetchFailed {
                     provider_id: id,
@@ -723,11 +739,11 @@ impl SettingsView {
                     );
                     file.extra
                         .insert("lastConnectionStatus".into(), json!("verified"));
-                    if let Err(err) = store.save(&file) {
+                    if let Err(err) = store.save_if_current(&file, &before_fetch) {
                         return SettingsOAuthOutcome::SignedInModelFetchFailed {
                             provider_id: id,
                             status,
-                            file,
+                            file: before_fetch,
                             err: ui_fmt!(
                                 "settings.providers.save_provider_editor.save_error",
                                 err = err
@@ -744,12 +760,15 @@ impl SettingsView {
                 Err(err) => {
                     file.extra
                         .insert("lastConnectionStatus".into(), json!("failed"));
-                    let err = match store.save(&file) {
+                    let err = match store.save_if_current(&file, &before_fetch) {
                         Ok(()) => err,
-                        Err(error) => ui_fmt!(
-                            "settings.providers.save_provider_editor.save_error",
-                            err = error
-                        ),
+                        Err(error) => {
+                            file = before_fetch;
+                            ui_fmt!(
+                                "settings.providers.save_provider_editor.save_error",
+                                err = error
+                            )
+                        }
                     };
                     let usage_limit =
                         ByokErrorKind::classify(&err) == ByokErrorKind::ChatGptUsageLimitReached;
@@ -807,7 +826,7 @@ impl SettingsView {
                             },
                             cx,
                         );
-                        this.providers.chatgpt_welcome = welcome;
+                        this.providers.chatgpt_welcome = saved && welcome;
                         if saved && !welcome {
                             this.status(ui_text!("settings.providers.oauth.signed_in_done"), cx);
                         }
@@ -849,7 +868,7 @@ impl SettingsView {
                             },
                             cx,
                         );
-                        this.providers.chatgpt_welcome = welcome;
+                        this.providers.chatgpt_welcome = saved && welcome;
                         if !saved {
                             return;
                         }

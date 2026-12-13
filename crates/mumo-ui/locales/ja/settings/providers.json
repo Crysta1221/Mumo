@@ -1,4 +1,5 @@
 {
+  "read_failed": "接続情報を読み込めませんでした。{err}",
   "add_model": "モデルを追加",
   "add_provider": "接続先を追加",
   "api": "Claude の API キーで接続します。",

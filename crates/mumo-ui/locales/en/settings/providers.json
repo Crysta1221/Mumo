@@ -1,4 +1,5 @@
 {
+  "read_failed": "Could not load connection details. {err}",
   "add_model": "Add Model",
   "add_provider": "Add Connection",
   "api": "Connect with an Anthropic API key",

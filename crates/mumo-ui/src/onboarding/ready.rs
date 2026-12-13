@@ -144,13 +144,17 @@ impl OnboardingView {
                         } else {
                             "snapshotEnabled"
                         };
-                        this.patch_settings(
+                        if !this.patch_settings(
                             SettingsChange::Snapshot,
                             |s| {
                                 s.extra.insert(key.into(), json!(true));
                             },
                             cx,
-                        );
+                        ) {
+                            this.snapshot_dialog = None;
+                            cx.notify();
+                            return;
+                        }
                         if let Some(dialog) = &mut this.snapshot_dialog {
                             dialog.phase = SnapshotDialogPhase::Complete;
                         }

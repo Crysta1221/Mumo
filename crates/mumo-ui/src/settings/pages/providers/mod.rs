@@ -832,32 +832,59 @@ fn provider_status(provider: &ProviderFile, state: &ProvidersState) -> (String, 
 impl SettingsView {
     pub(in crate::settings) fn refresh_key_presence(&mut self, cx: &mut Context<Self>) {
         let store = ProviderStore::new(&self.paths);
-        let settings = self.store.snapshot();
-        let ids = merged_provider_ids(&store, &settings);
         let task = self.runtime.spawn(async move {
             let mut keys = HashMap::new();
             let mut oauth = HashMap::new();
             let mut reauth = HashMap::new();
-            for id in ids {
-                if let Ok(saved) = byok_has_api_key(id.clone()).await {
-                    keys.insert(id.clone(), saved);
-                }
-                if let Ok(status) = get_oauth_status(&id) {
-                    oauth.insert(id.clone(), status.as_ref().is_some_and(|s| s.connected));
-                    reauth.insert(id, status.as_ref().is_some_and(|s| s.needs_reauth));
+            let mut failure = None;
+            for id in store.list_ids().map_err(|err| err.to_string())? {
+                let file = match store.load(&id) {
+                    Ok(file) => file,
+                    Err(err) => {
+                        failure.get_or_insert_with(|| format!("{id}: {err}"));
+                        continue;
+                    }
+                };
+                if parse_auth_mode(file.extra.get("authMode")) == AuthMode::OAuth {
+                    match get_oauth_status(&id) {
+                        Ok(status) => {
+                            oauth.insert(id.clone(), status.as_ref().is_some_and(|s| s.connected));
+                            reauth.insert(id, status.as_ref().is_some_and(|s| s.needs_reauth));
+                        }
+                        Err(err) => {
+                            failure.get_or_insert(err);
+                        }
+                    }
+                } else {
+                    match byok_has_api_key(id.clone()).await {
+                        Ok(saved) => {
+                            keys.insert(id, saved);
+                        }
+                        Err(err) => {
+                            failure.get_or_insert(err);
+                        }
+                    }
                 }
             }
-            (keys, oauth, reauth)
+            Ok::<_, String>((keys, oauth, reauth, failure))
         });
         cx.spawn(async move |weak, cx| {
-            if let Ok((keys, oauth, reauth)) = task.await {
-                let _ = weak.update(cx, |this, cx| {
-                    this.providers.has_key = keys;
-                    this.providers.oauth_connected = oauth;
-                    this.providers.oauth_reauth = reauth;
-                    cx.notify();
-                });
-            }
+            let result = task.await.unwrap_or_else(|err| Err(err.to_string()));
+            let _ = weak.update(cx, |this, cx| {
+                let failure = match result {
+                    Ok((keys, oauth, reauth, failure)) => {
+                        this.providers.has_key.extend(keys);
+                        this.providers.oauth_connected.extend(oauth);
+                        this.providers.oauth_reauth.extend(reauth);
+                        failure
+                    }
+                    Err(err) => Some(err),
+                };
+                if let Some(err) = failure {
+                    this.error(ui_fmt!("settings.providers.read_failed", err = err), cx);
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -909,19 +936,7 @@ impl SettingsView {
                     ed.set_busy(false, cx);
                 }
                 let store = ProviderStore::new(&paths);
-                let mut current = match store.load(&id) {
-                    Ok(file) => file,
-                    Err(err) => {
-                        this.error(
-                            ui_fmt!(
-                                "settings.providers.save_provider_editor.save_error",
-                                err = err
-                            ),
-                            cx,
-                        );
-                        return;
-                    }
-                };
+                let mut current = file.clone();
                 match res {
                     Ok(fetched) => {
                         let manual: Vec<Value> = current
@@ -963,7 +978,7 @@ impl SettingsView {
                             .extra
                             .insert("lastConnectionStatus".into(), json!("verified"));
                         let count = current.models.len();
-                        if let Err(err) = store.save(&current) {
+                        if let Err(err) = store.save_if_current(&current, &file) {
                             this.error(
                                 ui_fmt!(
                                     "settings.providers.save_provider_editor.save_error",
@@ -994,7 +1009,7 @@ impl SettingsView {
                         current
                             .extra
                             .insert("lastConnectionStatus".into(), json!("failed"));
-                        if let Err(save_error) = store.save(&current) {
+                        if let Err(save_error) = store.save_if_current(&current, &file) {
                             this.error(
                                 ui_fmt!(
                                     "settings.providers.save_provider_editor.save_error",
@@ -1186,8 +1201,9 @@ impl SettingsView {
     ) {
         let store = ProviderStore::new(&self.paths);
         let result = store.load(id).and_then(|mut file| {
+            let previous = file.clone();
             file.enabled = enabled;
-            store.save(&file)?;
+            store.save_if_current(&file, &previous)?;
             Ok(file)
         });
         match result {

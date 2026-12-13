@@ -172,11 +172,12 @@ impl SettingsView {
                 return None;
             }
         };
+        let previous = file.clone();
         if let Err(message) = edit(&mut file) {
             self.error(message, cx);
             return None;
         }
-        if let Err(err) = store.save(&file) {
+        if let Err(err) = store.save_if_current(&file, &previous) {
             self.error(
                 ui_fmt!(
                     "settings.providers.save_provider_editor.save_error",

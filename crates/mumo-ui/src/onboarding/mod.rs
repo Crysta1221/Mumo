@@ -238,16 +238,17 @@ impl OnboardingView {
         change: SettingsChange,
         edit: impl FnOnce(&mut SettingsFile),
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if let Err(err) = self.store.patch(edit) {
             self.show_error(
                 ui_fmt!("onboarding.providers.settings_save_failed", err = err),
                 cx,
             );
-            return;
+            return false;
         }
         cx.emit(OnboardingEvent::Changed(change));
         cx.notify();
+        true
     }
 
     pub(super) fn show_status(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
