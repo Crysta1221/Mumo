@@ -69,7 +69,7 @@ impl SettingsView {
             let (status_text, tone) = provider_status(&provider, &self.providers);
             let status_color = match tone {
                 StatusTone::Muted => rgb(p.muted_foreground.rgb()),
-                StatusTone::Good => rgb(p.status.good.color.rgb()),
+                StatusTone::Connected => rgb(p.primary.rgb()),
                 StatusTone::Warn => rgb(p.status.warn.color.rgb()),
             };
             let k_label = kind_label(kind);

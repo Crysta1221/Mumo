@@ -764,7 +764,7 @@ impl ProvidersState {
 #[derive(Clone, Copy)]
 enum StatusTone {
     Muted,
-    Good,
+    Connected,
     Warn,
 }
 
@@ -820,7 +820,7 @@ fn provider_status(provider: &ProviderFile, state: &ProvidersState) -> (String, 
                 "settings.providers.provider_status.connection_model",
                 provider.models.len()
             ),
-            StatusTone::Good,
+            StatusTone::Connected,
         );
     }
     (

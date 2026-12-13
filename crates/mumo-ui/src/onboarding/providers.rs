@@ -1619,11 +1619,8 @@ impl OnboardingView {
                             .px(px(9.))
                             .py(px(2.))
                             .rounded_full()
-                            .bg(rgba_alpha(
-                                p.status.good.color,
-                                p.status.good.background_alpha,
-                            ))
-                            .text_color(rgb(p.status.good.color.rgb()))
+                            .bg(rgba_alpha(p.primary, 0.15))
+                            .text_color(rgb(p.primary.rgb()))
                             .text_size(px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(ui_text!(
@@ -1796,11 +1793,8 @@ impl OnboardingView {
                                 .px(px(9.))
                                 .py(px(2.))
                                 .rounded_full()
-                                .bg(rgba_alpha(
-                                    p.status.good.color,
-                                    p.status.good.background_alpha,
-                                ))
-                                .text_color(rgb(p.status.good.color.rgb()))
+                                .bg(rgba_alpha(p.primary, 0.15))
+                                .text_color(rgb(p.primary.rgb()))
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(ui_text!(
@@ -1947,7 +1941,7 @@ impl OnboardingView {
                                         .items_center()
                                         .gap(px(8.))
                                         .text_size(px(13.))
-                                        .text_color(rgb(p.status.good.color.rgb()))
+                                        .text_color(rgb(p.primary.rgb()))
                                         .line_height(px(20.))
                                         .child(icon(I::CheckCircle, 16.).flex_shrink_0().mt(px(2.)))
                                         .child(
@@ -2289,7 +2283,7 @@ impl OnboardingView {
                         |card| card.border_1().p(px(16.)),
                     )
                     .border_color(if is_conn {
-                        rgb(p.status.good.color.rgb()).into()
+                        rgb(p.primary.rgb()).into()
                     } else {
                         surface_border(&p)
                     })
@@ -2325,11 +2319,8 @@ impl OnboardingView {
                                                 .px(px(8.))
                                                 .py(px(2.))
                                                 .rounded_full()
-                                                .bg(rgba_alpha(
-                                                    p.status.good.color,
-                                                    p.status.good.background_alpha,
-                                                ))
-                                                .text_color(rgb(p.status.good.color.rgb()))
+                                                .bg(rgba_alpha(p.primary, 0.15))
+                                                .text_color(rgb(p.primary.rgb()))
                                                 .text_size(px(10.))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .child(ui_text!(
@@ -2384,11 +2375,8 @@ impl OnboardingView {
                                         .px(px(9.))
                                         .py(px(2.))
                                         .rounded_full()
-                                        .bg(rgba_alpha(
-                                            p.status.good.color,
-                                            p.status.good.background_alpha,
-                                        ))
-                                        .text_color(rgb(p.status.good.color.rgb()))
+                                        .bg(rgba_alpha(p.primary, 0.15))
+                                        .text_color(rgb(p.primary.rgb()))
                                         .text_size(px(11.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(ui_text!("onboarding.providers.connected_badge"))

@@ -632,7 +632,7 @@ impl OnboardingView {
                     .gap(px(12.))
                     .child(
                         div()
-                            .text_color(rgb(p.status.good.color.rgb()))
+                            .text_color(rgb(p.primary.rgb()))
                             .child(icon_weighted(I::CheckCircle, 36., PhosphorWeight::Fill)),
                     )
                     .child(

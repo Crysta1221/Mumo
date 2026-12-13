@@ -947,7 +947,7 @@ impl SettingsView {
                                 .items_center()
                                 .gap(px(8.))
                                 .text_size(px(13.))
-                                .text_color(rgb(p.status.good.color.rgb()))
+                                .text_color(rgb(p.primary.rgb()))
                                 .line_height(px(20.))
                                 .child(icon(I::CheckCircle, 16.).flex_shrink_0().mt(px(2.)))
                                 .child(div().min_w_0().child(SharedString::from(status_text))),

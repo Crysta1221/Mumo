@@ -926,7 +926,6 @@ impl SettingsView {
                 (body, footer)
             }
             DownloadDialogPhase::Complete => {
-                let good = p.status.good.color;
                 let body = div()
                     .flex()
                     .flex_col()
@@ -935,7 +934,7 @@ impl SettingsView {
                     .items_center()
                     .justify_center()
                     .gap(px(12.))
-                    .child(div().text_color(rgb(good.rgb())).child(icon_weighted(
+                    .child(div().text_color(rgb(p.primary.rgb())).child(icon_weighted(
                         I::CheckCircle,
                         36.,
                         PhosphorWeight::Fill,
@@ -1057,7 +1056,6 @@ impl SettingsView {
         } else {
             estimated_download_size(id)
         };
-        let good = p.status.good.color;
         let row = div()
             .flex()
             .items_center()
@@ -1111,11 +1109,11 @@ impl SettingsView {
                                         .flex()
                                         .items_center()
                                         .gap(px(4.))
-                                        .text_color(rgb(good.rgb()))
+                                        .text_color(rgb(p.primary.rgb()))
                                         .when(primary_model, |badge| {
                                             badge
                                                 .rounded_full()
-                                                .bg(rgba_alpha(good, 0.15))
+                                                .bg(rgba_alpha(p.primary, 0.15))
                                                 .px(px(8.))
                                                 .py(px(2.))
                                                 .text_size(px(12.))

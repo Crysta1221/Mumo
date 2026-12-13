@@ -976,11 +976,8 @@ impl SettingsView {
                                 .px(px(9.))
                                 .py(px(2.))
                                 .rounded_full()
-                                .bg(rgba_alpha(
-                                    p.status.good.color,
-                                    p.status.good.background_alpha,
-                                ))
-                                .text_color(rgb(p.status.good.color.rgb()))
+                                .bg(rgba_alpha(p.primary, 0.15))
+                                .text_color(rgb(p.primary.rgb()))
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(ui_text!(

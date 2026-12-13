@@ -480,7 +480,7 @@ impl OnboardingView {
             let dot_bg: gpui_kit::Hsla = if active {
                 rgb(p.primary.rgb()).into()
             } else if done {
-                rgb(p.status.good.color.rgb()).into()
+                rgba_alpha(p.primary, 0.60)
             } else {
                 rgba_alpha(p.muted_foreground, 0.35)
             };
