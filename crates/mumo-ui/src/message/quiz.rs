@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use mumo_core::{
     quiz::{Quiz, QuizQuestion, QuizResponse, QuizVerdict},
-    theme::{ColorScheme, ThemePalette},
+    theme::ThemePalette,
 };
 use serde_json::Value;
 
@@ -28,7 +28,7 @@ pub(super) fn quiz_card(
     reply: &Value,
     palette: &ThemePalette,
     state: &QuizState,
-    scheme: ColorScheme,
+    message: &super::MessageState,
     cx: &App,
 ) -> AnyElement {
     let key = state.key.as_str();
@@ -305,9 +305,9 @@ pub(super) fn quiz_card(
                     .as_ref()
                     .map(|quiz| quiz.explain.clone())
                     .unwrap_or_default(),
-                false,
+                Some(message),
                 palette,
-                scheme,
+                message.scheme,
             ));
         let actions = actions.clone();
         let next_row = div().flex().justify_end().pt(px(3.)).child(

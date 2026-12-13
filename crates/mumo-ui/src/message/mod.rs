@@ -212,7 +212,7 @@ impl Render for StreamView {
                 ),
             );
         } else if !self.text.is_empty() {
-            root = root.child(markdown_view(&self.text, true, &palette, self.scheme));
+            root = root.child(markdown_view(&self.text, None, &palette, self.scheme));
         }
         root
     }
@@ -523,7 +523,7 @@ pub fn reply_message(
     let body: AnyElement = match kind {
         "answer" => markdown_view(
             reply["markdown"].as_str().unwrap_or(""),
-            false,
+            Some(state),
             palette,
             state.scheme,
         )
@@ -531,7 +531,7 @@ pub fn reply_message(
         "translation" => translation_card(&id, reply, palette, state, window, cx),
         "correction" => correction_view(reply, palette, state, window, cx),
         "quiz" => match &state.quiz {
-            Some(quiz) => quiz_card(reply, palette, quiz, state.scheme, cx),
+            Some(quiz) => quiz_card(reply, palette, quiz, state, cx),
             None => div()
                 .flex()
                 .flex_col()
@@ -549,7 +549,7 @@ pub fn reply_message(
                 )
                 .child(markdown_view(
                     reply["prompt"].as_str().unwrap_or(""),
-                    false,
+                    Some(state),
                     palette,
                     state.scheme,
                 ))

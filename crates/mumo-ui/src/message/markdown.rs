@@ -19,13 +19,31 @@ use mumo_core::{
 use std::ops::Range;
 
 use super::translation::{small_flag, status_tint};
+use super::{MessageState, speak_button};
+
+struct Examples<'a, 'state> {
+    message: Option<&'a MessageState<'state>>,
+    next: std::cell::Cell<usize>,
+}
+
+impl Examples<'_, '_> {
+    fn next_card(&self) -> usize {
+        let index = self.next.get();
+        self.next.set(index + 1);
+        index
+    }
+}
 
 pub(crate) fn markdown_view(
     text: &str,
-    streaming: bool,
+    message: Option<&MessageState>,
     palette: &ThemePalette,
     scheme: ColorScheme,
 ) -> Div {
+    let cards = Examples {
+        message,
+        next: std::cell::Cell::new(0),
+    };
     div()
         .flex()
         .flex_col()
@@ -33,10 +51,10 @@ pub(crate) fn markdown_view(
         .min_w_0()
         .text_color(rgb(palette.foreground.rgb()))
         .children(
-            parse_markdown(text, streaming)
+            parse_markdown(text, message.is_none())
                 .iter()
                 .enumerate()
-                .map(|(index, node)| block(node, palette, scheme, index)),
+                .map(|(index, node)| block(node, palette, scheme, index, &cards)),
         )
 }
 
@@ -45,9 +63,12 @@ fn block(
     palette: &ThemePalette,
     scheme: ColorScheme,
     id: usize,
+    cards: &Examples,
 ) -> AnyElement {
     match node {
-        MarkdownNode::Examples(examples) => examples_view(examples, palette, id).into_any_element(),
+        MarkdownNode::Examples(examples) => {
+            examples_view(examples, palette, cards).into_any_element()
+        }
         MarkdownNode::Rule => div()
             .w_full()
             .h(px(1.))
@@ -64,7 +85,9 @@ fn block(
                 .child(inline(children, palette, scheme, id))
                 .into_any_element(),
             Container::Paragraph => inline(children, palette, scheme, id),
-            Container::Quote(alert) => quote(*alert, children, palette, scheme).into_any_element(),
+            Container::Quote(alert) => {
+                quote(*alert, children, palette, scheme, cards).into_any_element()
+            }
             Container::List(start) => div()
                 .flex()
                 .flex_col()
@@ -87,6 +110,7 @@ fn block(
                             palette,
                             scheme,
                             id * 31 + i,
+                            cards,
                         )))
                 }))
                 .into_any_element(),
@@ -101,7 +125,7 @@ fn block(
                     children
                         .iter()
                         .enumerate()
-                        .map(|(i, node)| block(node, palette, scheme, id * 31 + i)),
+                        .map(|(i, node)| block(node, palette, scheme, id * 31 + i, cards)),
                 )
                 .into_any_element(),
             Container::TableHead | Container::TableRow => div()
@@ -124,7 +148,7 @@ fn block(
                             cell.border_r_1()
                                 .border_color(rgba_alpha(palette.foreground, 0.10))
                         })
-                        .child(block(node, palette, scheme, id * 31 + i))
+                        .child(block(node, palette, scheme, id * 31 + i, cards))
                 }))
                 .into_any_element(),
             Container::ListItem | Container::Other => div()
@@ -139,7 +163,7 @@ fn block(
                             if is_inline(&group[0]) {
                                 inline(group, palette, scheme, id * 31 + i)
                             } else {
-                                block(&group[0], palette, scheme, id * 31 + i)
+                                block(&group[0], palette, scheme, id * 31 + i, cards)
                             }
                         }),
                 )
@@ -170,6 +194,7 @@ fn quote(
     nodes: &[MarkdownNode],
     palette: &ThemePalette,
     scheme: ColorScheme,
+    cards: &Examples,
 ) -> Div {
     let Some(kind) = alert else {
         return div()
@@ -198,7 +223,7 @@ fn quote(
                         nodes
                             .iter()
                             .enumerate()
-                            .map(|(i, node)| block(node, palette, scheme, i)),
+                            .map(|(i, node)| block(node, palette, scheme, i, cards)),
                     ),
             );
     };
@@ -253,11 +278,29 @@ fn quote(
             nodes
                 .iter()
                 .enumerate()
-                .map(|(i, node)| block(node, palette, scheme, i)),
+                .map(|(i, node)| block(node, palette, scheme, i, cards)),
         )
 }
 
-fn examples_view(examples: &[Example], palette: &ThemePalette, id: usize) -> Div {
+fn example_slot(message: &str, card: usize, row: usize) -> String {
+    format!("{message}-example-{card}-{row}")
+}
+
+fn examples_view(examples: &[Example], palette: &ThemePalette, cards: &Examples) -> Div {
+    let id = cards.next_card();
+    let speech = |row: usize, example: &Example| {
+        let state = cards.message?;
+        let language = example.language?;
+        let slot = example_slot(state.id, id, row);
+        Some(speak_button(
+            SharedString::from(format!("{slot}-speak")),
+            slot,
+            example.text.clone(),
+            language.code.to_owned(),
+            palette,
+            state,
+        ))
+    };
     let Some((main, rest)) = examples.split_first() else {
         return div();
     };
@@ -299,6 +342,7 @@ fn examples_view(examples: &[Example], palette: &ThemePalette, id: usize) -> Div
                 .px(px(12.))
                 .pb(px(10.))
                 .text_color(rgb(palette.muted_foreground.rgb()))
+                .children(speech(0, main))
                 .child(with_tooltip(
                     mumo_icon_button(
                         ("copy-example", id),
@@ -338,6 +382,7 @@ fn examples_view(examples: &[Example], palette: &ThemePalette, id: usize) -> Div
                     ("example-sub", id * 17 + i),
                     example.text.clone(),
                 )))
+                .children(speech(i + 1, example))
         }));
 
     let mut card = result_card(palette, body);
@@ -501,6 +546,27 @@ fn inline(
 mod tests {
     use super::*;
     use mumo_core::theme::space_palette;
+
+    #[test]
+    fn example_playback_is_independent_for_each_language_card_and_message() {
+        let nodes = parse_markdown(
+            "```en\nPlease refer to the attached document.\n```\n```ja\nTranslation\n```",
+            false,
+        );
+        let MarkdownNode::Examples(rows) = &nodes[0] else {
+            panic!()
+        };
+        assert_eq!(rows[0].language.unwrap().code, "en");
+        assert_eq!(rows[1].language.unwrap().code, "ja");
+        let cards = Examples {
+            message: None,
+            next: std::cell::Cell::new(0),
+        };
+        let slot = example_slot("a", cards.next_card(), 0);
+        assert_ne!(slot, example_slot("a", 0, 1));
+        assert_ne!(slot, example_slot("a", cards.next_card(), 0));
+        assert_ne!(slot, example_slot("b", 0, 0));
+    }
 
     #[test]
     fn inline_code_keeps_byte_ranges_and_nested_links() {
