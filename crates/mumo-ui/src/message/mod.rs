@@ -821,8 +821,12 @@ pub(crate) fn error_card(palette: &ThemePalette, body: impl IntoElement) -> AnyE
         div()
             .w_full()
             .min_w_0()
+            .rounded(px(18.))
+            .border_1()
+            .border_color(rgba_alpha(palette.destructive, 0.40))
+            .bg(rgba_alpha(palette.destructive, 0.10))
             .p(px(16.))
-            .text_color(rgb(palette.secondary_foreground.rgb()))
+            .text_color(rgb(palette.destructive.rgb()))
             .child(body),
     )
     .into_any_element()
