@@ -214,16 +214,20 @@ impl Render for Workspace {
                 if error.position.is_some_and(|pos| pos < first) {
                     continue;
                 }
-                elements.push(
+                elements.push(crate::message::error_card(
+                    &palette,
                     div()
                         .flex()
                         .items_start()
                         .gap(px(8.))
-                        .text_color(rgb(palette.destructive.rgb()))
-                        .child(icon(I::WarningCircle, 16.))
-                        .child(div().flex_1().min_w_0().child(error.message.clone()))
-                        .into_any_element(),
-                );
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(rgb(palette.destructive.rgb()))
+                                .child(icon(I::WarningCircle, 16.)),
+                        )
+                        .child(div().flex_1().min_w_0().child(error.message.clone())),
+                ));
             }
         };
         for (index, message) in messages.iter().enumerate().skip(first) {

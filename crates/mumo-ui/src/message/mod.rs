@@ -815,6 +815,19 @@ fn error_detail<'a>(reply: &'a Value, fallback: &'a str) -> &'a str {
         .unwrap_or(fallback)
 }
 
+pub(crate) fn error_card(palette: &ThemePalette, body: impl IntoElement) -> AnyElement {
+    crate::components::result_card(
+        palette,
+        div()
+            .w_full()
+            .min_w_0()
+            .p(px(16.))
+            .text_color(rgb(palette.secondary_foreground.rgb()))
+            .child(body),
+    )
+    .into_any_element()
+}
+
 fn error_reply_card(
     id: &str,
     reply: &Value,
@@ -825,11 +838,11 @@ fn error_reply_card(
     let retry_action = state.actions.clone();
     let providers_action = state.actions.clone();
 
-    div()
+    let body = div()
         .flex()
         .flex_col()
         .items_start()
-        .gap(px(8.))
+        .gap(px(12.))
         .w_full()
         .child(
             div()
@@ -872,8 +885,8 @@ fn error_reply_card(
                         )
                     }),
             )
-        })
-        .into_any_element()
+        });
+    error_card(palette, body)
 }
 
 #[cfg(test)]
