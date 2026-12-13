@@ -66,10 +66,11 @@ pub async fn tts_list_voices(connection: Connection) -> Result<Vec<Voice>, Strin
     }
     #[cfg(windows)]
     {
+        if connection.kind == Engine::System {
+            return os_windows::voices().await;
+        }
         tokio::task::spawn_blocking(move || {
-            if connection.kind == Engine::System {
-                os_windows::voices()
-            } else if connection.kind.family() == Family::Com {
+            if connection.kind.family() == Family::Com {
                 com::list_voices(&connection)
             } else {
                 editors::list_voices(&connection)

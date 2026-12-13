@@ -36,17 +36,16 @@ pub(super) async fn speak(
     #[cfg(windows)]
     {
         let audio = if request.connection.kind == Engine::System {
-            let text = request.text.clone();
-            let voice = request.voice_id.clone();
-            let language = request.language.clone();
-            let rate = request.rate;
-            let synthesis = tokio::task::spawn_blocking(move || {
-                os_windows::synthesize(&text, &voice, &language, rate)
-            });
+            let synthesis = os_windows::synthesize(
+                request.text.clone(),
+                request.voice_id.clone(),
+                request.language.clone(),
+                request.rate,
+            );
             tokio::select! {
                 biased;
                 _ = job.cancellation() => return Ok(()),
-                result = synthesis => Some((result.map_err(|_| "音声合成が中断されました。")??, 1.0)),
+                result = synthesis => Some((result?, 1.0)),
             }
         } else if request.connection.kind.family() == Family::Http {
             let key = if request.connection.kind == Engine::Gemini

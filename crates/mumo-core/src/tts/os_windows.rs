@@ -24,6 +24,24 @@ impl Drop for Apartment {
     }
 }
 
+// Audio output can leave pooled threads in an STA. WinRT speech needs an MTA.
+async fn run_mta<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("mumo-windows-speech".into())
+        .spawn(move || {
+            let result = Apartment::enter()
+                .map_err(|e| e.to_string())
+                .and_then(|_apartment| work());
+            let _ = tx.send(result);
+        })
+        .map_err(|e| format!("Windows の読み上げを開始できませんでした: {e}"))?;
+    rx.await
+        .map_err(|_| "Windows の読み上げが中断されました。")?
+}
+
 fn installed() -> WinResult<Vec<(VoiceInformation, Voice)>> {
     let mut voices = Vec::new();
     let collection = SpeechSynthesizer::AllVoices()?;
@@ -39,11 +57,13 @@ fn installed() -> WinResult<Vec<(VoiceInformation, Voice)>> {
     Ok(voices)
 }
 
-pub(super) fn voices() -> Result<Vec<Voice>, String> {
-    let _apartment = Apartment::enter().map_err(|e| e.to_string())?;
-    installed()
-        .map(|voices| voices.into_iter().map(|(_, voice)| voice).collect())
-        .map_err(|e| format!("Windows の音声一覧を取得できませんでした: {e}"))
+pub(super) async fn voices() -> Result<Vec<Voice>, String> {
+    run_mta(|| {
+        installed()
+            .map(|voices| voices.into_iter().map(|(_, voice)| voice).collect())
+            .map_err(|e| format!("Windows の音声一覧を取得できませんでした: {e}"))
+    })
+    .await
 }
 
 fn rank_language(requested: &str, candidate: &str) -> Option<u8> {
@@ -75,13 +95,21 @@ fn rank_language(requested: &str, candidate: &str) -> Option<u8> {
     Some(1)
 }
 
-pub(super) fn synthesize(
+pub(super) async fn synthesize(
+    text: String,
+    saved: String,
+    language: String,
+    rate: f32,
+) -> Result<Vec<u8>, String> {
+    run_mta(move || synthesize_on_mta(&text, &saved, &language, rate)).await
+}
+
+fn synthesize_on_mta(
     text: &str,
     saved: &str,
     language: &str,
     rate: f32,
 ) -> Result<Vec<u8>, String> {
-    let _apartment = Apartment::enter().map_err(|e| e.to_string())?;
     let result = (|| -> WinResult<Vec<u8>> {
         let synth = SpeechSynthesizer::new()?;
         let voices = installed()?;
@@ -143,20 +171,37 @@ mod tests {
         assert_eq!(rank_language("ja", "en-US"), None);
     }
 
-    #[test]
-    #[ignore = "requires an installed Windows speech voice"]
-    fn installed_windows_voice_returns_wav_audio() {
-        let voices = voices().unwrap();
-        let voice = voices.first().expect("installed voice");
-        let audio = synthesize(
-            "Mumo",
-            &voice.id,
-            voice.language.as_deref().unwrap_or(""),
-            1.0,
-        )
+    #[tokio::test]
+    async fn speech_uses_an_mta_even_when_the_caller_is_sta() {
+        use windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED;
+
+        unsafe { RoInitialize(RO_INIT_SINGLETHREADED).unwrap() };
+        let _sta = Apartment;
+        run_mta(|| {
+            let _mta = Apartment::enter().map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
         .unwrap();
-        assert!(audio.len() > 44);
-        assert_eq!(&audio[..4], b"RIFF");
-        assert_eq!(&audio[8..12], b"WAVE");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires installed Windows speech voices"]
+    async fn installed_windows_voice_returns_wav_audio() {
+        let voices = voices().await.unwrap();
+        assert!(!voices.is_empty());
+        for (index, voice) in voices.into_iter().enumerate() {
+            let language = voice.language.unwrap_or_default();
+            if index != 0 && !language.starts_with("ja") && !language.starts_with("en") {
+                continue;
+            }
+            println!("Synthesizing {language}");
+            let audio = synthesize("Mumo".into(), voice.id, language, 1.0)
+                .await
+                .unwrap();
+            assert!(audio.len() > 44);
+            assert_eq!(&audio[..4], b"RIFF");
+            assert_eq!(&audio[8..12], b"WAVE");
+        }
     }
 }
