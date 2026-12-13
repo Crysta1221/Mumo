@@ -127,6 +127,15 @@ impl SavedTtsConnection {
     }
 
     pub(crate) fn from_provider(id: &str, provider: &ProviderFile) -> Option<Self> {
+        // TTS always sends the provider key and text to Google's Interactions API.
+        let official = crate::settings::PRIMARY_PRESETS
+            .iter()
+            .find(|preset| preset.preset_id == "gemini")?
+            .default_url;
+        let base = provider.base_url.trim().trim_end_matches('/');
+        if !base.is_empty() && base != official && Some(base) != official.strip_suffix("/v1beta") {
+            return None;
+        }
         let mut conn = Self::gemini_provider(id, &provider.name);
         let mut advertised = false;
         for (model, metadata) in provider
@@ -143,11 +152,6 @@ impl SavedTtsConnection {
             }
             advertised = true;
             if metadata["lifecycle"] == "retired"
-                || provider
-                    .extra
-                    .get("disabledModelIds")
-                    .and_then(Value::as_array)
-                    .is_some_and(|ids| ids.iter().any(|value| value == id))
                 || conn.gemini_models.iter().any(|(known, _)| known == id)
             {
                 continue;
@@ -160,6 +164,14 @@ impl SavedTtsConnection {
         }
         if !advertised {
             conn.add_catalog_models();
+        }
+        if let Some(disabled) = provider
+            .extra
+            .get("disabledModelIds")
+            .and_then(Value::as_array)
+        {
+            conn.gemini_models
+                .retain(|(id, _)| !disabled.iter().any(|value| value == id.as_str()));
         }
         conn.gemini_models
             .sort_by_key(|(id, _)| id != mumo_core::tts::DEFAULT_GEMINI_MODEL);
@@ -901,6 +913,34 @@ fn gemini_voices_are_available_before_fetching() {
     }
     manual.kind = "voicevox".into();
     assert!(manual.built_in_voices().is_none());
+}
+
+#[test]
+fn gemini_catalog_respects_disabled_models_and_custom_endpoints() {
+    let mut provider = ProviderFile::new(
+        "p".into(),
+        "Gemini".into(),
+        "gemini".into(),
+        "https://generativelanguage.googleapis.com/v1beta/".into(),
+    );
+    provider.extra.insert(
+        "disabledModelIds".into(),
+        json!([mumo_core::tts::DEFAULT_GEMINI_MODEL]),
+    );
+    let conn = SavedTtsConnection::from_provider("p", &provider).unwrap();
+    assert!(
+        conn.gemini_models
+            .iter()
+            .all(|(id, _)| id != mumo_core::tts::DEFAULT_GEMINI_MODEL)
+    );
+    provider.base_url = "https://example.com/v1beta".into();
+    assert!(SavedTtsConnection::from_provider("p", &provider).is_none());
+    provider.base_url.clear();
+    provider.extra.insert(
+        "disabledModelIds".into(),
+        json!(mumo_core::byok::models::gemini_speech_models().collect::<Vec<_>>()),
+    );
+    assert!(SavedTtsConnection::from_provider("p", &provider).is_none());
 }
 
 #[test]

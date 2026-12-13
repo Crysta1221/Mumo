@@ -92,13 +92,24 @@ pub(super) async fn list_models(
     headers: &HeaderMap,
     query: &[(String, String)],
 ) -> Result<Vec<RawModelItem>, String> {
-    Ok({
-        let url = format!("{base_url}/models");
-        let val = send_get_json(client, &url, headers, query)
+    let url = format!("{base_url}/models");
+    let mut params = query.to_vec();
+    let mut seen = std::collections::HashSet::new();
+    let mut items = Vec::new();
+    loop {
+        let val = send_get_json(client, &url, headers, &params)
             .await
             .map_err(|(_, msg)| msg)?;
-        parse_gemini_models(&val)?
-    })
+        items.extend(parse_gemini_models(&val)?);
+        let Some(token) = val["nextPageToken"].as_str().filter(|t| !t.is_empty()) else {
+            return Ok(items);
+        };
+        if !seen.insert(token.to_owned()) || seen.len() > 100 {
+            return Err("Invalid Gemini model pagination".into());
+        }
+        params.truncate(query.len());
+        params.push(("pageToken".into(), token.to_owned()));
+    }
 }
 
 pub(in crate::byok) fn parse_gemini_models(val: &Value) -> Result<Vec<RawModelItem>, String> {
@@ -131,6 +142,33 @@ pub(in crate::byok) fn parse_gemini_models(val: &Value) -> Result<Vec<RawModelIt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn finds_tts_on_later_pages_and_preserves_query() {
+        use crate::test_http::{Response, serve};
+
+        let (base, server) = serve(vec![
+            Response::json("200 OK", json!({
+                "models": [{"name": "models/chat"}], "nextPageToken": "second"
+            })),
+            Response::json("200 OK", json!({
+                "models": [{"name": "models/gemini-test-tts"}]
+            })),
+        ])
+        .await;
+        let models = list_models(
+            &Client::new(),
+            &base,
+            &HeaderMap::new(),
+            &[("key".into(), "test".into())],
+        )
+        .await
+        .unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[1].id, "gemini-test-tts");
+        let requests = server.await.unwrap();
+        assert!(requests[1].head.contains("key=test&pageToken=second"));
+    }
 
     #[test]
     fn parses_gemini_models_and_strips_prefix() {

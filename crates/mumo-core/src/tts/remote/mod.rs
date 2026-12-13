@@ -360,6 +360,25 @@ mod tests {
     }
 
     #[test]
+    fn gemini_request_uses_the_selected_model_voice_and_text_without_storage() {
+        let mut req = request(connection(Engine::Gemini, None), "Kore");
+        assert_eq!(
+            gemini_request(&req)["model"],
+            crate::tts::DEFAULT_GEMINI_MODEL
+        );
+        req.connection.model = Some("gemini-3.8-flash-lite-tts".into());
+        let body = gemini_request(&req);
+        assert_eq!(body["model"], "gemini-3.8-flash-lite-tts");
+        assert_eq!(body["input"][0]["content"][0]["text"], req.text);
+        assert_eq!(
+            body["generation_config"]["speech_config"][0]["voice"],
+            "Kore"
+        );
+        assert_eq!(body["response_format"]["mime_type"], "audio/wav");
+        assert_eq!(body["store"], false);
+    }
+
+    #[test]
     fn extracts_last_audio_block_from_gemini_model_output() {
         let payload = json!({"steps": [
             {"type": "user_input", "content": [{"type": "audio", "data": "wrong"}]},
