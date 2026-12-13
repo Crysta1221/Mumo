@@ -490,11 +490,6 @@ pub(crate) fn render_chatgpt_usage_banner(
     p: &ThemePalette,
     on_open_error: impl Fn(String, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let text_color = if limit_reached {
-        rgb(p.foreground.rgb())
-    } else {
-        rgb(p.muted_foreground.rgb())
-    };
     let message = if limit_reached {
         ui_text!("settings.providers.oauth.limit_reached_guidance")
     } else {
@@ -523,7 +518,7 @@ pub(crate) fn render_chatgpt_usage_banner(
                         .min_w_0()
                         .text_size(px(12.))
                         .line_height(px(17.))
-                        .text_color(text_color)
+                        .text_color(rgb(p.foreground.rgb()))
                         .child(message),
                 ),
         )

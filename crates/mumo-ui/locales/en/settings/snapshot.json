@@ -45,7 +45,6 @@
   "snapshot_page.region_translation_display": "Select a region on screen to recognize, translate, and overlay text in place",
   "snapshot_page.snapshot_enabled": "Enable Snapshot",
   "snapshot_page.source_translation": "Toggle source / translation",
-  "snapshot_page.inpaint_optional": "Screen translation also works with this off.",
   "snapshot_page.readiness_missing_ocr": "Download the base text recognition model.",
   "snapshot_page.readiness_missing_model": "Choose a model for screen translation.",
   "snapshot_page.readiness_missing_both": "Choose a translation model and download the base text recognition model.",

@@ -455,11 +455,7 @@ impl SettingsView {
                     )
                     .child(parts::row_copy(
                         ui_text!("settings.snapshot.snapshot_page.inpaint_enabled"),
-                        Some(&format!(
-                            "{} {}",
-                            ui_text!("settings.snapshot.snapshot_page.inpaint_desc"),
-                            ui_text!("settings.snapshot.snapshot_page.inpaint_optional")
-                        )),
+                        Some(ui_text!("settings.snapshot.snapshot_page.inpaint_desc")),
                         &p,
                     ))
                     .child(

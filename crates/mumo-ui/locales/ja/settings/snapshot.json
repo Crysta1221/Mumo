@@ -45,7 +45,6 @@
   "snapshot_page.region_translation_display": "画面上の範囲を選んで、その場で文字を認識・翻訳して重ねて表示します",
   "snapshot_page.snapshot_enabled": "スナップショットを有効にする",
   "snapshot_page.source_translation": "原文と訳文の切り替え",
-  "snapshot_page.inpaint_optional": "オフでも画面翻訳は使えます。",
   "snapshot_page.readiness_missing_ocr": "文字認識の基本モデルをダウンロードしてください。",
   "snapshot_page.readiness_missing_model": "画面翻訳に使うモデルを選んでください。",
   "snapshot_page.readiness_missing_both": "翻訳モデルを選び、文字認識の基本モデルをダウンロードしてください。",
