@@ -28,7 +28,7 @@ use engine::Family;
 pub use engine::{Engine, EngineInfo};
 use keys::read_key;
 use playback::speak;
-pub use types::{Connection, PlaybackEvent, Request, Voice};
+pub use types::{Connection, PlaybackEvent, Request, Voice, voice_language_rank};
 use validate::{validate_id, validate_request};
 
 /// Every speech engine and what the settings screens need to know about it.

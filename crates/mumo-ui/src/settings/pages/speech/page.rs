@@ -5,17 +5,28 @@ fn preset_added(preset: &SpeechPreset, connections: &[SavedTtsConnection]) -> bo
         if conn.kind != preset.kind {
             return false;
         }
+        if let Some(id) = &conn.preset_id {
+            return id == preset.id();
+        }
+        // Older connections only stored the editable name and address.
         if conn.name == preset.name {
             return true;
         }
-        match &preset.url {
-            Some(url) => conn
-                .url
-                .as_deref()
-                .is_some_and(|saved| saved.trim_end_matches('/') == url.trim_end_matches('/')),
-            None if preset.kind == "speech_api" => false,
-            None => true,
+        let saved = conn
+            .url
+            .as_deref()
+            .unwrap_or_default()
+            .trim_end_matches('/');
+        if preset.kind == "speech_api" {
+            let irodori = conn.model.as_deref() == Some("irodori-tts")
+                || saved == "http://127.0.0.1:8088/v1"
+                || conn.name == "Irodori TTS";
+            return irodori == (preset.model.as_deref() == Some("irodori-tts"));
         }
+        preset
+            .url
+            .as_ref()
+            .is_none_or(|url| saved == url.trim_end_matches('/'))
     })
 }
 
@@ -369,15 +380,9 @@ impl SettingsView {
                     .map(|input| input.read(cx).value().trim().to_owned())
                     .unwrap_or_default()
             };
-            let has_usable_route = match active_conn {
-                Some(_) => {
-                    !engine_controls
-                        && route
-                            .and_then(|r| r.voice_id.as_deref())
-                            .is_some_and(|v| !v.trim().is_empty())
-                        || engine_controls
-                }
-                None => os_availability == VoiceAvailability::Available,
+            let has_usable_route = match (active_conn, route) {
+                (Some(conn), Some(route)) => ctrl_read.route_available(conn, route, code),
+                _ => os_availability == VoiceAvailability::Available,
             };
             let can_test = busy || (!test_text.trim().is_empty() && has_usable_route);
             let code_play = code.clone();
@@ -612,6 +617,8 @@ impl SettingsView {
                         ("speech-test-tip", index),
                         if busy {
                             ui_text!("settings.speech.speech_page.label_4")
+                        } else if !has_usable_route {
+                            ui_text!("settings.speech.speech_page.voice_none_for_lang")
                         } else {
                             ui_text!("settings.speech.speech_page.label_5")
                         },
@@ -786,5 +793,26 @@ mod tests {
         assert!(preset_added(&preset, std::slice::from_ref(&conn)));
         preset.url = Some("http://127.0.0.1:50121".into());
         assert!(!preset_added(&preset, &[conn]));
+    }
+
+    #[test]
+    fn renamed_preset_stays_hidden_after_reload() {
+        let preset = SpeechPreset {
+            name: "OpenAI".into(),
+            kind: "speech_api".into(),
+            url: Some("https://api.openai.com/v1".into()),
+            model: None,
+        };
+        let mut conn = SavedTtsConnection::from_json(&serde_json::json!({
+            "id":"x","name":"Custom","kind":"speech_api","url":"https://api.openai.com/v1/"
+        }))
+        .unwrap();
+        assert!(preset_added(&preset, std::slice::from_ref(&conn)));
+        conn.preset_id = Some(preset.id().into());
+        conn.url = Some("https://example.com/v1".into());
+        assert!(preset_added(
+            &preset,
+            &[SavedTtsConnection::from_json(&conn.to_json()).unwrap()]
+        ));
     }
 }

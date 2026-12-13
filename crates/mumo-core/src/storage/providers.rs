@@ -167,6 +167,24 @@ impl ProviderStore {
         atomic::ignore_missing(fs::remove_file(self.path(id)?))
     }
 
+    /// Keep the provider available for retry if credential cleanup fails.
+    pub fn delete_with_cleanup(
+        &self,
+        id: &str,
+        cleanup: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let _guard = PROVIDER_WRITES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let file = self.load(id)?;
+        fs::remove_file(self.path(id)?)?;
+        if let Err(error) = cleanup() {
+            self.save_locked(&file)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     fn path(&self, id: &str) -> io::Result<PathBuf> {
         if !valid_id(id) {
             return Err(io::Error::new(
@@ -199,6 +217,32 @@ fn valid_id(id: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn failed_cleanup_restores_the_provider_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProviderStore::new(&AppPaths::new(dir.path(), dir.path()));
+        let provider = ProviderFile::new(
+            "demo".into(),
+            "Example".into(),
+            "gemini".into(),
+            String::new(),
+        );
+        store.save(&provider).unwrap();
+        assert!(
+            store
+                .delete_with_cleanup("demo", || Err(io::Error::other("keyring unavailable")))
+                .is_err()
+        );
+        assert_eq!(store.load("demo").unwrap(), provider);
+        store.delete_with_cleanup("demo", || Ok(())).unwrap();
+        assert!(store.list_ids().unwrap().is_empty());
+        assert!(
+            store
+                .delete_with_cleanup("demo", || panic!("must not touch credentials"))
+                .is_err()
+        );
+    }
 
     #[test]
     fn editor_rejects_duplicate_names_without_overwriting_providers() {

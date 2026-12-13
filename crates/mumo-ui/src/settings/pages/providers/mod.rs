@@ -909,9 +909,18 @@ impl SettingsView {
                     ed.set_busy(false, cx);
                 }
                 let store = ProviderStore::new(&paths);
-                let Ok(mut current) = store.load(&id) else {
-                    cx.notify();
-                    return;
+                let mut current = match store.load(&id) {
+                    Ok(file) => file,
+                    Err(err) => {
+                        this.error(
+                            ui_fmt!(
+                                "settings.providers.save_provider_editor.save_error",
+                                err = err
+                            ),
+                            cx,
+                        );
+                        return;
+                    }
                 };
                 match res {
                     Ok(fetched) => {
@@ -985,9 +994,17 @@ impl SettingsView {
                         current
                             .extra
                             .insert("lastConnectionStatus".into(), json!("failed"));
-                        if store.save(&current).is_ok() {
-                            this.sync_provider_editor(current);
+                        if let Err(save_error) = store.save(&current) {
+                            this.error(
+                                ui_fmt!(
+                                    "settings.providers.save_provider_editor.save_error",
+                                    err = save_error
+                                ),
+                                cx,
+                            );
+                            return;
                         }
+                        this.sync_provider_editor(current);
                         if let Some(ed) = &mut this.providers.editor
                             && ed.editing_id.as_deref() == Some(id.as_str())
                         {
@@ -1044,7 +1061,9 @@ impl SettingsView {
                 if let Err(err) = result {
                     this.error(format_byok_error(&err), cx);
                 } else {
-                    this.providers.has_key.insert(id, false);
+                    this.providers.has_key.insert(id.clone(), false);
+                    this.invalidate_provider_speech(&id, cx);
+                    cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
                     this.status(
                         ui_text!("settings.providers.delete_provider_key.api_key_delete_done"),
                         cx,
@@ -1056,45 +1075,98 @@ impl SettingsView {
         .detach();
     }
 
+    fn invalidate_provider_speech(&self, id: &str, cx: &mut Context<Self>) {
+        if let Some(speech) = &self.speech {
+            speech.update(cx, |ctrl, cx| {
+                ctrl.gemini_providers
+                    .retain(|conn| conn.gemini_provider_id.as_deref() != Some(id));
+                cx.notify();
+            });
+        }
+    }
+
     pub(in crate::settings) fn delete_provider(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self
-            .providers
-            .editor
-            .as_ref()
-            .and_then(|ed| ed.editing_id.clone())
-        else {
+        let Some(editor) = self.providers.editor.as_mut().filter(|ed| !ed.busy) else {
             return;
         };
-        let store = ProviderStore::new(&self.paths);
-        let name = store.load(&id).map_or_else(|_| id.clone(), |p| p.name);
-        let _ = store.delete(&id);
-        let del_key_id = id.clone();
-        self.runtime.spawn_blocking(move || {
-            let _ = byok_store_api_key(&del_key_id, None);
-            let _ = delete_oauth_credentials(&del_key_id);
-        });
-        let rem_id = id.clone();
-        self.change(
-            SettingsChange::Providers,
-            move |settings| {
-                let mut ids = str_array(settings.extra.get("providerIds"));
-                ids.retain(|entry| entry != &rem_id);
-                settings.extra.insert("providerIds".into(), json!(ids));
-            },
-            cx,
-        );
-        self.providers.has_key.remove(&id);
-        self.providers.oauth_connected.remove(&id);
-        self.providers.oauth_reauth.remove(&id);
-        self.providers.editor = None;
-        self.status(
-            ui_fmt!(
-                "settings.providers.delete_provider.delete_done",
-                name = name
-            ),
-            cx,
-        );
+        let Some(id) = editor.editing_id.clone() else {
+            return;
+        };
+        let name = editor.name_input.read(cx).value().to_string();
+        let field = editor.key_input.clone();
+        editor.set_busy(true, cx);
         cx.notify();
+        let store = ProviderStore::new(&self.paths);
+        let settings = self.store.clone();
+        let target = id.clone();
+        let task = self.runtime.spawn_blocking(move || {
+            store.delete_with_cleanup(&target, || {
+                settings.patch_with_cleanup(
+                    |settings| {
+                        if let Some(ids) = settings
+                            .extra
+                            .get_mut("providerIds")
+                            .and_then(Value::as_array_mut)
+                        {
+                            ids.retain(|entry| entry.as_str() != Some(&target));
+                        }
+                        if let Some(routes) = settings
+                            .extra
+                            .get_mut("ttsRoutes")
+                            .and_then(Value::as_object_mut)
+                        {
+                            let connection = format!("byok-{target}");
+                            routes.retain(|_, route| route["connectionId"] != connection);
+                        }
+                    },
+                    || {
+                        byok_store_api_key(&target, None).map_err(std::io::Error::other)?;
+                        delete_oauth_credentials(&target).map_err(std::io::Error::other)?;
+                        Ok(())
+                    },
+                )
+            })
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task
+                .await
+                .unwrap_or_else(|err| Err(std::io::Error::other(err)));
+            let _ = weak.update(cx, |this, cx| {
+                let same_editor = this
+                    .providers
+                    .editor
+                    .as_ref()
+                    .is_some_and(|ed| ed.key_input == field);
+                this.invalidate_provider_speech(&id, cx);
+                cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
+                if let Err(err) = result {
+                    if let Some(ed) = this.providers.editor.as_mut().filter(|_| same_editor) {
+                        ed.set_busy(false, cx);
+                        ed.confirm_delete_provider = false;
+                    }
+                    this.refresh_key_presence(cx);
+                    this.error(
+                        ui_fmt!("settings.providers.delete_provider.failed", err = err),
+                        cx,
+                    );
+                    return;
+                }
+                this.providers.has_key.remove(&id);
+                this.providers.oauth_connected.remove(&id);
+                this.providers.oauth_reauth.remove(&id);
+                if same_editor {
+                    this.providers.editor = None;
+                }
+                this.status(
+                    ui_fmt!(
+                        "settings.providers.delete_provider.delete_done",
+                        name = name
+                    ),
+                    cx,
+                );
+            });
+        })
+        .detach();
     }
 
     fn sync_provider_editor(&mut self, file: ProviderFile) {

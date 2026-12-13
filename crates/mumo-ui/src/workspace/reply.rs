@@ -4,7 +4,7 @@ use crate::{
     document::{DocumentEvent, DocumentView},
     message::{CardAction, CardActionHandler, MessageState, QuizState},
     settings::SettingsSection,
-    speech_controller::SpeechPlaybackState,
+    speech_controller::{SpeechControls, speech_language_code},
     turn_config::{self},
 };
 use gpui_kit::{
@@ -68,7 +68,7 @@ impl Workspace {
         &self,
         message: &ChatMessage,
         [previous, next]: [Option<&ChatMessage>; 2],
-        active_speech: Option<&(String, SpeechPlaybackState)>,
+        speech: &SpeechControls,
         entity: gpui_kit::WeakEntity<Self>,
         window: &mut Window,
         cx: &mut App,
@@ -97,11 +97,6 @@ impl Workspace {
                 });
                 let diff_lookup =
                     |card_index: usize| self.diff_shown.get(&(id.clone(), card_index)).copied();
-                let speech_lookup = |slot_id: &str| {
-                    active_speech
-                        .filter(|(active_id, _)| active_id == slot_id)
-                        .map(|(_, st)| st)
-                };
                 let style_marks = collect_style_marks(&self.settings);
                 let style_mark_lookup = |name: &str| style_marks.get(name).map(String::as_str);
                 let learn_target = turn_config::pair(&self.settings, Mode::Learn).1;
@@ -148,7 +143,7 @@ impl Workspace {
                     id,
                     scheme: self.scheme,
                     diff_shown: &diff_lookup,
-                    speech_status: &speech_lookup,
+                    speech,
                     style_mark: &style_mark_lookup,
                     learn_target,
                     back_open: self.back_open.contains(id.as_str()),
@@ -228,7 +223,9 @@ impl Workspace {
                 text,
                 language,
             } => {
-                let lang_code = find_language(&language).map_or("", |l| l.code);
+                let Some(lang_code) = speech_language_code(&language) else {
+                    return;
+                };
                 let settings = self.settings.clone();
                 self.speech.update(cx, |s, cx| {
                     s.toggle_speak(slot_id, text, lang_code, &settings, cx);

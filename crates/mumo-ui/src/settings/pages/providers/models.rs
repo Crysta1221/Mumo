@@ -152,6 +152,44 @@ fn visible_model_rows(view_top: Pixels, view_bottom: Pixels, count: usize) -> Ra
 }
 
 impl SettingsView {
+    fn edit_provider_models(
+        &mut self,
+        id: &str,
+        edit: impl FnOnce(&mut ProviderFile) -> Result<(), &'static str>,
+        cx: &mut Context<Self>,
+    ) -> Option<ProviderFile> {
+        let store = ProviderStore::new(&self.paths);
+        let mut file = match store.load(id) {
+            Ok(file) => file,
+            Err(err) => {
+                self.error(
+                    ui_fmt!(
+                        "settings.providers.save_provider_editor.save_error",
+                        err = err
+                    ),
+                    cx,
+                );
+                return None;
+            }
+        };
+        if let Err(message) = edit(&mut file) {
+            self.error(message, cx);
+            return None;
+        }
+        if let Err(err) = store.save(&file) {
+            self.error(
+                ui_fmt!(
+                    "settings.providers.save_provider_editor.save_error",
+                    err = err
+                ),
+                cx,
+            );
+            return None;
+        }
+        cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
+        Some(file)
+    }
+
     pub(in crate::settings) fn submit_manual_model(&mut self, cx: &mut Context<Self>) {
         let Some((id, model_id)) = self.providers.editor.as_ref().and_then(|ed| {
             let pid = ed.editing_id.clone()?;
@@ -160,23 +198,21 @@ impl SettingsView {
         }) else {
             return;
         };
-        let store = ProviderStore::new(&self.paths);
-        if let Ok(mut file) = store.load(&id)
-            && !file
-                .models
-                .iter()
-                .any(|m| m["id"].as_str() == Some(&model_id))
-        {
-            file.models.push(json!({
-                "id": model_id,
-                "name": model_id,
-                "manual": true,
-            }));
-            if store.save(&file).is_ok() {
-                self.sync_provider_editor(file);
-            }
-            cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
-        }
+        let Some(file) = self.edit_provider_models(
+            &id,
+            |file| {
+                if file.models.iter().any(|model| model["id"] == model_id) {
+                    return Err(ui_text!("settings.providers.manual_model.duplicate"));
+                }
+                file.models
+                    .push(json!({"id": model_id, "name": model_id, "manual": true}));
+                Ok(())
+            },
+            cx,
+        ) else {
+            return;
+        };
+        self.sync_provider_editor(file);
         if let Some(ed) = &mut self.providers.editor {
             ed.adding_model = false;
             ed.initial_enabled.insert(model_id, true);
@@ -190,14 +226,30 @@ impl SettingsView {
         model_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let store = ProviderStore::new(&self.paths);
-        if let Ok(mut file) = store.load(provider_id) {
-            file.models.retain(|m| m["id"].as_str() != Some(model_id));
-            if store.save(&file).is_ok() {
-                self.sync_provider_editor(file);
+        let Some(file) = self.edit_provider_models(
+            provider_id,
+            |file| {
+                file.models
+                    .retain(|m| m["id"] != model_id || m["manual"] != true);
+                for field in [
+                    "disabledModelIds",
+                    "enabledModelIds",
+                    "translationOnlyModelIds",
+                ] {
+                    if let Some(ids) = file.extra.get_mut(field).and_then(Value::as_array_mut) {
+                        ids.retain(|id| id != model_id);
+                    }
+                }
+                Ok(())
+            },
+            cx,
+        ) else {
+            if let Some(ed) = &mut self.providers.editor {
+                ed.deleting_model = None;
             }
-            cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
-        }
+            return;
+        };
+        self.sync_provider_editor(file);
         if let Some(ed) = &mut self.providers.editor {
             ed.deleting_model = None;
         }
@@ -241,19 +293,21 @@ impl SettingsView {
         present: bool,
         cx: &mut Context<Self>,
     ) {
-        let store = ProviderStore::new(&self.paths);
-        let Ok(mut file) = store.load(provider_id) else {
+        let Some(file) = self.edit_provider_models(
+            provider_id,
+            |file| {
+                let mut ids = str_array(file.extra.get(field));
+                ids.retain(|id| id != model_id);
+                if present {
+                    ids.push(model_id.to_owned());
+                }
+                file.extra.insert(field.into(), json!(ids));
+                Ok(())
+            },
+            cx,
+        ) else {
             return;
         };
-        let mut ids = str_array(file.extra.get(field));
-        ids.retain(|id| id != model_id);
-        if present {
-            ids.push(model_id.to_owned());
-        }
-        file.extra.insert(field.into(), json!(ids));
-        if store.save(&file).is_err() {
-            return;
-        }
         if let Some(editor) = &mut self.providers.editor
             && editor.editing_id.as_deref() == Some(provider_id)
         {
@@ -272,7 +326,6 @@ impl SettingsView {
             }
             editor.saved_provider = Some(Arc::new(file));
         }
-        cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
         cx.notify();
     }
 

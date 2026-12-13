@@ -695,8 +695,8 @@ impl SettingsView {
                             .and_then(|roles| roles.get("translate"))
                             .and_then(Value::as_str)
                             .is_none_or(str::is_empty);
-                        if should_assign_translate {
-                            let _ = this.store.patch(|settings| {
+                        let assignment = if should_assign_translate {
+                            this.store.patch(|settings| {
                                 let entry = settings
                                     .extra
                                     .entry("roleModels".to_owned())
@@ -707,8 +707,10 @@ impl SettingsView {
                                         Value::String(model_ref.clone()),
                                     );
                                 }
-                            });
-                        }
+                            })
+                        } else {
+                            Ok(())
+                        };
                         if let Some(state) = &mut this.local_models {
                             state.downloading = None;
                             state.repository = None;
@@ -719,13 +721,16 @@ impl SettingsView {
                         if let Some(state) = &this.local_models {
                             state.set_inputs_disabled(state.is_busy(), cx);
                         }
-                        this.status(
-                            ui_fmt!(
-                                "settings.providers.start_local_download.add_done",
-                                label = label
+                        match assignment {
+                            Ok(()) => this.status(
+                                ui_fmt!("settings.providers.start_local_download.add_done", label = label),
+                                cx,
                             ),
-                            cx,
-                        );
+                            Err(error) => this.error(
+                                ui_fmt!("settings.navigation.change.settings_save_error", error = error),
+                                cx,
+                            ),
+                        }
                         cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
                         cx.emit(SettingsEvent::Changed(SettingsChange::Models));
                     }

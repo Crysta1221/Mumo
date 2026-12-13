@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use gpui_kit::{Context, Entity, EventEmitter};
 use mumo_core::{
@@ -56,6 +59,12 @@ pub struct SpeechEngineMeta {
     pub presets: Vec<SpeechPreset>,
 }
 
+impl SpeechPreset {
+    pub fn id(&self) -> &str {
+        self.url.as_deref().unwrap_or(&self.kind)
+    }
+}
+
 impl SpeechEngineMeta {
     pub fn from_json(value: &Value) -> Option<Self> {
         let kind = value["kind"].as_str()?.to_owned();
@@ -99,6 +108,7 @@ impl SpeechEngineMeta {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedTtsConnection {
+    pub preset_id: Option<String>,
     pub gemini_models: Vec<(String, String)>,
     pub gemini_provider_id: Option<String>,
     pub id: String,
@@ -179,6 +189,7 @@ impl SavedTtsConnection {
     fn gemini_provider(id: &str, name: &str) -> Self {
         SavedTtsConnection {
             id: format!("byok-{id}"),
+            preset_id: None,
             gemini_models: Vec::new(),
             gemini_provider_id: Some(id.to_owned()),
             name: ui_fmt!("settings.speech.gemini_provider", name = name),
@@ -193,6 +204,7 @@ impl SavedTtsConnection {
         Some(Self {
             gemini_models: Vec::new(),
             gemini_provider_id: None,
+            preset_id: value["presetId"].as_str().map(str::to_owned),
             id: value["id"].as_str()?.to_owned(),
             name: value["name"].as_str()?.to_owned(),
             kind: value["kind"].as_str()?.to_owned(),
@@ -208,6 +220,9 @@ impl SavedTtsConnection {
             "name": self.name,
             "kind": self.kind,
         });
+        if let Some(id) = &self.preset_id {
+            obj["presetId"] = Value::String(id.clone());
+        }
         if let Some(url) = &self.url
             && !url.is_empty()
         {
@@ -275,6 +290,27 @@ impl SavedTtsRoute {
         }
         obj
     }
+}
+
+pub struct SpeechControls {
+    pub active: Option<SpeechStatus>,
+    pub languages: HashSet<&'static str>,
+}
+
+impl SpeechControls {
+    pub fn status(&self, slot: &str) -> Option<&SpeechPlaybackState> {
+        self.active
+            .as_ref()
+            .filter(|s| s.slot_id == slot)
+            .map(|s| &s.state)
+    }
+}
+
+pub fn speech_language_code(language: &str) -> Option<&'static str> {
+    use mumo_core::language::{find_language, language_of_tag};
+    find_language(language)
+        .or_else(|| language_of_tag(language))
+        .map(|lang| lang.code)
 }
 
 pub enum SpeechEvent {
@@ -387,10 +423,64 @@ impl SpeechController {
             .map(|status| &status.state)
     }
 
-    pub fn active_status(&self) -> Option<(&str, &SpeechPlaybackState)> {
-        self.current
-            .as_ref()
-            .map(|status| (status.slot_id.as_str(), &status.state))
+    pub fn route_available(
+        &self,
+        conn: &SavedTtsConnection,
+        route: &SavedTtsRoute,
+        code: &str,
+    ) -> bool {
+        let Some(meta) = self.engine_meta(&conn.kind) else {
+            return false;
+        };
+        if !meta.needs_voice_selection() {
+            return true;
+        }
+        let Some(id) = route
+            .voice_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            return false;
+        };
+        meta.voice_mode == "manual"
+            || self.voices_for_connection(conn).is_none_or(|voices| {
+                voices
+                    .iter()
+                    .any(|voice| voice.id == id && voice_matches(voice, code))
+            })
+    }
+
+    pub fn controls(&self, settings: &SettingsFile) -> SpeechControls {
+        let mut languages: HashSet<_> = self
+            .system_voices
+            .iter()
+            .filter_map(|voice| {
+                mumo_core::language::language_of_tag(&voice.language.as_deref()?.replace('_', "-"))
+            })
+            .map(|lang| lang.code)
+            .collect();
+        let routes = load_routes(settings);
+        if !routes.is_empty() {
+            let connections = self.connections(settings);
+            for (code, route) in routes {
+                if let Some(conn) = connections
+                    .iter()
+                    .find(|conn| conn.id == route.connection_id)
+                    && let Some(lang) = mumo_core::language::language_of_tag(&code)
+                {
+                    if self.route_available(conn, &route, lang.code) {
+                        languages.insert(lang.code);
+                    } else {
+                        languages.remove(lang.code);
+                    }
+                }
+            }
+        }
+        SpeechControls {
+            active: self.current.clone(),
+            languages,
+        }
     }
 
     pub fn is_busy(&self, slot_id: &str) -> bool {
@@ -398,7 +488,13 @@ impl SpeechController {
             .is_some_and(SpeechPlaybackState::is_busy)
     }
 
-    pub fn load_system_voices(&self, cx: &mut Context<Self>) {
+    pub fn set_system_voices(&mut self, voices: Vec<Voice>, cx: &mut Context<Self>) {
+        self.system_voices = voices;
+        cx.emit(SpeechEvent::Updated);
+        cx.notify();
+    }
+
+    fn load_system_voices(&self, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let connection = Connection {
             id: "system".into(),
@@ -415,9 +511,7 @@ impl SpeechController {
                 .unwrap_or_else(|e| Err(e.to_string()));
             if let Ok(voices) = result {
                 let _ = weak.update(cx, |this, cx| {
-                    this.system_voices = voices;
-                    cx.emit(SpeechEvent::Updated);
-                    cx.notify();
+                    this.set_system_voices(voices, cx);
                 });
             }
         })
@@ -518,16 +612,6 @@ impl SpeechController {
         if text.trim().is_empty() {
             return;
         }
-        if let Some(prev) = self.current.take()
-            && prev.state.is_busy()
-        {
-            let service = self.service.clone();
-            let prev_id = prev.slot_id;
-            self.runtime.spawn_blocking(move || {
-                let _ = tts_stop(&service, prev_id);
-            });
-        }
-
         let rate = settings
             .extra
             .get("ttsRate")
@@ -537,44 +621,63 @@ impl SpeechController {
         let routes = load_routes(settings);
         let os_voices = load_os_voices(settings);
 
-        let route = routes.get(&lang_code);
-        let resolved_external = route.and_then(|r| {
-            let conn = connections.iter().find(|c| c.id == r.connection_id)?;
-            let meta = self.engine_meta(&conn.kind);
-            let mut parsed = conn.into_connection()?;
-            if parsed.kind == Engine::Gemini {
-                parsed.model = conn.selected_model(r).map(str::to_owned);
-            }
-            let voice_id = r.voice_id.as_deref().unwrap_or("").trim().to_owned();
-            let needs_voice = meta.is_none_or(SpeechEngineMeta::needs_voice_selection);
-            if needs_voice && voice_id.is_empty() {
-                return None;
-            }
-            Some((parsed, voice_id, conn.gemini_provider_id.clone()))
+        let external = routes.get(&lang_code).and_then(|route| {
+            connections
+                .iter()
+                .find(|c| c.id == route.connection_id)
+                .map(|conn| (conn, route))
         });
-
-        let (connection, voice_id, gemini_provider_id) = match resolved_external {
-            Some(pair) => pair,
-            None => {
-                let chosen = os_voices
-                    .get(&lang_code)
-                    .cloned()
-                    .or_else(|| pick_os_voice(&self.system_voices, &lang_code))
-                    .unwrap_or_default();
-                (
-                    Connection {
-                        id: "system".into(),
-                        name: ui_text!("speech_controller.load_system_voices.voice").into(),
-                        kind: Engine::System,
-                        url: None,
-                        model: None,
-                        executable: None,
-                    },
-                    chosen,
-                    None,
-                )
+        let (connection, voice_id, gemini_provider_id) = if let Some((conn, route)) = external {
+            if !self.route_available(conn, route, &lang_code) {
+                return;
             }
+            let Some(mut parsed) = conn.into_connection() else {
+                return;
+            };
+            if parsed.kind == Engine::Gemini {
+                parsed.model = conn.selected_model(route).map(str::to_owned);
+            }
+            (
+                parsed,
+                route
+                    .voice_id
+                    .as_deref()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                conn.gemini_provider_id.clone(),
+            )
+        } else {
+            let Some(chosen) = pick_os_voice(
+                &self.system_voices,
+                &lang_code,
+                os_voices.get(&lang_code).map(String::as_str),
+            ) else {
+                return;
+            };
+            (
+                Connection {
+                    id: "system".into(),
+                    name: ui_text!("speech_controller.load_system_voices.voice").into(),
+                    kind: Engine::System,
+                    url: None,
+                    model: None,
+                    executable: None,
+                },
+                chosen,
+                None,
+            )
         };
+
+        if let Some(prev) = self.current.take()
+            && prev.state.is_busy()
+        {
+            let service = self.service.clone();
+            let prev_id = prev.slot_id;
+            self.runtime.spawn_blocking(move || {
+                let _ = tts_stop(&service, prev_id);
+            });
+        }
 
         self.generation = self.generation.wrapping_add(1);
         let play_gen = self.generation;
@@ -735,27 +838,42 @@ pub fn load_extra_languages(settings: &SettingsFile) -> Vec<String> {
         .collect()
 }
 
-pub fn pick_os_voice(voices: &[Voice], lang_code: &str) -> Option<String> {
-    let target = lang_code.trim().to_ascii_lowercase();
-    let primary = target.split(['-', '_']).next().unwrap_or(&target);
+pub fn voice_matches(voice: &Voice, code: &str) -> bool {
+    voice
+        .language
+        .as_deref()
+        .is_none_or(|lang| mumo_core::tts::voice_language_rank(code, lang).is_some())
+}
+
+fn pick_os_voice(voices: &[Voice], code: &str, saved: Option<&str>) -> Option<String> {
     voices
         .iter()
-        .find(|voice| {
-            voice
-                .language
-                .as_deref()
-                .is_some_and(|l| l.to_ascii_lowercase().starts_with(&target))
+        .filter_map(|v| {
+            let rank = mumo_core::tts::voice_language_rank(code, v.language.as_deref()?)?;
+            let preferred = saved.is_some_and(|id| id == v.id || id == v.label);
+            Some(((!preferred, rank), v))
         })
-        .or_else(|| {
-            voices.iter().find(|voice| {
-                voice
-                    .language
-                    .as_deref()
-                    .is_some_and(|l| l.to_ascii_lowercase().starts_with(primary))
-            })
-        })
-        .or_else(|| voices.first())
-        .map(|voice| voice.id.clone())
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, v)| v.id.clone())
+}
+
+#[test]
+fn os_voice_never_falls_back_to_a_different_language() {
+    let voices = ["en-US", "ja-JP", "zh-CN"].map(|id| Voice {
+        id: id.into(),
+        label: id.into(),
+        language: Some(id.into()),
+    });
+    assert_eq!(pick_os_voice(&voices, "ko", None), None);
+    assert_eq!(pick_os_voice(&voices, "zh-Hant", Some("zh-CN")), None);
+    assert_eq!(
+        pick_os_voice(&voices, "ja", Some("en-US")).as_deref(),
+        Some("ja-JP")
+    );
+    assert_eq!(
+        pick_os_voice(&voices, "en", Some("removed")).as_deref(),
+        Some("en-US")
+    );
 }
 
 #[allow(dead_code)]

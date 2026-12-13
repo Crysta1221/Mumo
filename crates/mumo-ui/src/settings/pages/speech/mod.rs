@@ -79,17 +79,9 @@ fn find_lang_by_code(code: &str) -> Option<&'static mumo_core::language::Languag
 }
 
 fn voices_for_lang<'a>(voices: &'a [Voice], code: &str) -> Vec<&'a Voice> {
-    let target = code.trim().to_ascii_lowercase();
-    let primary = target.split(['-', '_']).next().unwrap_or(&target);
     voices
         .iter()
-        .filter(|voice| match voice.language.as_deref() {
-            None => true,
-            Some(lang) => {
-                let lower = lang.trim().to_ascii_lowercase().replace('_', "-");
-                lower == target || lower.starts_with(&format!("{primary}-")) || lower == primary
-            }
-        })
+        .filter(|voice| crate::speech_controller::voice_matches(voice, code))
         .collect()
 }
 
@@ -534,9 +526,6 @@ impl SettingsView {
         if let Some(st) = &mut self.speech_state {
             st.os_voices = OsVoicesStatus::Loading;
         }
-        if let Some(ctrl) = &self.speech {
-            ctrl.update(cx, |c, cx| c.load_system_voices(cx));
-        }
         cx.notify();
 
         let connection = Connection {
@@ -553,6 +542,10 @@ impl SettingsView {
         cx.spawn(async move |weak, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = weak.update(cx, |this, cx| {
+                if let Some(ctrl) = &this.speech {
+                    let voices = result.as_ref().ok().cloned().unwrap_or_default();
+                    ctrl.update(cx, |ctrl, cx| ctrl.set_system_voices(voices, cx));
+                }
                 if let Some(st) = &mut this.speech_state {
                     match result {
                         Ok(voices) => {

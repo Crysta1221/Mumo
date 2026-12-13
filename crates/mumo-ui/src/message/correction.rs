@@ -539,8 +539,7 @@ fn rewrite_card(
         card.clean_text.clone(),
         state.learn_target.to_owned(),
         palette,
-        (state.speech_status)(&speak_slot),
-        state.actions.clone(),
+        state,
     );
 
     let adjust_quote = QuoteInput {

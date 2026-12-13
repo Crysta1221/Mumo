@@ -20,6 +20,8 @@
   "chatgpt_subscription": "ChatGPT Subscription",
   "chatgpt_oauth_desc": "Sign in to translate using your ChatGPT plan",
   "custom": "Custom Gateway",
+  "delete_provider.failed": "Could not complete deletion. Check the connection and retry. {err}",
+  "manual_model.duplicate": "This model is already registered.",
   "delete_provider.delete_done": "Deleted \"{name}\"",
   "delete_provider_key.api_key_delete_done": "Deleted API key",
   "gemini_desc": "Google API key · Free tier available",

@@ -524,9 +524,8 @@ pub fn delete_oauth_credentials(provider_id: &str) -> Result<(), String> {
     {
         let dir = default_dpapi_dir()?;
         delete_dpapi_record_in_dir(&dir, id)?;
-        // Also clean up any legacy keyring entry.
-        let _ = delete_legacy_keyring_record(id);
-        Ok(())
+        // Report incomplete removal so the user can retry.
+        delete_legacy_keyring_record(id)
     }
     #[cfg(not(windows))]
     {

@@ -27,7 +27,7 @@ pub struct Request {
     pub rate: f32,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Voice {
     pub id: String,
     pub label: String,
@@ -39,4 +39,46 @@ pub struct Voice {
 pub enum PlaybackEvent {
     Playing,
     Sent,
+}
+
+pub fn voice_language_rank(requested: &str, candidate: &str) -> Option<u8> {
+    fn primary(tag: &str) -> &str {
+        match tag.split('-').next().unwrap_or("") {
+            "tl" => "fil",
+            "iw" => "he",
+            "nb" | "nn" => "no",
+            other => other,
+        }
+    }
+    let requested = requested.replace('_', "-").to_ascii_lowercase();
+    let candidate = candidate.replace('_', "-").to_ascii_lowercase();
+    if requested.is_empty() || primary(&requested) != primary(&candidate) {
+        return None;
+    }
+    if requested == candidate {
+        return Some(0);
+    }
+    if primary(&requested) == "zh" {
+        let traditional = |s: &str| {
+            s.split('-')
+                .any(|p| matches!(p, "hant" | "tw" | "hk" | "mo"))
+        };
+        if traditional(&requested) != traditional(&candidate) {
+            return None;
+        }
+    }
+    Some(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn voice_locale_matching_respects_script_and_aliases() {
+        assert_eq!(voice_language_rank("zh-Hant", "zh-TW"), Some(1));
+        assert_eq!(voice_language_rank("zh-Hant", "zh-CN"), None);
+        assert_eq!(voice_language_rank("tl", "fil-PH"), Some(1));
+        assert_eq!(voice_language_rank("en_US", "en-US"), Some(0));
+        assert_eq!(voice_language_rank("ja", "en-US"), None);
+    }
 }

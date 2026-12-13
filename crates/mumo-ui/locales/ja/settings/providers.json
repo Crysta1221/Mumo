@@ -20,6 +20,8 @@
   "chatgpt_subscription": "ChatGPT Subscription",
   "chatgpt_oauth_desc": "ChatGPT にサインインして、プランの利用枠で翻訳できます。",
   "custom": "カスタムゲートウェイ",
+  "delete_provider.failed": "削除を完了できませんでした。接続状態を確認して再試行してください。{err}",
+  "manual_model.duplicate": "このモデルはすでに登録されています。",
   "delete_provider.delete_done": "「{name}」を削除しました",
   "delete_provider_key.api_key_delete_done": "API キーを削除しました",
   "gemini_desc": "Google の API キーを使います。無料枠があります。",

@@ -32,7 +32,7 @@ use crate::{
     },
     composer::mode_icon,
     motion::{EASE_OUT, EASE_SETTLE, PresenceState, PresenceTiming, entrance, rgba_alpha},
-    speech_controller::SpeechPlaybackState,
+    speech_controller::{SpeechControls, SpeechPlaybackState, speech_language_code},
 };
 
 mod correction;
@@ -86,7 +86,7 @@ pub struct MessageState<'a> {
     pub scheme: ColorScheme,
     /// Explicit per-rewrite-card diff toggles; `None` falls back to "diffs open when there are edits".
     pub diff_shown: &'a dyn Fn(usize) -> Option<bool>,
-    pub speech_status: &'a dyn Fn(&str) -> Option<&'a SpeechPlaybackState>,
+    pub speech: &'a SpeechControls,
     pub style_mark: &'a dyn Fn(&str) -> Option<&'a str>,
     pub learn_target: &'a str,
     pub back_open: bool,
@@ -734,16 +734,22 @@ fn speak_button(
     text: String,
     language: String,
     palette: &ThemePalette,
-    status: Option<&SpeechPlaybackState>,
-    actions: CardActionHandler,
+    state: &MessageState<'_>,
 ) -> AnyElement {
+    let actions = state.actions.clone();
+    let status = state.speech.status(&slot_id);
     let id = id.into();
     let tip_id = keyed_id("speak-tip", &id);
     let speaking = status.is_some_and(SpeechPlaybackState::is_busy);
     let is_error = matches!(status, Some(SpeechPlaybackState::Error(_)));
-    let disabled = !speaking && text.trim().is_empty();
+    let available =
+        speech_language_code(&language).is_some_and(|code| state.speech.languages.contains(code));
+    let disabled = !speaking && (text.trim().is_empty() || !available);
 
     let tip = match status {
+        _ if disabled && !available => {
+            ui_text!("settings.speech.speech_page.voice_none_for_lang").into()
+        }
         Some(SpeechPlaybackState::Error(msg)) => msg.clone(),
         Some(SpeechPlaybackState::Sent) => ui_text!("messages.speak_button.send_done").into(),
         Some(SpeechPlaybackState::Loading | SpeechPlaybackState::Playing) => {
@@ -770,7 +776,9 @@ fn speak_button(
         }
         .into_any_element()
     });
-    if is_error {
+    if disabled {
+        btn = btn.opacity(0.5);
+    } else if is_error {
         btn = btn.text_color(rgb(palette.destructive.rgb()));
     } else if speaking {
         btn = btn.text_color(rgb(palette.primary.rgb()));

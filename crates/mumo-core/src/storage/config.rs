@@ -5,11 +5,7 @@ use std::{
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        mpsc::{self, Receiver, Sender},
-    },
-    thread::{self, JoinHandle},
+    sync::Mutex,
 };
 
 use super::atomic;
@@ -50,14 +46,8 @@ impl SettingsFile {
 }
 
 pub struct SettingsStore {
+    path: PathBuf,
     snapshot: Mutex<SettingsFile>,
-    sender: Option<Sender<Write>>,
-    worker: Option<JoinHandle<()>>,
-}
-
-enum Write {
-    Save(SettingsFile),
-    Flush(Sender<io::Result<()>>),
 }
 
 impl SettingsStore {
@@ -67,27 +57,23 @@ impl SettingsStore {
         // app silently without persistence, so quarantine it and start from defaults.
         let snapshot = match SettingsFile::load(&path) {
             Ok(file) => file,
-            Err(error) => {
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 eprintln!(
                     "Could not read {}: {error}; starting from defaults",
                     path.display()
                 );
-                quarantine(&path);
+                quarantine(&path)?;
                 SettingsFile::default()
             }
+            Err(error) => return Err(error),
         };
         Self::start(path, snapshot)
     }
 
     pub fn start(path: PathBuf, snapshot: SettingsFile) -> io::Result<Self> {
-        let (sender, receiver) = mpsc::channel();
-        let worker = thread::Builder::new()
-            .name("mumo-settings".into())
-            .spawn(move || write_settings(&path, receiver))?;
         Ok(Self {
+            path,
             snapshot: Mutex::new(snapshot),
-            sender: Some(sender),
-            worker: Some(worker),
         })
     }
 
@@ -99,75 +85,83 @@ impl SettingsStore {
     }
 
     pub fn patch(&self, edit: impl FnOnce(&mut SettingsFile)) -> io::Result<()> {
+        self.patch_with_cleanup(edit, || Ok(()))
+    }
+
+    pub fn patch_with_cleanup(
+        &self,
+        edit: impl FnOnce(&mut SettingsFile),
+        cleanup: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         let mut updated = snapshot.clone();
         edit(&mut updated);
-        self.send(Write::Save(updated.clone()))?;
+        // Publish the snapshot only after the atomic replacement succeeds.
+        updated.save(&self.path)?;
+        if let Err(error) = cleanup() {
+            if let Err(restore) = snapshot.save(&self.path) {
+                *snapshot = updated;
+                return Err(io::Error::other(format!("{error} (rollback: {restore})")));
+            }
+            return Err(error);
+        }
         *snapshot = updated;
         Ok(())
     }
 
     pub fn flush(&self) -> io::Result<()> {
-        let (sender, receiver) = mpsc::channel();
-        self.send(Write::Flush(sender))?;
-        receiver.recv().map_err(io::Error::other)?
+        // A concurrent patch holds this lock until its write is durable.
+        drop(
+            self.snapshot
+                .lock()
+                .map_err(|_| io::Error::other("Settings lock poisoned"))?,
+        );
+        Ok(())
     }
-
-    fn send(&self, message: Write) -> io::Result<()> {
-        self.sender
-            .as_ref()
-            .ok_or_else(|| io::Error::other("Settings writer is closed"))?
-            .send(message)
-            .map_err(|_| io::Error::other("Settings writer is closed"))
-    }
-}
-
-impl Drop for SettingsStore {
-    fn drop(&mut self) {
-        self.sender.take();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
-fn write_settings(path: &Path, receiver: Receiver<Write>) {
-    let mut pending = None;
-    while let Ok(first) = receiver.recv() {
-        for write in std::iter::once(first).chain(receiver.try_iter()) {
-            match write {
-                Write::Save(file) => pending = Some(file),
-                Write::Flush(reply) => {
-                    let _ = reply.send(save_pending(path, &mut pending));
-                }
-            }
-        }
-        let _ = save_pending(path, &mut pending);
-    }
-}
-
-fn save_pending(path: &Path, pending: &mut Option<SettingsFile>) -> io::Result<()> {
-    if let Some(file) = pending.as_ref() {
-        file.save(path)?;
-        *pending = None;
-    }
-    Ok(())
 }
 
 /// Moves a corrupt settings file next to itself (`settings.json.broken`) so the
 /// user's data stays recoverable while the app continues with defaults.
-fn quarantine(path: &Path) {
+fn quarantine(path: &Path) -> io::Result<()> {
     let mut backup = path.as_os_str().to_owned();
     backup.push(".broken");
     let backup = PathBuf::from(backup);
-    let _ = std::fs::remove_file(&backup);
-    let _ = std::fs::rename(path, &backup);
+    std::fs::rename(path, &backup)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cleanup_error_restores_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let store = SettingsStore::start(path.clone(), SettingsFile::default()).unwrap();
+        let result = store.patch_with_cleanup(
+            |s| s.theme = "dark".into(),
+            || Err(io::Error::other("credentials")),
+        );
+        assert!(result.is_err());
+        assert_eq!(store.snapshot().theme, "system");
+        assert_eq!(SettingsFile::load(&path).unwrap(), store.snapshot());
+    }
+
+    #[test]
+    fn failed_patch_keeps_the_previous_snapshot_and_can_be_retried() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let store = SettingsStore::start(path.clone(), SettingsFile::default()).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(store.patch(|s| s.theme = "dark".into()).is_err());
+        assert_eq!(store.snapshot().theme, "system");
+        std::fs::remove_dir(&path).unwrap();
+        store.patch(|s| s.enter_to_send = true).unwrap();
+        let saved = SettingsFile::load(&path).unwrap();
+        assert!(saved.enter_to_send);
+        assert_eq!(saved.theme, "system");
+    }
 
     #[test]
     fn saves_the_latest_patch_without_losing_unknown_fields() {

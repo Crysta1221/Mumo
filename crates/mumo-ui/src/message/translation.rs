@@ -115,8 +115,7 @@ pub(super) fn translation_card(
         text.to_owned(),
         target.to_owned(),
         palette,
-        (state.speech_status)(&speak_slot),
-        state.actions.clone(),
+        state,
     );
     let copy_btn = copy_button(
         SharedString::from(format!("{id}-copy-btn")),
@@ -489,8 +488,7 @@ fn back_section(
             text.to_owned(),
             back_lang.to_owned(),
             palette,
-            (state.speech_status)(&speak_slot),
-            state.actions.clone(),
+            state,
         );
         let mut result = div()
             .flex()

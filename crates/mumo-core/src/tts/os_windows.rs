@@ -66,35 +66,6 @@ pub(super) async fn voices() -> Result<Vec<Voice>, String> {
     .await
 }
 
-fn rank_language(requested: &str, candidate: &str) -> Option<u8> {
-    fn primary(tag: &str) -> &str {
-        match tag.split('-').next().unwrap_or("") {
-            "tl" => "fil",
-            "iw" => "he",
-            "nb" | "nn" => "no",
-            other => other,
-        }
-    }
-    let requested = requested.replace('_', "-").to_ascii_lowercase();
-    let candidate = candidate.replace('_', "-").to_ascii_lowercase();
-    if requested.is_empty() || primary(&requested) != primary(&candidate) {
-        return None;
-    }
-    if requested == candidate {
-        return Some(0);
-    }
-    if primary(&requested) == "zh" {
-        let traditional = |s: &str| {
-            s.split('-')
-                .any(|p| matches!(p, "hant" | "tw" | "hk" | "mo"))
-        };
-        if traditional(&requested) != traditional(&candidate) {
-            return None;
-        }
-    }
-    Some(1)
-}
-
 pub(super) async fn synthesize(
     text: String,
     saved: String,
@@ -113,25 +84,24 @@ fn synthesize_on_mta(
     let result = (|| -> WinResult<Vec<u8>> {
         let synth = SpeechSynthesizer::new()?;
         let voices = installed()?;
-        let selected = voices
+        let (native, _) = voices
             .iter()
-            .find(|(_, v)| {
-                // Older settings used the Web Speech voice URI, which can be the display name.
-                v.id.eq_ignore_ascii_case(saved) || v.label.eq_ignore_ascii_case(saved)
+            .filter_map(|entry| {
+                let voice = &entry.1;
+                let rank = super::voice_language_rank(language, voice.language.as_deref()?)?;
+                let preferred =
+                    voice.id.eq_ignore_ascii_case(saved) || voice.label.eq_ignore_ascii_case(saved);
+                Some(((!preferred, rank), entry))
             })
-            .or_else(|| {
-                voices
-                    .iter()
-                    .filter_map(|entry| {
-                        let rank = rank_language(language, entry.1.language.as_deref()?)?;
-                        Some((rank, entry))
-                    })
-                    .min_by_key(|(rank, _)| *rank)
-                    .map(|(_, entry)| entry)
-            });
-        if let Some((native, _)) = selected {
-            synth.SetVoice(native)?;
-        }
+            .min_by_key(|(rank, _)| *rank)
+            .map(|(_, entry)| entry)
+            .ok_or_else(|| {
+                windows::core::Error::new(
+                    windows::Win32::Foundation::E_FAIL,
+                    "この言語に対応した音声が見つかりません",
+                )
+            })?;
+        synth.SetVoice(native)?;
         synth.Options()?.SetSpeakingRate(f64::from(rate))?;
         let stream = synth
             .SynthesizeTextToStreamAsync(&HSTRING::from(text))?
@@ -161,15 +131,6 @@ fn synthesize_on_mta(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn voice_locale_matching_respects_script_and_aliases() {
-        assert_eq!(rank_language("zh-Hant", "zh-TW"), Some(1));
-        assert_eq!(rank_language("zh-Hant", "zh-CN"), None);
-        assert_eq!(rank_language("tl", "fil-PH"), Some(1));
-        assert_eq!(rank_language("en_US", "en-US"), Some(0));
-        assert_eq!(rank_language("ja", "en-US"), None);
-    }
 
     #[tokio::test]
     async fn speech_uses_an_mta_even_when_the_caller_is_sta() {

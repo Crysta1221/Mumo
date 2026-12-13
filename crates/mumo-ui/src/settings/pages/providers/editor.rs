@@ -505,7 +505,7 @@ impl SettingsView {
         cx.notify();
 
         let id_for_settings = provider_id.clone();
-        self.change(
+        if !self.change(
             SettingsChange::Providers,
             move |settings| {
                 let mut ids = str_array(settings.extra.get("providerIds"));
@@ -515,7 +515,12 @@ impl SettingsView {
                 }
             },
             cx,
-        );
+        ) {
+            if let Some(ed) = &mut self.providers.editor {
+                ed.set_busy(false, cx);
+            }
+            return;
+        }
 
         let key_action = (!typed_key.is_empty() && key_changed).then_some(typed_key);
         let key_id = provider_id.clone();
@@ -739,7 +744,13 @@ impl SettingsView {
                 Err(err) => {
                     file.extra
                         .insert("lastConnectionStatus".into(), json!("failed"));
-                    let _ = store.save(&file);
+                    let err = match store.save(&file) {
+                        Ok(()) => err,
+                        Err(error) => ui_fmt!(
+                            "settings.providers.save_provider_editor.save_error",
+                            err = error
+                        ),
+                    };
                     let usage_limit =
                         ByokErrorKind::classify(&err) == ByokErrorKind::ChatGptUsageLimitReached;
                     SettingsOAuthOutcome::SignedInModelFetchFailed {

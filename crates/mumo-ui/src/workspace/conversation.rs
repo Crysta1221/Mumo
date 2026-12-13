@@ -96,10 +96,7 @@ impl Workspace {
     }
 
     pub fn set_snapshot_model(&mut self, reference: &str, cx: &mut Context<Self>) {
-        let Some(store) = &self.services.settings else {
-            return;
-        };
-        let _ = store.patch(|settings| {
+        self.patch_settings(|settings| {
             let roles = settings
                 .extra
                 .entry("roleModels".into())
@@ -108,17 +105,13 @@ impl Workspace {
                 roles.insert("snapshot".into(), json!(reference));
             }
         });
-        self.settings = store.snapshot();
         self.sync_snapshot();
         cx.notify();
     }
 
     /// Applies a language pair picked in the capture HUD to translate mode.
     pub fn set_snapshot_languages(&mut self, source: &str, target: &str, cx: &mut Context<Self>) {
-        let Some(store) = &self.services.settings else {
-            return;
-        };
-        let _ = store.patch(|settings| {
+        self.patch_settings(|settings| {
             let values = settings
                 .extra
                 .entry(Mode::Translate.id().into())
@@ -128,7 +121,6 @@ impl Workspace {
                 values.insert("target".into(), json!(target));
             }
         });
-        self.settings = store.snapshot();
         self.sync_snapshot();
         self.needs_composer_refresh = true;
         cx.notify();

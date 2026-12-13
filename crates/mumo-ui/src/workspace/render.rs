@@ -137,11 +137,7 @@ impl Render for Workspace {
         let sidebar_width =
             SIDEBAR_RAIL_WIDTH + (SIDEBAR_OPEN_WIDTH - SIDEBAR_RAIL_WIDTH) * side_open;
 
-        let active_speech = self
-            .speech
-            .read(cx)
-            .active_status()
-            .map(|(id, st)| (id.to_owned(), st.clone()));
+        let speech = self.speech.read(cx).controls(&self.settings);
         let bg_image_layer = self.background.render(&self.settings, window, cx);
         let has_bg = bg_image_layer.is_some();
 
@@ -229,7 +225,7 @@ impl Render for Workspace {
             let msg_el = self.message(
                 message,
                 [previous, next],
-                active_speech.as_ref(),
+                &speech,
                 workspace_weak.clone(),
                 window,
                 cx,
@@ -305,7 +301,7 @@ impl Render for Workspace {
                     .child(self.message(
                         pending_user,
                         [None, None],
-                        active_speech.as_ref(),
+                        &speech,
                         workspace_weak,
                         window,
                         cx,
