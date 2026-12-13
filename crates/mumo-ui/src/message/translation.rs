@@ -633,6 +633,15 @@ fn back_check(check: &serde_json::Map<String, Value>, palette: &ThemePalette) ->
 }
 
 fn back_loader(palette: &ThemePalette, key: &str, cx: &App) -> AnyElement {
+    // Reserve the largest dot size so pulsing never changes the card's layout.
+    let dot = |size: f32, color: Hsla| {
+        div()
+            .size(px(10.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().size(px(size)).rounded_full().bg(color))
+    };
     let base = mumo_core::theme::Oklch::from_color(palette.foreground);
     let accent = mumo_core::theme::Oklch::from_color(palette.primary);
     let row = || {
@@ -640,7 +649,7 @@ fn back_loader(palette: &ThemePalette, key: &str, cx: &App) -> AnyElement {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(6.))
+            .gap(px(4.))
             .py(px(12.))
     };
     let dots = move |mut row: Div, delta: f32| {
@@ -663,13 +672,7 @@ fn back_loader(palette: &ThemePalette, key: &str, cx: &App) -> AnyElement {
                 h: base.h + (accent.h - base.h) * f64::from(factor),
             }
             .to_color();
-            row = row.child(
-                div()
-                    .w(px(size))
-                    .h(px(size))
-                    .rounded_full()
-                    .bg(rgb(color.rgb())),
-            );
+            row = row.child(dot(size, rgb(color.rgb()).into()));
         }
         row
     };
@@ -679,7 +682,7 @@ fn back_loader(palette: &ThemePalette, key: &str, cx: &App) -> AnyElement {
             ..rgb(palette.foreground.rgb()).into()
         };
         return row()
-            .children((0..3).map(|_| div().w(px(8.)).h(px(8.)).rounded_full().bg(dim)))
+            .children((0..3).map(|_| dot(8., dim)))
             .into_any_element();
     }
     row()
