@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
+    components::button::row_button,
     assets::{PhosphorIcon as I, icon},
     components::{
         ButtonSize, ButtonVariant, SelectOption, mumo_button, mumo_icon_button, mumo_select,
@@ -265,6 +266,18 @@ impl OnboardingView {
                 }),
             )
         })
+    }
+
+    pub(super) fn refresh_chatgpt_connection(&mut self) {
+        let saved = super::list_providers(&self.paths);
+        self.chatgpt_connected = PRIMARY_PRESETS
+            .iter()
+            .find(|preset| preset.default_auth_mode == AuthMode::OAuth)
+            .and_then(|preset| preset.existing(&saved))
+            .and_then(|provider| {
+                mumo_core::byok::oauth::oauth_status(&provider.id).ok().flatten()
+            })
+            .is_some_and(|status| status.connected && !status.needs_reauth);
     }
 
     pub(super) fn open_preset_editor(
@@ -697,6 +710,7 @@ impl OnboardingView {
                         );
                         if let Some(ed) = &mut this.editor {
                             ed.saved_provider_id = Some(provider_id.clone());
+                            this.chatgpt_connected = status.connected && !status.needs_reauth;
                             ed.oauth_status = status;
                             ed.models_fetch_failed = false;
                             ed.usage_limit_reached = false;
@@ -731,6 +745,7 @@ impl OnboardingView {
                         // retry fetching models without logging in again or creating a duplicate.
                         if let Some(ed) = &mut this.editor {
                             ed.saved_provider_id = Some(provider_id.clone());
+                            this.chatgpt_connected = status.connected && !status.needs_reauth;
                             ed.oauth_status = status;
                             ed.models_fetch_failed = true;
                             ed.usage_limit_reached = usage_limit;
@@ -877,6 +892,7 @@ impl OnboardingView {
                     ed.oauth_signing_in = false;
                     if res.is_ok() && ed.saved_provider_id.as_deref() == Some(provider_id.as_str())
                     {
+                        this.chatgpt_connected = false;
                         ed.oauth_status = OAuthStatus::default();
                         ed.models_fetch_failed = false;
                         ed.usage_limit_reached = false;
@@ -2251,7 +2267,6 @@ impl OnboardingView {
         let saved = super::list_providers(&self.paths);
         let local_count =
             managed_local::local_models_list(&self.paths).map_or(0, |list| list.len());
-        let hover = hover_bg(&p);
         let narrow = window.viewport_size().width < px(560.);
 
         let is_preset_connected = |preset: ProviderPreset| -> bool {
@@ -2259,6 +2274,7 @@ impl OnboardingView {
                 local_count > 0
             } else {
                 preset.existing(&saved).is_some_and(preset_is_ready)
+                    && (preset.default_auth_mode != AuthMode::OAuth || self.chatgpt_connected)
             }
         };
 
@@ -2269,85 +2285,73 @@ impl OnboardingView {
             .w_full()
             .children(PRIMARY_PRESETS.into_iter().map(|preset| {
                 let is_conn = is_preset_connected(preset);
-                div()
-                    .id(SharedString::from(format!(
-                        "ob-primary-card-{}",
-                        preset.preset_id
-                    )))
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .gap(px(12.))
-                    .h_full()
-                    .min_h(px(148.))
-                    .rounded(px(SETTINGS_CARD_RADIUS))
-                    .when_else(
-                        is_conn,
-                        |card| card.border_2().p(px(15.)),
-                        |card| card.border_1().p(px(16.)),
-                    )
-                    .border_color(if is_conn {
-                        rgb(p.primary.rgb()).into()
-                    } else {
-                        surface_border(&p)
-                    })
-                    .bg(rgba_alpha(p.muted, 0.50))
-                    .when_else(
-                        is_conn
-                            && preset.kind != ProviderKind::ManagedLocal
-                            && preset.default_auth_mode != AuthMode::OAuth,
-                        |card| card.cursor_default(),
-                        |card| {
-                            card.cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_preset_editor(preset, window, cx);
-                                }))
-                        },
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(10.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(8.))
-                                    .child(logo_tile(preset.preset_id, preset.kind, &p))
-                                    .when(is_conn, |row| {
-                                        row.child(
-                                            div()
-                                                .px(px(8.))
-                                                .py(px(2.))
-                                                .rounded_full()
-                                                .bg(rgba_alpha(p.primary, 0.15))
-                                                .text_color(rgb(p.primary.rgb()))
-                                                .text_size(px(10.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(ui_text!(
-                                                    "onboarding.providers.connected_badge"
-                                                )),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(p.foreground.rgb()))
-                                    .child((preset.name)()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .line_height(px(17.))
-                                    .text_color(rgb(p.muted_foreground.rgb()))
-                                    .child((preset.description)()),
-                            ),
-                    )
+                row_button(
+                    SharedString::from(format!("ob-primary-card-{}", preset.preset_id)),
+                    rgba_alpha(p.muted, 0.50),
+                    rgb(p.foreground.rgb()).into(),
+                    &p,
+                    window,
+                    cx,
+                )
+                .disabled(is_conn)
+                .accessibility_label((preset.name)())
+                .flex()
+                .flex_col()
+                .justify_start()
+                .w_full()
+                .h_full()
+                .min_h(px(148.))
+                .p(px(16.))
+                .rounded(px(SETTINGS_CARD_RADIUS))
+                .border_1()
+                .border_color(surface_border(&p))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_preset_editor(preset, window, cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(logo_tile(preset.preset_id, preset.kind, &p))
+                                .when(is_conn, |row| {
+                                    row.child(
+                                        div()
+                                            .px(px(8.))
+                                            .py(px(2.))
+                                            .rounded_full()
+                                            .bg(rgba_alpha(p.primary, 0.15))
+                                            .text_color(rgb(p.primary.rgb()))
+                                            .text_size(px(10.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(ui_text!(
+                                                "onboarding.providers.connected_badge"
+                                            )),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(p.foreground.rgb()))
+                                .child((preset.name)()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .line_height(px(17.))
+                                .text_color(rgb(p.muted_foreground.rgb()))
+                                .child((preset.description)()),
+                        ),
+                )
             }));
 
         let other_open = self.other_presets_open;

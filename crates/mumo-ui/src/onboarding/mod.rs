@@ -147,6 +147,7 @@ pub struct OnboardingView {
     editor: Option<OnboardingProviderEditor>,
     local_setup: Option<OnboardingLocalSetup>,
     pub(super) other_presets_open: bool,
+    chatgpt_connected: bool,
     pub(super) chatgpt_welcome: bool,
     pub(super) models_overrides_open: bool,
     cleared_roles: std::collections::HashSet<&'static str>,
@@ -201,6 +202,7 @@ impl OnboardingView {
             editor: None,
             local_setup: None,
             other_presets_open: true,
+            chatgpt_connected: false,
             chatgpt_welcome: false,
             models_overrides_open: false,
             cleared_roles: Default::default(),
@@ -284,6 +286,9 @@ impl OnboardingView {
             -1.0
         };
         self.step = next;
+        if next == Step::Providers {
+            self.refresh_chatgpt_connection();
+        }
         self.max_visited = self.max_visited.max(next.index());
         // Restart only the step transition, preserving the welcome intro on Back.
         self.step_started_at = Some(now);
