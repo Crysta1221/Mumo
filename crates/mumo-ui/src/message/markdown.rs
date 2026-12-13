@@ -58,6 +58,29 @@ pub(crate) fn markdown_view(
         )
 }
 
+fn table_row(
+    children: &[MarkdownNode],
+    palette: &ThemePalette,
+    scheme: ColorScheme,
+    id: usize,
+    cards: &Examples,
+) -> Div {
+    div()
+        .flex()
+        .children(children.iter().enumerate().map(|(i, node)| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .px(px(14.))
+                .py(px(10.))
+                .when(i == 0, |cell| {
+                    cell.border_r_1()
+                        .border_color(rgba_alpha(palette.foreground, 0.10))
+                })
+                .child(block(node, palette, scheme, id * 31 + i, cards))
+        }))
+}
+
 fn block(
     node: &MarkdownNode,
     palette: &ThemePalette,
@@ -114,42 +137,37 @@ fn block(
                         )))
                 }))
                 .into_any_element(),
-            Container::Table(_) => div()
-                .flex()
-                .flex_col()
-                .rounded(px(18.))
-                .border_1()
+            Container::Table(_) => {
+                let radius = px(18.);
+                let inner_radius = radius - px(1.);
+                div()
+                    .flex()
+                    .flex_col()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(rgba_alpha(palette.foreground, 0.18))
+                    .overflow_hidden()
+                    .children(children.iter().enumerate().map(|(i, node)| {
+                        let row_id = id * 31 + i;
+                        let MarkdownNode::Container {
+                            kind: Container::TableHead,
+                            children: cells,
+                        } = node
+                        else {
+                            return block(node, palette, scheme, row_id, cards);
+                        };
+                        table_row(cells, palette, scheme, row_id, cards)
+                            .rounded_t(inner_radius)
+                            .when(children.len() == 1, |row| row.rounded_b(inner_radius))
+                            .bg(rgb(palette.secondary.rgb()))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .into_any_element()
+                    }))
+                    .into_any_element()
+            }
+            Container::TableRow => table_row(children, palette, scheme, id, cards)
+                .border_t_1()
                 .border_color(rgba_alpha(palette.foreground, 0.18))
-                .overflow_hidden()
-                .children(
-                    children
-                        .iter()
-                        .enumerate()
-                        .map(|(i, node)| block(node, palette, scheme, id * 31 + i, cards)),
-                )
-                .into_any_element(),
-            Container::TableHead | Container::TableRow => div()
-                .flex()
-                .when(matches!(kind, Container::TableRow), |row| {
-                    row.border_t_1()
-                        .border_color(rgba_alpha(palette.foreground, 0.18))
-                })
-                .when(matches!(kind, Container::TableHead), |row| {
-                    row.bg(rgb(palette.secondary.rgb()))
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .children(children.iter().enumerate().map(|(i, node)| {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .px(px(14.))
-                        .py(px(10.))
-                        .when(i == 0, |cell| {
-                            cell.border_r_1()
-                                .border_color(rgba_alpha(palette.foreground, 0.10))
-                        })
-                        .child(block(node, palette, scheme, id * 31 + i, cards))
-                }))
                 .into_any_element(),
             Container::ListItem | Container::Other => div()
                 .flex()
