@@ -1,4 +1,5 @@
 mod classify;
+pub use classify::gemini_speech_models;
 
 use std::collections::HashSet;
 use std::time::Instant;

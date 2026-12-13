@@ -5,19 +5,32 @@ use crate::byok::ollama_template::is_plamo_ollama_model;
 use crate::byok::providers;
 use crate::byok::types::{DiscoveredModel, ModelModalities, ProviderKind};
 
-fn catalog_model(kind: ProviderKind, base_url: &str, id: &str) -> Option<&'static Value> {
+fn catalog() -> &'static Value {
     static CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         serde_json::from_str(include_str!(
             "../../../../../assets/data/model-modalities.json"
         ))
         .expect("bundled model metadata must be valid JSON")
     });
+    &CATALOG
+}
+
+pub fn gemini_speech_models() -> impl Iterator<Item = &'static str> {
+    catalog()["providers"]["gemini"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, m)| m["speechSynthesis"] == true && m["lifecycle"] != "retired")
+        .map(|(id, _)| id.as_str())
+}
+
+fn catalog_model(kind: ProviderKind, base_url: &str, id: &str) -> Option<&'static Value> {
     let url = reqwest::Url::parse(base_url).ok()?;
     if url.scheme() != "https" {
         return None;
     }
     let provider = providers::catalog_provider(kind, url.host_str()?)?;
-    CATALOG["providers"][provider].get(id)
+    catalog()["providers"][provider].get(id)
 }
 
 fn read_modality_list(value: &Value) -> Option<Vec<String>> {

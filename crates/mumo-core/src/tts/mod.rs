@@ -12,6 +12,8 @@ mod service;
 mod types;
 mod validate;
 
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash-tts";
+
 pub mod keys;
 pub use keys::{tts_has_key, tts_store_key};
 

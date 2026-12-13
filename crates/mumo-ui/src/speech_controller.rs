@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{Context, Entity, EventEmitter};
 use mumo_core::{
-    storage::SettingsFile,
+    storage::{ProviderFile, SettingsFile},
     tts::{
         Connection, Engine, PlaybackEvent, Request, Service, Voice, tts_engines, tts_list_voices,
         tts_start, tts_stop,
@@ -99,6 +99,7 @@ impl SpeechEngineMeta {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedTtsConnection {
+    pub gemini_models: Vec<(String, String)>,
     pub gemini_provider_id: Option<String>,
     pub id: String,
     pub name: String,
@@ -115,9 +116,70 @@ impl SavedTtsConnection {
         (self.kind == "gemini").then(|| GEMINI.as_slice())
     }
 
+    pub(crate) fn from_provider(id: &str, provider: &ProviderFile) -> Option<Self> {
+        let mut conn = Self::gemini_provider(id, &provider.name);
+        let mut advertised = false;
+        for (model, metadata) in provider
+            .models
+            .iter()
+            .zip(crate::turn_config::classify_provider_models(provider))
+        {
+            let metadata = metadata.as_ref().unwrap_or(&model["modalities"]);
+            let Some(id) = model["id"].as_str().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            if metadata["speechSynthesis"] != true {
+                continue;
+            }
+            advertised = true;
+            if metadata["lifecycle"] == "retired"
+                || provider
+                    .extra
+                    .get("disabledModelIds")
+                    .and_then(Value::as_array)
+                    .is_some_and(|ids| ids.iter().any(|value| value == id))
+                || conn.gemini_models.iter().any(|(known, _)| known == id)
+            {
+                continue;
+            }
+            let name = model["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id);
+            conn.gemini_models.push((id.into(), name.into()));
+        }
+        if !advertised {
+            conn.add_catalog_models();
+        }
+        conn.gemini_models
+            .sort_by_key(|(id, _)| id != mumo_core::tts::DEFAULT_GEMINI_MODEL);
+        conn.model = Some(conn.gemini_models.first()?.0.clone());
+        Some(conn)
+    }
+
+    fn add_catalog_models(&mut self) {
+        for id in mumo_core::byok::models::gemini_speech_models() {
+            self.gemini_models.push((id.into(), id.into()));
+        }
+        if let Some(id) = &self.model
+            && !self.gemini_models.iter().any(|(m, _)| m == id)
+        {
+            self.gemini_models.push((id.clone(), id.clone()));
+        }
+    }
+
+    pub fn selected_model(&self, route: &SavedTtsRoute) -> Option<&str> {
+        self.gemini_models
+            .iter()
+            .find(|(id, _)| Some(id) == route.model.as_ref())
+            .map(|(id, _)| id.as_str())
+            .or(self.model.as_deref())
+    }
+
     fn gemini_provider(id: &str, name: &str) -> Self {
         SavedTtsConnection {
             id: format!("byok-{id}"),
+            gemini_models: Vec::new(),
             gemini_provider_id: Some(id.to_owned()),
             name: ui_fmt!("settings.speech.gemini_provider", name = name),
             kind: "gemini".into(),
@@ -129,6 +191,7 @@ impl SavedTtsConnection {
 
     pub fn from_json(value: &Value) -> Option<Self> {
         Some(Self {
+            gemini_models: Vec::new(),
             gemini_provider_id: None,
             id: value["id"].as_str()?.to_owned(),
             name: value["name"].as_str()?.to_owned(),
@@ -179,6 +242,7 @@ impl SavedTtsConnection {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedTtsRoute {
     pub connection_id: String,
+    pub model: Option<String>,
     pub voice_id: Option<String>,
     pub voice_label: Option<String>,
 }
@@ -188,6 +252,7 @@ impl SavedTtsRoute {
         let connection_id = value["connectionId"].as_str()?.to_owned();
         Some(Self {
             connection_id,
+            model: value["model"].as_str().map(str::to_owned),
             voice_id: value["voiceId"].as_str().map(str::to_owned),
             voice_label: value["voiceLabel"].as_str().map(str::to_owned),
         })
@@ -195,6 +260,9 @@ impl SavedTtsRoute {
 
     pub fn to_json(&self) -> Value {
         let mut obj = json!({ "connectionId": self.connection_id });
+        if let Some(model) = &self.model {
+            obj["model"] = Value::String(model.clone());
+        }
         if let Some(id) = &self.voice_id
             && !id.is_empty()
         {
@@ -219,7 +287,7 @@ pub enum SpeechEvent {
 pub struct SpeechController {
     service: Arc<Service>,
     runtime: TokioHandle,
-    pub(crate) gemini_providers: Vec<(String, String)>,
+    pub(crate) gemini_providers: Vec<SavedTtsConnection>,
     engines: Vec<SpeechEngineMeta>,
     system_voices: Vec<Voice>,
     connection_voices: HashMap<String, Vec<Voice>>,
@@ -272,11 +340,12 @@ impl SpeechController {
 
     pub fn connections(&self, settings: &SettingsFile) -> Vec<SavedTtsConnection> {
         let mut connections = load_connections(settings);
-        connections.extend(
-            self.gemini_providers
-                .iter()
-                .map(|(id, name)| SavedTtsConnection::gemini_provider(id, name)),
-        );
+        for conn in &mut connections {
+            if conn.kind == "gemini" {
+                conn.add_catalog_models();
+            }
+        }
+        connections.extend_from_slice(&self.gemini_providers);
         connections
     }
 
@@ -294,7 +363,9 @@ impl SpeechController {
 
     pub fn voices_for_connection(&self, connection: &SavedTtsConnection) -> Option<&[Voice]> {
         connection.built_in_voices().or_else(|| {
-            self.connection_voices.get(&connection.id).map(Vec::as_slice)
+            self.connection_voices
+                .get(&connection.id)
+                .map(Vec::as_slice)
         })
     }
 
@@ -470,7 +541,10 @@ impl SpeechController {
         let resolved_external = route.and_then(|r| {
             let conn = connections.iter().find(|c| c.id == r.connection_id)?;
             let meta = self.engine_meta(&conn.kind);
-            let parsed = conn.into_connection()?;
+            let mut parsed = conn.into_connection()?;
+            if parsed.kind == Engine::Gemini {
+                parsed.model = conn.selected_model(r).map(str::to_owned);
+            }
             let voice_id = r.voice_id.as_deref().unwrap_or("").trim().to_owned();
             let needs_voice = meta.is_none_or(SpeechEngineMeta::needs_voice_selection);
             if needs_voice && voice_id.is_empty() {
@@ -709,4 +783,39 @@ fn gemini_voices_are_available_before_fetching() {
     }
     manual.kind = "voicevox".into();
     assert!(manual.built_in_voices().is_none());
+}
+
+#[test]
+fn gemini_routes_keep_the_voice_and_resolve_enabled_speech_models() {
+    let mut provider = ProviderFile::new(
+        "p".into(),
+        "Gemini".into(),
+        "gemini".into(),
+        "https://generativelanguage.googleapis.com".into(),
+    );
+    provider.models = vec![
+        json!({"id":"gemini-3.8-flash-lite-tts", "name":"Lite"}),
+        json!({"id":"gemini-3.8-flash-tts", "name":"Flash"}),
+        json!({"id":"gemini-2.5-flash-preview-tts"}),
+        json!({"id":"gemini-2.5-flash"}),
+    ];
+    provider.extra.insert(
+        "disabledModelIds".into(),
+        json!(["gemini-2.5-flash-preview-tts"]),
+    );
+    let conn = SavedTtsConnection::from_provider("p", &provider).unwrap();
+    assert_eq!(conn.gemini_models.len(), 2);
+    let mut route =
+        SavedTtsRoute::from_json(&json!({"connectionId":conn.id, "voiceId":"Kore"})).unwrap();
+    assert_eq!(
+        conn.selected_model(&route),
+        Some(mumo_core::tts::DEFAULT_GEMINI_MODEL)
+    );
+    route.model = Some("gemini-3.8-flash-lite-tts".into());
+    let saved = SavedTtsRoute::from_json(&route.to_json()).unwrap();
+    assert_eq!(saved, route);
+    assert_eq!(
+        conn.selected_model(&saved),
+        Some("gemini-3.8-flash-lite-tts")
+    );
 }

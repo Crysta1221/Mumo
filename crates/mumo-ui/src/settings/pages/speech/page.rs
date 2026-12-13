@@ -1,5 +1,47 @@
 use super::*;
 
+fn preset_added(preset: &SpeechPreset, connections: &[SavedTtsConnection]) -> bool {
+    connections.iter().any(|conn| {
+        if conn.kind != preset.kind {
+            return false;
+        }
+        if conn.name == preset.name {
+            return true;
+        }
+        match &preset.url {
+            Some(url) => conn
+                .url
+                .as_deref()
+                .is_some_and(|saved| saved.trim_end_matches('/') == url.trim_end_matches('/')),
+            None if preset.kind == "speech_api" => false,
+            None => true,
+        }
+    })
+}
+
+fn engine_items(connections: &[SavedTtsConnection]) -> Vec<PopoverItem> {
+    let mut items = vec![PopoverItem::new(
+        "__os__",
+        ui_text!("settings.speech.speech_page.voice"),
+    )];
+    for conn in connections {
+        if conn.gemini_models.is_empty() {
+            items.push(PopoverItem::new(&conn.id, &conn.name));
+        } else {
+            for (id, name) in &conn.gemini_models {
+                let mut item = PopoverItem::new(format!("{}:{id}", conn.id), name)
+                    .with_group(&conn.name)
+                    .with_leading(crate::components::PopoverLeading::ColorLogo(
+                        "gemini-color".into(),
+                    ));
+                item.keywords = format!("{} {id}", conn.name);
+                items.push(item);
+            }
+        }
+    }
+    items
+}
+
 impl SettingsView {
     pub(in crate::settings) fn speech_page(
         &mut self,
@@ -32,6 +74,8 @@ impl SettingsView {
         };
 
         let connections = speech_ctrl.read(cx).connections(settings);
+        let engine_options = engine_items(&connections);
+        let mut engine_labels = Vec::with_capacity(lang_codes.len());
 
         // Ensure per-row state and populate ListPopover items cleanly.
         let (preset_items, voice_lists) = {
@@ -45,6 +89,9 @@ impl SettingsView {
                 };
                 for engine in ctrl_ref.engines().iter().filter(|e| e.group == group_id) {
                     for preset in &engine.presets {
+                        if preset_added(preset, &connections) {
+                            continue;
+                        }
                         preset_items.push(
                             PopoverItem::new(&preset.name, &preset.name).with_group(group_label),
                         );
@@ -92,6 +139,29 @@ impl SettingsView {
 
             for (code, (voice_items, selected_voice)) in lang_codes.iter().zip(voice_lists) {
                 st.ensure_language_widgets(code, settings, window, cx);
+                let route = routes.get(code);
+                let active_conn =
+                    route.and_then(|r| connections.iter().find(|c| c.id == r.connection_id));
+                let selected = match (active_conn, route) {
+                    (Some(conn), Some(route)) if !conn.gemini_models.is_empty() => format!(
+                        "{}:{}",
+                        conn.id,
+                        conn.selected_model(route).unwrap_or_default()
+                    ),
+                    (Some(conn), _) => conn.id.clone(),
+                    _ => "__os__".into(),
+                };
+                let label = engine_options
+                    .iter()
+                    .find(|item| item.id == selected)
+                    .unwrap_or(&engine_options[0])
+                    .label
+                    .clone();
+                let list = &st.row_engine_lists[code];
+                list.update(cx, |list, cx| {
+                    list.sync(engine_options.clone(), Some(selected), None, p, cx)
+                });
+                engine_labels.push(label);
                 if let Some(v_list) = st.row_voice_lists.get(code) {
                     v_list.update(cx, |list, cx| {
                         list.sync(voice_items, selected_voice, None, p, cx);
@@ -263,20 +333,11 @@ impl SettingsView {
             (viewport_width - if viewport_width < 640. { 32. } else { 40. }).min(960.);
         let page_width = settings_width - 48. - if viewport_width < 768. { 0. } else { 224. };
         let stacked = page_width < 576.;
-        let engine_options: Vec<SelectOption> = std::iter::once(SelectOption::new(
-            "__os__",
-            ui_text!("settings.speech.speech_page.voice"),
-        ))
-        .chain(
-            connections
-                .iter()
-                .map(|conn| SelectOption::new(&conn.id, &conn.name)),
-        )
-        .collect();
 
         for (index, code) in lang_codes.iter().enumerate() {
             let lang_info = find_lang_by_code(code);
-            let lang_name = lang_info.map_or(code.as_str(), |l| crate::i18n::language_display_name(l));
+            let lang_name =
+                lang_info.map_or(code.as_str(), |l| crate::i18n::language_display_name(l));
             let flag_code = lang_info.and_then(|l| l.flag);
             let is_extra = !DEFAULT_LANG_CODES.contains(&code.as_str());
 
@@ -333,29 +394,32 @@ impl SettingsView {
                 .items_center()
                 .gap(px(8.));
             if !connections.is_empty() {
-                let code_engine = code.clone();
-                choices = choices.child(
-                    voice_select_slot().child(
-                        mumo_select(
-                            ("speech-engine", index),
-                            engine_options.clone(),
-                            active_conn.map_or("__os__", |conn| conn.id.as_str()),
-                            &p,
-                            scheme,
-                        )
-                        .size(SelectSize::Sm)
-                        .w_full(true)
-                        .disabled(busy)
-                        .accessibility_label(ui_fmt!("settings.speech.speech_page.accessible_name",
-                            lang_name = lang_name
-                        ))
-                        .on_change(cx.listener(
-                            move |this, id: &String, _, cx| {
-                                this.speech_set_row_engine(&code_engine, id, cx);
-                            },
-                        )),
-                    ),
+                let list = &st.row_engine_lists[code];
+                let label = engine_labels[index].clone();
+                let accessible = ui_fmt!(
+                    "settings.speech.speech_page.accessible_name",
+                    lang_name = lang_name
                 );
+                choices = choices.child(voice_select_slot().child(list_popover(
+                    ("speech-engine", index),
+                    list,
+                    Anchor::TopLeft,
+                    move |_open, _, _| {
+                        mumo_button(
+                            ("speech-engine-btn", index),
+                            ButtonVariant::Outline,
+                            ButtonSize::Sm,
+                            &p,
+                        )
+                        .w_full()
+                        .justify_between()
+                        .disabled(busy)
+                        .accessibility_label(accessible)
+                        .child(div().min_w_0().truncate().child(label))
+                        .child(icon(I::CaretDown, 12.))
+                        .into_any_element()
+                    },
+                )));
             }
 
             if active_conn.is_none() {
@@ -588,25 +652,28 @@ impl SettingsView {
                 if conn.built_in_voices().is_none() {
                     let conn_fetch = conn.clone();
                     let ctrl_fetch = speech_ctrl.clone();
-                    controls_col = controls_col.child(div().flex().child(
-                        mumo_button(
-                            ("speech-reload-voices", index),
-                            ButtonVariant::Outline,
-                            ButtonSize::Sm,
-                            &p,
-                        )
-                        .child(if loading {
-                            ui_text!("settings.speech.speech_page.label_6")
-                        } else if fetch_error.is_some() {
-                            ui_text!("settings.speech.speech_page.voice_4")
-                        } else {
-                            ui_text!("settings.speech.speech_page.voice_5")
-                        })
-                        .disabled(loading)
-                        .on_click(move |_, _, cx| {
-                            ctrl_fetch.update(cx, |c, cx| c.fetch_voices(conn_fetch.clone(), cx));
-                        }),
-                    ));
+                    controls_col = controls_col.child(
+                        div().flex().child(
+                            mumo_button(
+                                ("speech-reload-voices", index),
+                                ButtonVariant::Outline,
+                                ButtonSize::Sm,
+                                &p,
+                            )
+                            .child(if loading {
+                                ui_text!("settings.speech.speech_page.label_6")
+                            } else if fetch_error.is_some() {
+                                ui_text!("settings.speech.speech_page.voice_4")
+                            } else {
+                                ui_text!("settings.speech.speech_page.voice_5")
+                            })
+                            .disabled(loading)
+                            .on_click(move |_, _, cx| {
+                                ctrl_fetch
+                                    .update(cx, |c, cx| c.fetch_voices(conn_fetch.clone(), cx));
+                            }),
+                        ),
+                    );
                 }
                 if availability == VoiceAvailability::FetchFailed {
                     controls_col = controls_col.child(
@@ -697,5 +764,27 @@ impl SettingsView {
             .child(settings_group(lang_heading, lang_card))
             .child(settings_group(conn_heading, conn_card))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_match_the_connection_without_hiding_other_voicevox_servers() {
+        let conn = SavedTtsConnection::from_json(&serde_json::json!({
+            "id":"a", "kind":"voicevox", "name":"Custom", "url":"http://127.0.0.1:50021/"
+        }))
+        .unwrap();
+        let mut preset = SpeechPreset {
+            name: "VOICEVOX".into(),
+            kind: "voicevox".into(),
+            url: Some("http://127.0.0.1:50021".into()),
+            model: None,
+        };
+        assert!(preset_added(&preset, std::slice::from_ref(&conn)));
+        preset.url = Some("http://127.0.0.1:50121".into());
+        assert!(!preset_added(&preset, &[conn]));
     }
 }

@@ -48,7 +48,7 @@ pub(super) const GEMINI_VOICES: &[&str] = &[
 #[cfg(any(windows, test))]
 pub(super) fn gemini_request(request: &Request) -> Value {
     json!({
-        "model": request.connection.model.as_deref().filter(|model| !model.is_empty()).unwrap_or("gemini-3.8-flash-tts"),
+        "model": request.connection.model.as_deref().filter(|model| !model.is_empty()).unwrap_or(crate::tts::DEFAULT_GEMINI_MODEL),
         "store": false,
         "input": [{"type": "user_input", "content": [{"type": "text", "text": request.text}]}],
         "response_format": {"type": "audio", "mime_type": "audio/wav"},

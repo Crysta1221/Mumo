@@ -280,7 +280,11 @@ impl Engine {
                     None,
                 ),
             ],
-            Self::Gemini => vec![preset("Gemini TTS", None, Some("gemini-3.8-flash-tts"))],
+            Self::Gemini => vec![preset(
+                "Gemini TTS",
+                None,
+                Some(crate::tts::DEFAULT_GEMINI_MODEL),
+            )],
             Self::Bouyomi => vec![preset(self.label(), Some("tcp://127.0.0.1:50001"), None)],
             _ => vec![preset(self.label(), None, None)],
         }

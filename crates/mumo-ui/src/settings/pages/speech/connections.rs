@@ -36,6 +36,7 @@ impl SettingsView {
             return;
         };
         let conn = SavedTtsConnection {
+            gemini_models: Vec::new(),
             gemini_provider_id: None,
             id: Uuid::new_v4().to_string(),
             name: preset.name,
@@ -329,6 +330,7 @@ impl SettingsView {
             existing && meta.address.is_some() && initial.url.as_deref().unwrap_or("") != clean_url;
         let has_auth = meta.api_key_required.is_some();
         let saved = SavedTtsConnection {
+            gemini_models: Vec::new(),
             gemini_provider_id: None,
             id: initial.id.clone(),
             name: clean_name,

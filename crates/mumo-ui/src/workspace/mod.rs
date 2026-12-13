@@ -29,7 +29,7 @@ use crate::{
     composer::Composer,
     document::DocumentView,
     motion::{EASE_IN_OUT, EASE_SETTLE, PresenceState, PresenceTiming, Transition},
-    speech_controller::{SpeechController, SpeechEvent},
+    speech_controller::{SavedTtsConnection, SpeechController, SpeechEvent},
     theme_sync::sync_base_theme,
     turn_config::{self, Model},
 };
@@ -783,7 +783,7 @@ fn palette_eq(a: &ThemePalette, b: &ThemePalette) -> bool {
 fn inspect_provider_readiness(
     paths: &AppPaths,
     settings: &SettingsFile,
-) -> (bool, Option<String>, Vec<(String, String)>) {
+) -> (bool, Option<String>, Vec<SavedTtsConnection>) {
     let mut gemini = Vec::new();
     let store = ProviderStore::new(paths);
     let ids = turn_config::merged_provider_ids(&store, settings);
@@ -811,8 +811,9 @@ fn inspect_provider_readiness(
             && tokio::runtime::Handle::current()
                 .block_on(mumo_core::byok::keys::byok_has_api_key(id.clone()))
                 .unwrap_or(false)
+            && let Some(connection) = SavedTtsConnection::from_provider(&id, &provider)
         {
-            gemini.push((id.clone(), provider.name));
+            gemini.push(connection);
         }
         if is_oauth
             && reauth_provider.is_none()
