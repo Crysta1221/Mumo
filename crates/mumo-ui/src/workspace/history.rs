@@ -709,6 +709,8 @@ impl Workspace {
                             .id("history-title")
                             .flex_1()
                             .min_w_0()
+                            .line_height(px(21.))
+                            .py(px(2.))
                             .truncate()
                             .child(session.title.clone()),
                     )
