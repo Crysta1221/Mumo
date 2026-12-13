@@ -23,9 +23,11 @@ unicode-segmentation = "1"
 uuid = { version = "1", features = ["v4"] }
 windows = "0.62"
 
-# Retain source locations in workspace backtraces without full debug information.
+# Keep development artifacts small while retaining incremental builds.
 [profile.dev]
-debug = "line-tables-only"
+debug = "none"
+opt-level = 1
+strip = "symbols"
 incremental = true
 
 [profile.dev.package."*"]
