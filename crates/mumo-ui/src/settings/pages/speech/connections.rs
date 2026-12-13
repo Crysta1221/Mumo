@@ -1,4 +1,5 @@
 use crate::components::dialog::confirm_delete_dialog;
+use crate::settings::SettingsEvent;
 
 use super::*;
 
@@ -342,78 +343,29 @@ impl SettingsView {
             executable: (meta.executable && !executable.is_empty()).then_some(executable),
         };
 
-        if let Some(st) = &mut self.speech_state
-            && let Some(ed) = &mut st.editor
-        {
-            ed.saving = true;
-            ed.set_inputs_disabled(true, cx);
-        }
-        cx.notify();
-
-        let conn_id = saved.id.clone();
         let should_write_key = has_auth && (!clean_key.is_empty() || forget_key || address_changed);
-        let key_opt = (!clean_key.is_empty()).then_some(clean_key);
-        let task = self.runtime.spawn_blocking(move || {
-            if should_write_key {
-                tts_store_key(conn_id, key_opt)?;
-            }
-            Ok::<_, String>(())
-        });
-
-        cx.spawn(async move |weak, cx| {
-            let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = weak.update(cx, |this, cx| match result {
-                Ok(()) => {
-                    let saved_json = saved.to_json();
-                    let id = saved.id.clone();
-                    if let Some(ctrl) = &this.speech {
-                        ctrl.update(cx, |c, _| c.invalidate_voices(&id));
-                    }
-                    let wrote = this.change(
-                        SettingsChange::Speech,
-                        |settings| {
-                            let mut conns = load_connections(settings);
-                            if let Some(slot) = conns.iter_mut().find(|c| c.id == id) {
-                                *slot = saved.clone();
-                            } else {
-                                conns.push(saved.clone());
-                            }
-                            settings.extra.insert(
-                                "ttsConnections".into(),
-                                Value::Array(conns.into_iter().map(|c| c.to_json()).collect()),
-                            );
-                            let _ = saved_json;
-                        },
-                        cx,
-                    );
-                    if wrote {
-                        if let Some(st) = &mut this.speech_state {
-                            st.editor = None;
-                        }
-                        this.status(
-                            ui_text!("settings.speech.save_speech_editor.speech_connection_save_done"),
-                            cx,
-                        );
-                    } else if let Some(st) = &mut this.speech_state
-                        && let Some(ed) = &mut st.editor
-                    {
-                        ed.saving = false;
-                        ed.set_inputs_disabled(false, cx);
-                    }
-                    cx.notify();
+        self.persist_speech_edit(
+            move |settings| {
+                let mut conns = load_connections(settings);
+                if let Some(slot) = conns.iter_mut().find(|c| c.id == saved.id) {
+                    *slot = saved;
+                } else {
+                    conns.push(saved);
                 }
-                Err(err) => {
-                    if let Some(st) = &mut this.speech_state
-                        && let Some(ed) = &mut st.editor
-                    {
-                        ed.saving = false;
-                        ed.set_inputs_disabled(false, cx);
-                    }
-                    this.error(err, cx);
+                settings.extra.insert(
+                    "ttsConnections".into(),
+                    Value::Array(conns.iter().map(SavedTtsConnection::to_json).collect()),
+                );
+            },
+            move |id| {
+                if should_write_key {
+                    tts_store_key(id, (!clean_key.is_empty()).then_some(clean_key))?;
                 }
-            });
-        })
-        .detach();
+                Ok(())
+            },
+            ui_text!("settings.speech.save_speech_editor.speech_connection_save_done").into(),
+            cx,
+        );
     }
 
     pub(in crate::settings) fn delete_speech_editor(&mut self, cx: &mut Context<Self>) {
@@ -429,76 +381,96 @@ impl SettingsView {
             return;
         };
 
-        if let Some(st) = &mut self.speech_state
-            && let Some(ed) = &mut st.editor
-        {
-            ed.saving = true;
-            ed.set_inputs_disabled(true, cx);
-        }
-        let id_clone = id.clone();
+        self.persist_speech_edit(
+            move |settings| {
+                let conns = load_connections(settings)
+                    .into_iter()
+                    .filter(|c| c.id != id)
+                    .map(|c| c.to_json())
+                    .collect();
+                settings
+                    .extra
+                    .insert("ttsConnections".into(), Value::Array(conns));
+                let mut routes = load_routes(settings);
+                routes.retain(|_, r| r.connection_id != id);
+                let routes_obj = routes.into_iter().map(|(k, v)| (k, v.to_json())).collect();
+                settings
+                    .extra
+                    .insert("ttsRoutes".into(), Value::Object(routes_obj));
+            },
+            move |id| {
+                if has_auth {
+                    tts_store_key(id, None)?;
+                }
+                Ok(())
+            },
+            ui_fmt!(
+                "settings.speech.delete_speech_editor.delete_done",
+                name = name
+            ),
+            cx,
+        );
+    }
+
+    fn persist_speech_edit(
+        &mut self,
+        edit: impl FnOnce(&mut SettingsFile) + Send + 'static,
+        update_key: impl FnOnce(String) -> Result<(), String> + Send + 'static,
+        success: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self
+            .speech_state
+            .as_mut()
+            .and_then(|st| st.editor.as_mut())
+            .filter(|ed| !ed.saving)
+        else {
+            return;
+        };
+        let field = editor.key_input.clone();
+        let id = editor.initial.id.clone();
+        editor.saving = true;
+        editor.set_inputs_disabled(true, cx);
+        cx.notify();
+
+        let store = self.store.clone();
+        let key_id = id.clone();
         let task = self.runtime.spawn_blocking(move || {
-            if has_auth {
-                tts_store_key(id_clone, None)?;
-            }
-            Ok::<_, String>(())
+            store.patch_with_cleanup(edit, || update_key(key_id).map_err(std::io::Error::other))
         });
         cx.spawn(async move |weak, cx| {
-            let res = task.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = weak.update(cx, |this, cx| match res {
-                Ok(()) => {
-                    if let Some(ctrl) = &this.speech {
-                        ctrl.update(cx, |c, _| c.invalidate_voices(&id));
+            let result = task
+                .await
+                .unwrap_or_else(|err| Err(std::io::Error::other(err)));
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(st) = &mut this.speech_state
+                    && let Some(ed) = &mut st.editor
+                    && ed.key_input == field
+                {
+                    if result.is_ok() {
+                        st.editor = None;
+                    } else {
+                        ed.saving = false;
+                        ed.confirm_delete = false;
+                        ed.set_inputs_disabled(false, cx);
                     }
-                    let wrote = this.change(
-                        SettingsChange::Speech,
-                        |settings| {
-                            let conns: Vec<Value> = load_connections(settings)
-                                .into_iter()
-                                .filter(|c| c.id != id)
-                                .map(|c| c.to_json())
-                                .collect();
-                            settings
-                                .extra
-                                .insert("ttsConnections".into(), Value::Array(conns));
-                            let mut routes = load_routes(settings);
-                            routes.retain(|_, r| r.connection_id != id);
-                            let routes_obj: serde_json::Map<String, Value> =
-                                routes.into_iter().map(|(k, v)| (k, v.to_json())).collect();
-                            settings
-                                .extra
-                                .insert("ttsRoutes".into(), Value::Object(routes_obj));
-                        },
+                }
+                if let Err(error) = result {
+                    this.error(
+                        ui_fmt!(
+                            "settings.navigation.change.settings_save_error",
+                            error = error
+                        ),
                         cx,
                     );
-                    if wrote {
-                        if let Some(st) = &mut this.speech_state {
-                            st.editor = None;
-                        }
-                        this.status(
-                            ui_fmt!("settings.speech.delete_speech_editor.delete_done",
-                                name = name
-                            ),
-                            cx,
-                        );
-                    } else if let Some(st) = &mut this.speech_state
-                        && let Some(ed) = &mut st.editor
-                    {
-                        ed.saving = false;
-                        ed.confirm_delete = false;
-                        ed.set_inputs_disabled(false, cx);
-                    }
-                    cx.notify();
+                    return;
                 }
-                Err(err) => {
-                    if let Some(st) = &mut this.speech_state
-                        && let Some(ed) = &mut st.editor
-                    {
-                        ed.saving = false;
-                        ed.confirm_delete = false;
-                        ed.set_inputs_disabled(false, cx);
-                    }
-                    this.error(err, cx);
+                if let Some(ctrl) = &this.speech {
+                    ctrl.update(cx, |c, _| c.invalidate_voices(&id));
                 }
+                cx.emit(SettingsEvent::Changed(SettingsChange::Speech));
+                this.status(success, cx);
+                cx.notify();
             });
         })
         .detach();
