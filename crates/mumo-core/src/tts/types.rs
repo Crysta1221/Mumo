@@ -17,6 +17,8 @@ pub struct Connection {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
+    #[serde(skip)]
+    pub gemini_provider_id: Option<String>,
     pub id: String,
     pub connection: Connection,
     pub voice_id: String,

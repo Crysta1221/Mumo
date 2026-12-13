@@ -49,7 +49,11 @@ pub(super) async fn speak(
                 result = synthesis => Some((result.map_err(|_| "音声合成が中断されました。")??, 1.0)),
             }
         } else if request.connection.kind.family() == Family::Http {
-            let key = if request.connection.kind.uses_key() {
+            let key = if request.connection.kind == Engine::Gemini
+                && let Some(id) = &request.gemini_provider_id
+            {
+                crate::byok::keys::byok_read_api_key(id.clone()).await?
+            } else if request.connection.kind.uses_key() {
                 read_key(&request.connection.id)?
             } else {
                 None

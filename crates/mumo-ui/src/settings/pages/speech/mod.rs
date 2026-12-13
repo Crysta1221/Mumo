@@ -402,9 +402,12 @@ impl SettingsView {
         let settings = self.store.snapshot();
         let routes = load_routes(&settings);
         if let Some(route) = routes.get(&code).filter(|route| {
-            load_connections(&settings)
-                .iter()
-                .any(|conn| conn.id == route.connection_id)
+            self.speech.as_ref().is_some_and(|s| {
+                s.read(cx)
+                    .connections(&settings)
+                    .iter()
+                    .any(|conn| conn.id == route.connection_id)
+            })
         }) {
             let conn_id = route.connection_id.clone();
             let voice_label = self

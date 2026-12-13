@@ -581,8 +581,9 @@ impl Workspace {
                     .unwrap_or_else(|_| turn_config::load_models(&paths, &settings)),
                 None => turn_config::load_models(&paths, &settings),
             };
-            let (has_provider, reauth_provider) = inspect_provider_readiness(&paths, &settings);
-            (models, has_provider, reauth_provider)
+            let (has_provider, reauth_provider, gemini) =
+                inspect_provider_readiness(&paths, &settings);
+            (models, has_provider, reauth_provider, gemini)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -590,7 +591,11 @@ impl Workspace {
                 if this.models_request != request {
                     return;
                 }
-                if let Ok((models, has_provider, reauth_provider)) = result {
+                if let Ok((models, has_provider, reauth_provider, gemini)) = result {
+                    this.speech.update(cx, |speech, cx| {
+                        speech.gemini_providers = gemini;
+                        cx.notify();
+                    });
                     this.models = models;
                     this.has_any_provider = has_provider;
                     this.reauth_provider_id = reauth_provider;
@@ -778,7 +783,8 @@ fn palette_eq(a: &ThemePalette, b: &ThemePalette) -> bool {
 fn inspect_provider_readiness(
     paths: &AppPaths,
     settings: &SettingsFile,
-) -> (bool, Option<String>) {
+) -> (bool, Option<String>, Vec<(String, String)>) {
+    let mut gemini = Vec::new();
     let store = ProviderStore::new(paths);
     let ids = turn_config::merged_provider_ids(&store, settings);
     let local_installed = !mumo_core::byok::managed_local::local_models_list(paths)
@@ -797,11 +803,17 @@ fn inspect_provider_readiness(
             continue;
         }
         has_provider = true;
-        let is_oauth = provider
-            .extra
-            .get("authMode")
-            .and_then(|v| serde_json::from_value::<mumo_core::byok::types::AuthMode>(v.clone()).ok())
-            == Some(mumo_core::byok::types::AuthMode::OAuth);
+        let is_oauth = provider.extra.get("authMode").and_then(|v| {
+            serde_json::from_value::<mumo_core::byok::types::AuthMode>(v.clone()).ok()
+        }) == Some(mumo_core::byok::types::AuthMode::OAuth);
+        if provider.kind == "gemini"
+            && !is_oauth
+            && tokio::runtime::Handle::current()
+                .block_on(mumo_core::byok::keys::byok_has_api_key(id.clone()))
+                .unwrap_or(false)
+        {
+            gemini.push((id.clone(), provider.name));
+        }
         if is_oauth
             && reauth_provider.is_none()
             && let Ok(Some(status)) = mumo_core::byok::oauth::oauth_status(&id)
@@ -810,7 +822,7 @@ fn inspect_provider_readiness(
             reauth_provider = Some(id);
         }
     }
-    (has_provider, reauth_provider)
+    (has_provider, reauth_provider, gemini)
 }
 
 fn now_millis() -> i64 {

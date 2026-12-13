@@ -14,7 +14,6 @@ impl SettingsView {
 
         let p = self.palette;
         let scheme = self.scheme;
-        let connections = load_connections(settings);
         let routes = load_routes(settings);
         let os_voices_map = load_os_voices(settings);
         let extra_langs = load_extra_languages(settings);
@@ -115,6 +114,7 @@ impl SettingsView {
         let rate_idx = rate_index(rate);
 
         let ctrl_read = speech_ctrl.read(cx);
+        let connections = ctrl_read.connections(settings);
         let st = self.speech_state.as_ref().expect("speech state");
 
         // 1. Speed section
@@ -200,23 +200,30 @@ impl SettingsView {
                             (!subtitle.is_empty()).then_some(subtitle.as_str()),
                             &p,
                         ))
-                        .child(with_tooltip(
-                            mumo_icon_button(
-                                SharedString::from(format!("speech-edit-conn-{index}")),
-                                I::PencilSimple,
+                        .when(conn.gemini_provider_id.is_none(), |row| {
+                            row.child(with_tooltip(
+                                mumo_icon_button(
+                                    SharedString::from(format!("speech-edit-conn-{index}")),
+                                    I::PencilSimple,
+                                    ui_text!("settings.speech.speech_page.connection_edit"),
+                                    ButtonSize::IconSm,
+                                    &p,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.open_speech_editor(
+                                            edit_conn.clone(),
+                                            true,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )),
+                                SharedString::from(format!("speech-edit-tip-{index}")),
                                 ui_text!("settings.speech.speech_page.connection_edit"),
-                                ButtonSize::IconSm,
                                 &p,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    this.open_speech_editor(edit_conn.clone(), true, window, cx);
-                                },
-                            )),
-                            SharedString::from(format!("speech-edit-tip-{index}")),
-                            ui_text!("settings.speech.speech_page.connection_edit"),
-                            &p,
-                        )),
+                            ))
+                        }),
                 );
             }
         }

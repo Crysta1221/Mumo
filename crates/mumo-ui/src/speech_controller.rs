@@ -99,6 +99,7 @@ impl SpeechEngineMeta {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedTtsConnection {
+    pub gemini_provider_id: Option<String>,
     pub id: String,
     pub name: String,
     pub kind: String,
@@ -108,8 +109,21 @@ pub struct SavedTtsConnection {
 }
 
 impl SavedTtsConnection {
+    fn gemini_provider(id: &str, name: &str) -> Self {
+        SavedTtsConnection {
+            id: format!("byok-{id}"),
+            gemini_provider_id: Some(id.to_owned()),
+            name: ui_fmt!("settings.speech.gemini_provider", name = name),
+            kind: "gemini".into(),
+            url: None,
+            model: None,
+            executable: None,
+        }
+    }
+
     pub fn from_json(value: &Value) -> Option<Self> {
         Some(Self {
+            gemini_provider_id: None,
             id: value["id"].as_str()?.to_owned(),
             name: value["name"].as_str()?.to_owned(),
             kind: value["kind"].as_str()?.to_owned(),
@@ -199,6 +213,7 @@ pub enum SpeechEvent {
 pub struct SpeechController {
     service: Arc<Service>,
     runtime: TokioHandle,
+    pub(crate) gemini_providers: Vec<(String, String)>,
     engines: Vec<SpeechEngineMeta>,
     system_voices: Vec<Voice>,
     connection_voices: HashMap<String, Vec<Voice>>,
@@ -236,6 +251,7 @@ impl SpeechController {
         let controller = Self {
             service: Arc::new(Service::default()),
             runtime,
+            gemini_providers: Vec::new(),
             engines,
             system_voices: Vec::new(),
             connection_voices: HashMap::new(),
@@ -246,6 +262,16 @@ impl SpeechController {
         };
         controller.load_system_voices(cx);
         controller
+    }
+
+    pub fn connections(&self, settings: &SettingsFile) -> Vec<SavedTtsConnection> {
+        let mut connections = load_connections(settings);
+        connections.extend(
+            self.gemini_providers
+                .iter()
+                .map(|(id, name)| SavedTtsConnection::gemini_provider(id, name)),
+        );
+        connections
     }
 
     pub fn engines(&self) -> &[SpeechEngineMeta] {
@@ -428,7 +454,7 @@ impl SpeechController {
             .get("ttsRate")
             .and_then(Value::as_f64)
             .unwrap_or(1.0) as f32;
-        let connections = load_connections(settings);
+        let connections = self.connections(settings);
         let routes = load_routes(settings);
         let os_voices = load_os_voices(settings);
 
@@ -442,10 +468,10 @@ impl SpeechController {
             if needs_voice && voice_id.is_empty() {
                 return None;
             }
-            Some((parsed, voice_id))
+            Some((parsed, voice_id, conn.gemini_provider_id.clone()))
         });
 
-        let (connection, voice_id) = match resolved_external {
+        let (connection, voice_id, gemini_provider_id) = match resolved_external {
             Some(pair) => pair,
             None => {
                 let chosen = os_voices
@@ -463,6 +489,7 @@ impl SpeechController {
                         executable: None,
                     },
                     chosen,
+                    None,
                 )
             }
         };
@@ -485,6 +512,7 @@ impl SpeechController {
         let service = self.service.clone();
         let runtime = self.runtime.clone();
         let request = Request {
+            gemini_provider_id,
             id: slot_id.clone(),
             connection,
             voice_id,
@@ -650,3 +678,15 @@ pub fn pick_os_voice(voices: &[Voice], lang_code: &str) -> Option<String> {
 
 #[allow(dead_code)]
 fn _entity_check(_: &Entity<SpeechController>) {}
+
+#[test]
+fn gemini_route_survives_rename_and_manual_connections_never_inherit_keys() {
+    let linked = SavedTtsConnection::gemini_provider("p1", "Original");
+    let renamed = SavedTtsConnection::gemini_provider("p1", "Renamed");
+    assert_eq!(linked.id, renamed.id);
+    assert_ne!(linked.name, renamed.name);
+    assert_eq!(linked.gemini_provider_id.as_deref(), Some("p1"));
+    assert_eq!(linked.into_connection().unwrap().kind, Engine::Gemini);
+    let manual = SavedTtsConnection::from_json(&linked.to_json()).unwrap();
+    assert_eq!(manual.gemini_provider_id, None);
+}

@@ -143,6 +143,7 @@ mod tests {
         let service = Service::default();
         let job = service.begin("voicepeak-check".into()).unwrap();
         let request = Request {
+            gemini_provider_id: None,
             id: job.id.clone(),
             connection,
             voice_id: voices[0].id.clone(),

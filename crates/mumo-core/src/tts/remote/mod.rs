@@ -224,6 +224,7 @@ mod tests {
 
     fn request(connection: Connection, voice_id: &str) -> Request {
         Request {
+            gemini_provider_id: None,
             id: "test-job".into(),
             connection,
             voice_id: voice_id.into(),
