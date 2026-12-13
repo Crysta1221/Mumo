@@ -804,6 +804,17 @@ fn speak_button(
     .into_any_element()
 }
 
+fn error_detail<'a>(reply: &'a Value, fallback: &'a str) -> &'a str {
+    if reply["code"] == "chatgpt_usage_limit" {
+        return ui_text!("workspace.turn.usage_limit_hint");
+    }
+    ["message", "error"]
+        .into_iter()
+        .filter_map(|key| reply[key].as_str())
+        .find(|text| !text.trim().is_empty())
+        .unwrap_or(fallback)
+}
+
 fn error_reply_card(
     id: &str,
     reply: &Value,
@@ -815,6 +826,16 @@ fn error_reply_card(
     let providers_action = state.actions.clone();
 
     div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(8.))
+        .w_full()
+        .child(
+            div()
+                .w_full()
+                .child(error_detail(reply, ui_text!("messages.error_reply_card.error")).to_owned()),
+        )
         .when(code != "scope_blocked", |card| {
             card.child(
                 div()
@@ -853,4 +874,32 @@ fn error_reply_card(
             )
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::error_detail;
+    use serde_json::json;
+
+    #[test]
+    fn quota_replies_keep_recovery_guidance_in_history() {
+        let reply = json!({"code": "chatgpt_usage_limit", "message": "quota"});
+        assert_eq!(
+            error_detail(&reply, "fallback"),
+            ui_text!("workspace.turn.usage_limit_hint")
+        );
+    }
+
+    #[test]
+    fn errors_use_the_first_nonempty_detail_or_card_fallback() {
+        assert_eq!(
+            error_detail(&json!({"message":"timeout","error":"old"}), "fallback"),
+            "timeout"
+        );
+        assert_eq!(
+            error_detail(&json!({"message":" ", "error":"offline"}), "fallback"),
+            "offline"
+        );
+        assert_eq!(error_detail(&json!({}), "fallback"), "fallback");
+    }
 }

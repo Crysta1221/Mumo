@@ -118,7 +118,7 @@ impl Workspace {
             .as_ref()
             .is_some_and(|file| self.jobs.contains_key(&file.id))
         {
-            self.show_error(ui_text!("workspace.attachment.blocked.busy"), cx);
+            self.show_chat_error(ui_text!("workspace.attachment.blocked.busy"), cx);
             return None;
         }
         self.attachment_request = self.attachment_request.wrapping_add(1);
@@ -148,16 +148,16 @@ impl Workspace {
                 }
             }
             AttachmentBlockReason::LearnModeUnsupported => {
-                self.show_error(ui_text!("workspace.attachment.blocked.learn_mode"), cx);
+                self.show_chat_error(ui_text!("workspace.attachment.blocked.learn_mode"), cx);
             }
             AttachmentBlockReason::UnsupportedImage => {
-                self.show_error(
+                self.show_chat_error(
                     ui_text!("workspace.attachment.blocked.unsupported_image"),
                     cx,
                 );
             }
             AttachmentBlockReason::UnsupportedPdf => {
-                self.show_error(ui_text!("workspace.attachment.blocked.unsupported_pdf"), cx);
+                self.show_chat_error(ui_text!("workspace.attachment.blocked.unsupported_pdf"), cx);
             }
         }
     }
@@ -220,7 +220,7 @@ impl Workspace {
             .find(|path| path_mime(path).is_some())
             .cloned()
         else {
-            self.show_error(
+            self.show_chat_error(
                 ui_text!("workspace.attachment.load_path.file_attachment_error"),
                 cx,
             );
@@ -260,7 +260,7 @@ impl Workspace {
             })
         });
         let Some(image) = image else {
-            self.show_error(
+            self.show_chat_error(
                 ui_text!("workspace.attachment.paste_image.clipboard_image"),
                 cx,
             );
@@ -328,7 +328,7 @@ impl Workspace {
                     .update(cx, |composer, cx| composer.focus(window, cx));
             }
             Err(error) if self.mode == mode => {
-                self.show_error(error, cx);
+                self.show_chat_error(error, cx);
             }
             _ => {}
         }

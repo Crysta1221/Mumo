@@ -256,7 +256,7 @@ impl Workspace {
             }
             ComposerEvent::OpenChatGptUsage => {
                 if let Err(err) = open::that_detached(CHATGPT_USAGE_SETTINGS_URL) {
-                    self.show_error(err.to_string(), cx);
+                    self.show_chat_error(err.to_string(), cx);
                 }
             }
             ComposerEvent::Styles => self.open_settings(SettingsSection::Styles, window, cx),
@@ -274,19 +274,19 @@ impl Workspace {
     ) {
         match state {
             ComposerSetupState::NoProvider => {
-                self.show_error(ui_text!("workspace.turn.setup_required.no_provider"), cx);
+                self.show_chat_error(ui_text!("workspace.turn.setup_required.no_provider"), cx);
                 self.open_add_provider(window, cx);
             }
             ComposerSetupState::ModelUnselected => {
-                self.show_error(ui_text!("workspace.turn.setup_required.choose_model"), cx);
+                self.show_chat_error(ui_text!("workspace.turn.setup_required.choose_model"), cx);
                 self.open_settings(SettingsSection::Models, window, cx);
             }
             ComposerSetupState::ReauthRequired { provider_id } => {
-                self.show_error(ui_text!("workspace.turn.setup_required.reauth"), cx);
+                self.show_chat_error(ui_text!("workspace.turn.setup_required.reauth"), cx);
                 self.open_provider_settings(provider_id, window, cx);
             }
             ComposerSetupState::ModeNeedsCompatibleModel => {
-                self.show_error(
+                self.show_chat_error(
                     ui_fmt!(
                         "workspace.turn.setup_required.mode_unavailable",
                         mode = crate::composer::mode_label(self.mode)

@@ -151,6 +151,7 @@ pub struct Workspace {
     history_rename: Option<history::HistoryRename>,
     chat_scroll: ScrollHandle,
     chat_limit: usize,
+    chat_errors: HashMap<Option<String>, Vec<ChatError>>,
     chat_extent: Rc<Cell<Pixels>>,
     chat_anchor: Option<(Pixels, Pixels)>,
     pub(super) pending_scroll_message: Option<String>,
@@ -288,7 +289,7 @@ impl Workspace {
                             document.show_toast(error.clone(), ToastTone::Error, cx);
                         });
                     } else {
-                        this.show_error(error.clone(), cx);
+                        this.show_chat_error(error.clone(), cx);
                     }
                 }
                 cx.notify();
@@ -429,6 +430,7 @@ impl Workspace {
             history_rename: None,
             chat_scroll: ScrollHandle::new(),
             chat_limit: CHAT_PAGE_SIZE,
+            chat_errors: HashMap::new(),
             chat_extent: Rc::default(),
             chat_anchor: None,
             pending_scroll_message: None,
@@ -541,6 +543,29 @@ impl Workspace {
     pub(super) fn close_open_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((_, doc, _)) = self.open_document.take() {
             doc.update(cx, |doc, cx| doc.clear_images(window, cx));
+        }
+    }
+
+    fn chat_id(&self) -> Option<String> {
+        self.session.as_ref().map(|file| file.id.clone())
+    }
+
+    fn show_chat_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.record_chat_error(self.chat_id(), message.into());
+        cx.notify();
+    }
+
+    fn record_chat_error(&mut self, id: Option<String>, message: String) {
+        let position = (id == self.chat_id()).then(|| {
+            self.chat_scroll.scroll_to_bottom();
+            self.session.as_ref().map_or(0, |file| file.messages.len())
+        });
+        let errors = self.chat_errors.entry(id).or_default();
+        if !errors
+            .last()
+            .is_some_and(|last| last.position == position && last.message == message)
+        {
+            errors.push(ChatError { position, message });
         }
     }
 
@@ -722,14 +747,14 @@ impl Workspace {
             },
             None => ui_text!("workspace.navigation.open_settings.settings_file_load").into(),
         };
-        self.toast_seq = self.toast_seq.wrapping_add(1);
-        self.toast = Some(ToastMessage {
-            id: self.toast_seq,
-            tone: ToastTone::Error,
-            text: message,
-            title: None,
-        });
+        self.record_chat_error(self.chat_id(), message);
     }
+}
+
+// Keep local errors out of model context and stored message pairs.
+struct ChatError {
+    position: Option<usize>,
+    message: String,
 }
 
 impl Drop for Workspace {

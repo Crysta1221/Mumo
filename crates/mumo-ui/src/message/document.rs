@@ -330,10 +330,7 @@ pub(super) fn document_error_card(
 ) -> AnyElement {
     let action_handler = state.actions.clone();
     let error_action = classify_pdf_error_action(reply);
-    let message = reply["message"]
-        .as_str()
-        .or_else(|| reply["error"].as_str())
-        .unwrap_or(ui_text!("messages.document.pdf_translation_failed"));
+    let message = super::error_detail(reply, ui_text!("messages.document.pdf_translation_failed"));
     let button_label = match error_action {
         PdfErrorAction::RepickPdf => ui_text!("messages.document.repick_pdf"),
         PdfErrorAction::Retry => ui_text!("common.retry"),

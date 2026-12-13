@@ -79,6 +79,7 @@ impl Workspace {
         self.close_open_document(window, cx);
         self.session_request = self.session_request.wrapping_add(1);
         self.loading = None;
+        self.chat_errors.remove(&None);
         self.session = None;
         self.session_needs_creation = false;
         self.model_override = None;
@@ -168,6 +169,12 @@ impl Workspace {
                         });
                         let pending_target =
                             required_limit.and_then(|_| target_message_id.clone());
+                        this.chat_errors.remove(&None);
+                        if let Some(errors) = this.chat_errors.get_mut(&Some(file.id.clone())) {
+                            for error in errors {
+                                error.position.get_or_insert(file.messages.len());
+                            }
+                        }
                         this.session = Some(file);
                         this.session_needs_creation = false;
                         this.model_override = None;
@@ -784,6 +791,7 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(Ok(())) => {
+                        this.chat_errors.remove(&Some(id.clone()));
                         if this.session.as_ref().is_some_and(|file| file.id == id)
                             || this.loading.as_ref() == Some(&id)
                         {

@@ -173,6 +173,9 @@ impl Workspace {
                 extra: Default::default(),
             });
             self.session_needs_creation = true;
+            if let Some(errors) = self.chat_errors.remove(&None) {
+                self.chat_errors.insert(self.chat_id(), errors);
+            }
         }
         let session = self.session.as_ref().expect("turn has a session");
         let new_session = self.session_needs_creation.then(|| session.clone());
@@ -275,7 +278,7 @@ impl Workspace {
             return;
         };
         let Some(model) = self.active_model(*mode) else {
-            self.show_error(
+            self.show_chat_error(
                 ui_text!("workspace.turn.retry_message.retry_model_select_required"),
                 cx,
             );
@@ -562,22 +565,9 @@ impl Workspace {
                         reply: Some(reply), ..
                     } = &turn.messages[1]
                     && reply["type"] == "error"
+                    && reply["code"] == "oauth_reauth_required"
                 {
-                    let code = reply["code"].as_str().unwrap_or("");
-                    if code == "oauth_reauth_required" {
-                        // Refresh provider readiness so the composer immediately shows the reauth CTA.
-                        self.reload_models(window, cx);
-                    }
-                    let toast_text = if code == "chatgpt_usage_limit" {
-                        ui_text!("workspace.turn.usage_limit_hint").to_owned()
-                    } else {
-                        reply["message"]
-                            .as_str()
-                            .or_else(|| reply["error"].as_str())
-                            .unwrap_or(ui_text!("messages.error_reply_card.error"))
-                            .to_owned()
-                    };
-                    self.show_error(toast_text, cx);
+                    self.reload_models(window, cx);
                 }
                 if let Some(file) = self.session.as_mut().filter(|file| file.id == session_id) {
                     self.session_needs_creation &= turn.save_error.is_some();
@@ -608,10 +598,10 @@ impl Workspace {
                     }
                 }
                 if let Some(err) = turn.save_error {
-                    self.show_error(err, cx);
+                    self.record_chat_error(Some(session_id), err);
                 }
             }
-            Err(error) => self.show_error(error, cx),
+            Err(error) => self.record_chat_error(Some(session_id), error),
         }
         self.reload_history(window, cx);
         self.refresh_composer(window, cx);

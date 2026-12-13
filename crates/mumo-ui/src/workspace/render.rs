@@ -159,7 +159,8 @@ impl Render for Workspace {
                 })
                 .map(|job| (&job.user, job.stream.clone()))
         });
-        let has_chat = self.session.is_some();
+        let errors = self.chat_errors.get(&self.chat_id());
+        let has_chat = self.session.is_some() || errors.is_some();
         let chat_scroll = self.chat_scroll.clone();
         let messages = self
             .session
@@ -205,7 +206,28 @@ impl Render for Workspace {
                 .into_any_element(),
             );
         }
+        let mut errors = errors.into_iter().flatten().peekable();
+        let mut append_errors = |elements: &mut Vec<AnyElement>, index: usize| {
+            while let Some(error) = errors
+                .next_if(|e| e.position.unwrap_or(messages.len()).min(messages.len()) <= index)
+            {
+                if error.position.is_some_and(|pos| pos < first) {
+                    continue;
+                }
+                elements.push(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.))
+                        .text_color(rgb(palette.destructive.rgb()))
+                        .child(icon(I::WarningCircle, 16.))
+                        .child(div().flex_1().min_w_0().child(error.message.clone()))
+                        .into_any_element(),
+                );
+            }
+        };
         for (index, message) in messages.iter().enumerate().skip(first) {
+            append_errors(&mut message_elements, index);
             if prev_mode != Some(message.mode()) {
                 message_elements.push(mode_divider(
                     message.mode(),
@@ -276,6 +298,7 @@ impl Render for Workspace {
                 message_elements.push(msg_el);
             }
         }
+        append_errors(&mut message_elements, messages.len());
         if let Some((pending_user, stream)) = pending {
             if prev_mode != Some(pending_user.mode()) {
                 message_elements.push(mode_divider(

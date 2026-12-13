@@ -269,7 +269,7 @@ impl Workspace {
             return;
         };
         let Ok(doc_reply) = serde_json::from_value::<DocumentReply>(reply.clone()) else {
-            self.show_error(
+            self.show_chat_error(
                 ui_text!("workspace.reply.open_document_modal.pdf_translation_load_error"),
                 cx,
             );
@@ -281,7 +281,7 @@ impl Workspace {
                 _ => None,
             })
         else {
-            self.show_error(
+            self.show_chat_error(
                 ui_text!("workspace.reply.open_document_modal.pdf_error"),
                 cx,
             );
@@ -386,7 +386,7 @@ impl Workspace {
                         this.open_document = Some((location, doc_view, sub));
                         cx.notify();
                     }
-                    Err(err) => this.show_error(err, cx),
+                    Err(err) => this.show_chat_error(err, cx),
                 }
             });
         })
@@ -559,11 +559,12 @@ impl Workspace {
                 self.reload_history(window, cx);
             }
             Ok(None) => {}
-            Err(error) => self.show_error(
-                ui_fmt!("workspace.reply.finish_reply_save.history_save_error",
+            Err(error) => self.record_chat_error(
+                Some(location.session_id.clone()),
+                ui_fmt!(
+                    "workspace.reply.finish_reply_save.history_save_error",
                     error = error
                 ),
-                cx,
             ),
         }
         cx.notify();
