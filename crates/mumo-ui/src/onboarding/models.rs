@@ -1,46 +1,28 @@
-use std::collections::{BTreeMap, HashMap};
+use crate::{
+    components::model_picker::{ModelPicker, model_pickers},
+    turn_config::roles::{Role, role_allows, role_pin, set_role_pin},
+};
+use std::collections::BTreeMap;
 
 use gpui_kit::{
-    Anchor, AnyElement, AppContext as _, Context, FontWeight, IntoElement, ParentElement, Styled,
-    Window, div, prelude::FluentBuilder as _, px, rgb,
+    AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div,
+    prelude::FluentBuilder as _, px, rgb,
 };
-use mumo_core::storage::{Mode, SettingsFile};
+use mumo_core::storage::SettingsFile;
 use serde_json::{Map, Value, json};
 
 use crate::{
     assets::{PhosphorIcon as I, icon},
-    components::{
-        ButtonSize, ButtonVariant, ListPopoverList, ListPopoverSelected, PopoverItem, list_popover,
-        mumo_button, reveal::reveal_lazy, with_tooltip,
-    },
-    motion::{hover_strong_bg, rgba_alpha},
+    components::{ButtonSize, ButtonVariant, ListPopoverList, mumo_button, reveal::reveal_lazy},
+    motion::rgba_alpha,
     settings::{SettingsChange, has_chatgpt_oauth_provider, parts, render_chatgpt_usage_banner},
     turn_config::{Model, load_models},
 };
 
 use super::OnboardingView;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum OnboardingRole {
-    Translate,
-    Talk,
-    Learn,
-    Snapshot,
-}
-
-impl OnboardingRole {
-    pub(super) const ALL: [Self; 4] = [Self::Translate, Self::Talk, Self::Learn, Self::Snapshot];
-
-    pub(super) fn key(self) -> &'static str {
-        match self {
-            Self::Translate => "translate",
-            Self::Talk => "talk",
-            Self::Learn => "learn",
-            Self::Snapshot => "snapshot",
-        }
-    }
-
-    pub(super) fn label(self) -> &'static str {
+impl Role {
+    pub(super) fn onboarding_label(self) -> &'static str {
         match self {
             Self::Translate => ui_text!("onboarding.models.role.translate"),
             Self::Talk => ui_text!("onboarding.models.role.talk"),
@@ -57,57 +39,13 @@ impl OnboardingRole {
             Self::Snapshot => ui_text!("onboarding.models.description.snapshot"),
         }
     }
-
-    fn mode(self) -> Option<Mode> {
-        match self {
-            Self::Translate => Some(Mode::Translate),
-            Self::Talk => Some(Mode::Talk),
-            Self::Learn => Some(Mode::Learn),
-            Self::Snapshot => None,
-        }
-    }
 }
-
-pub(super) fn role_pin(settings: &SettingsFile, role: OnboardingRole) -> Option<&str> {
-    settings
-        .extra
-        .get("roleModels")
-        .and_then(|roles| roles.get(role.key()))
-        .and_then(Value::as_str)
-        .filter(|pin| !pin.is_empty())
-}
-
-pub(super) fn role_allows(model: &Model, role: OnboardingRole) -> bool {
-    role.mode().is_none_or(|mode| model.usable_in(mode))
-}
-
-fn unassigned_label(role: OnboardingRole) -> &'static str {
-    if role == OnboardingRole::Snapshot {
+fn unassigned_label(role: Role) -> &'static str {
+    if role == Role::Snapshot {
         ui_text!("onboarding.models.use_translate")
     } else {
         ui_text!("onboarding.models.unassigned")
     }
-}
-
-fn role_choices(models: &[Model], role: OnboardingRole) -> Vec<PopoverItem> {
-    let mut groups = Vec::<Vec<PopoverItem>>::new();
-    let mut indexes = HashMap::new();
-    for model in models.iter().filter(|model| role_allows(model, role)) {
-        let index = *indexes.entry(&model.target.provider_id).or_insert_with(|| {
-            groups.push(Vec::new());
-            groups.len() - 1
-        });
-        let mut option =
-            PopoverItem::new(&model.reference, &model.name).with_group(&model.provider_name);
-        option.keywords = format!("{} {}", model.raw_model_id, model.provider_name);
-        if model.target.translation_only {
-            option = option.with_badge(ui_text!("common.translation_only"));
-        }
-        groups[index].push(option);
-    }
-    std::iter::once(PopoverItem::new("", unassigned_label(role)))
-        .chain(groups.into_iter().flatten())
-        .collect()
 }
 
 /// Fill missing roles without changing manual choices. Snapshot inherits Translate.
@@ -115,22 +53,18 @@ fn compute_role_assignments(
     models: &[Model],
     existing_roles: &Map<String, Value>,
 ) -> BTreeMap<&'static str, Option<String>> {
-    [
-        OnboardingRole::Translate,
-        OnboardingRole::Talk,
-        OnboardingRole::Learn,
-    ]
-    .into_iter()
-    .map(|role| {
-        let pinned = existing_roles.get(role.key()).and_then(Value::as_str);
-        let mut candidates = models.iter().filter(|model| role_allows(model, role));
-        let selected = candidates
-            .clone()
-            .find(|model| Some(model.reference.as_str()) == pinned)
-            .or_else(|| candidates.next());
-        (role.key(), selected.map(|model| model.reference.clone()))
-    })
-    .collect()
+    [Role::Translate, Role::Talk, Role::Learn]
+        .into_iter()
+        .map(|role| {
+            let pinned = existing_roles.get(role.key()).and_then(Value::as_str);
+            let mut candidates = models.iter().filter(|model| role_allows(model, role));
+            let selected = candidates
+                .clone()
+                .find(|model| Some(model.reference.as_str()) == pinned)
+                .or_else(|| candidates.next());
+            (role.key(), selected.map(|model| model.reference.clone()))
+        })
+        .collect()
 }
 
 impl OnboardingView {
@@ -138,48 +72,24 @@ impl OnboardingView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> [gpui_kit::Entity<ListPopoverList>; 4] {
-        OnboardingRole::ALL.map(|role| {
-            let picker = cx.new(|cx| {
-                let mut list =
-                    ListPopoverList::new(ui_text!("onboarding.models.search"), true, window, cx);
-                list.set_width(288.);
-                list
-            });
-            cx.subscribe_in(&picker, window, move |this, _, event, _, cx| {
-                if let ListPopoverSelected::Item(reference) = event {
-                    this.assign_role(role, (!reference.is_empty()).then(|| reference.clone()), cx);
-                }
-            })
-            .detach();
-            picker
-        })
+        model_pickers(
+            ui_text!("onboarding.models.search"),
+            window,
+            cx,
+            Self::assign_role,
+        )
     }
 
     pub(super) fn assign_role(
         &mut self,
-        role: OnboardingRole,
+        role: Role,
         reference: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let clear = reference.is_none();
         self.patch_settings(
             SettingsChange::Models,
-            |settings| {
-                let roles = settings
-                    .extra
-                    .entry("roleModels".into())
-                    .or_insert_with(|| json!({}));
-                if let Some(roles) = roles.as_object_mut() {
-                    match reference {
-                        Some(reference) => {
-                            roles.insert(role.key().into(), json!(reference));
-                        }
-                        None => {
-                            roles.remove(role.key());
-                        }
-                    }
-                }
-            },
+            |settings| set_role_pin(settings, role, reference),
             cx,
         );
         if clear && role_pin(&self.store.snapshot(), role).is_none() {
@@ -249,7 +159,7 @@ impl OnboardingView {
     #[allow(clippy::too_many_arguments)]
     fn render_role_row(
         &self,
-        role: OnboardingRole,
+        role: Role,
         picker: &gpui_kit::Entity<ListPopoverList>,
         settings: &SettingsFile,
         models: &[Model],
@@ -258,81 +168,14 @@ impl OnboardingView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let p = self.palette;
-        let hovered = hover_strong_bg(&p);
-        let pinned = role_pin(settings, role);
-        let chosen = pinned.and_then(|pin| {
-            models
-                .iter()
-                .find(|model| model.reference == pin && role_allows(model, role))
-        });
-        let eligible_count = models.iter().filter(|m| role_allows(m, role)).count();
-        let label = chosen.map_or_else(
-            || unassigned_label(role).to_owned(),
-            |model| model.name.clone(),
-        );
-        let selected = Some(chosen.map_or_else(String::new, |model| model.reference.clone()));
-        picker.update(cx, |list, cx| {
-            list.sync(role_choices(models, role), selected, None, p, cx)
-        });
-        let logo = chosen.map(|model| (model.target.provider_id.clone(), model.kind));
-        let disabled = eligible_count == 0;
-
-        let control: AnyElement = if disabled {
-            mumo_button(
-                ("ob-role-empty", role as usize),
-                ButtonVariant::Outline,
-                ButtonSize::Default,
-                &p,
-            )
-            .disabled(true)
-            .when_else(stack_controls, |b| b.w_full(), |b| b.w(px(256.)))
-            .gap(px(8.))
-            .justify_start()
-            .font_weight(FontWeight::NORMAL)
-            .child(icon(I::Sparkle, 16.))
-            .child(div().min_w_0().flex_1().truncate().child(label))
-            .child(
-                div()
-                    .text_color(rgb(p.muted_foreground.rgb()))
-                    .child(icon(I::CaretUpDown, 16.)),
-            )
-            .into_any_element()
-        } else {
-            list_popover(
-                ("ob-role-picker", role as usize),
-                picker,
-                Anchor::TopRight,
-                move |open, _, _| {
-                    let tooltip = label.clone();
-                    let button = mumo_button(
-                        ("ob-role-trigger", role as usize),
-                        ButtonVariant::Outline,
-                        ButtonSize::Default,
-                        &p,
-                    )
-                    .when_else(stack_controls, |b| b.w_full(), |b| b.w(px(256.)))
-                    .gap(px(8.))
-                    .justify_start()
-                    .font_weight(FontWeight::NORMAL)
-                    .when(open, |b| b.bg(hovered))
-                    .accessibility_label(ui_fmt!("onboarding.models.role_accessible", role.label()))
-                    .child(match &logo {
-                        Some((id, kind)) => parts::provider_logo(id, *kind, 16., &p),
-                        None => icon(I::Sparkle, 16.).into_any_element(),
-                    })
-                    .child(div().min_w_0().flex_1().truncate().child(label.clone()))
-                    .child(
-                        div()
-                            .text_color(rgb(p.muted_foreground.rgb()))
-                            .child(icon(I::CaretUpDown, 16.)),
-                    );
-                    with_tooltip(button, ("ob-role-tip", role as usize), tooltip, &p)
-                        .into_any_element()
-                },
-            )
-            .into_any_element()
-        };
-
+        let (control, _) = ModelPicker {
+            role,
+            picker,
+            unassigned: unassigned_label(role),
+            accessible: ui_fmt!("onboarding.models.role_accessible", role.onboarding_label()),
+            stack_controls,
+        }
+        .render(settings, models, p, cx);
         parts::group_row(&p, divider)
             .flex_col()
             .items_stretch()
@@ -353,7 +196,11 @@ impl OnboardingView {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().font_weight(FontWeight::MEDIUM).child(role.label()))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(role.onboarding_label()),
+                            )
                             .child(
                                 div()
                                     .text_size(px(12.))
@@ -378,16 +225,12 @@ impl OnboardingView {
                 .into_any_element();
         }
 
-        let has_chat_model = models.iter().any(|m| role_allows(m, OnboardingRole::Talk));
-        let missing_role = [
-            OnboardingRole::Translate,
-            OnboardingRole::Talk,
-            OnboardingRole::Learn,
-        ]
-        .into_iter()
-        .any(|role| {
-            role_pin(&settings, role).is_none() && models.iter().any(|m| role_allows(m, role))
-        });
+        let has_chat_model = models.iter().any(|m| role_allows(m, Role::Talk));
+        let missing_role = [Role::Translate, Role::Talk, Role::Learn]
+            .into_iter()
+            .any(|role| {
+                role_pin(&settings, role).is_none() && models.iter().any(|m| role_allows(m, role))
+            });
         let show_chatgpt_usage = has_chatgpt_oauth_provider(&self.paths);
 
         let header = div()
@@ -434,7 +277,7 @@ impl OnboardingView {
 
         // Primary translation model displayed first so users can review and click Next immediately.
         let translate_card = parts::group_surface(&p).child(self.render_role_row(
-            OnboardingRole::Translate,
+            Role::Translate,
             &self.model_pickers[0],
             &settings,
             &models,
@@ -452,13 +295,9 @@ impl OnboardingView {
                     let models = load_models(&this.paths, &settings);
                     let stack_controls = window.viewport_size().width < px(640.);
                     let mut card = parts::group_surface(&this.palette);
-                    for (offset, role) in [
-                        OnboardingRole::Talk,
-                        OnboardingRole::Learn,
-                        OnboardingRole::Snapshot,
-                    ]
-                    .into_iter()
-                    .enumerate()
+                    for (offset, role) in [Role::Talk, Role::Learn, Role::Snapshot]
+                        .into_iter()
+                        .enumerate()
                     {
                         card = card.child(this.render_role_row(
                             role,

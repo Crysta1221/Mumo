@@ -1,3 +1,4 @@
+use crate::turn_config::roles::{Role, role_allows, role_pin};
 use gpui_kit::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder as _, px, rgb,
@@ -24,10 +25,7 @@ use crate::{
     turn_config::load_models,
 };
 
-use super::{
-    OnboardingView, Step,
-    models::{OnboardingRole, role_pin},
-};
+use super::{OnboardingView, Step};
 
 pub(super) struct SnapshotDownloadDialog {
     pub(super) pack_id: &'static str,
@@ -233,18 +231,18 @@ impl OnboardingView {
         };
 
         let models = load_models(&self.paths, &settings);
-        let find_model = |role: OnboardingRole| -> Option<String> {
+        let find_model = |role: Role| -> Option<String> {
             role_pin(&settings, role)
                 .and_then(|pin| {
                     models
                         .iter()
-                        .find(|m| m.reference == pin && super::models::role_allows(m, role))
+                        .find(|m| m.reference == pin && role_allows(m, role))
                 })
                 .map(|m| format!("{} / {}", m.provider_name, m.name))
         };
-        let translate_label = find_model(OnboardingRole::Translate)
+        let translate_label = find_model(Role::Translate)
             .unwrap_or_else(|| ui_text!("onboarding.models.unassigned").to_owned());
-        let model_summary = if let Some(talk_label) = find_model(OnboardingRole::Talk) {
+        let model_summary = if let Some(talk_label) = find_model(Role::Talk) {
             ui_fmt!(
                 "onboarding.ready.model_summary",
                 translate = translate_label,
@@ -634,11 +632,11 @@ impl OnboardingView {
                     .items_center()
                     .justify_center()
                     .gap(px(12.))
-                    .child(
-                        div()
-                            .text_color(rgb(p.primary.rgb()))
-                            .child(icon_weighted(I::CheckCircle, 36., PhosphorWeight::Fill)),
-                    )
+                    .child(div().text_color(rgb(p.primary.rgb())).child(icon_weighted(
+                        I::CheckCircle,
+                        36.,
+                        PhosphorWeight::Fill,
+                    )))
                     .child(
                         div()
                             .text_size(px(14.))

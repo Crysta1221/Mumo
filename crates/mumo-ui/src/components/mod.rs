@@ -6,6 +6,7 @@ pub mod highlight;
 pub(crate) mod input;
 pub(crate) use input::SecretInput;
 pub mod list_popover;
+pub(crate) mod model_picker;
 mod popover;
 pub mod progress;
 pub mod result_card;

@@ -1,3 +1,4 @@
+pub(crate) mod roles;
 use crate::preferences;
 
 use std::collections::{BTreeMap, HashMap, HashSet};

@@ -1,34 +1,12 @@
-use crate::components::{
-    ListPopoverList, ListPopoverSelected, PopoverItem, list_popover, reveal::reveal_lazy,
-};
+use crate::components::{ListPopoverList, reveal::reveal_lazy};
 use crate::settings::*;
 use crate::turn_config::{Model, load_models};
-use gpui_kit::Anchor;
-use mumo_core::storage::Mode;
-use std::collections::HashMap;
-
-/// The four roles a model can be pinned to, mirroring `roleModels` in settings.json.
-/// Talk and Learn reject translation-only models through `Model::usable_in`; the
-/// Snapshot role accepts every model and falls back to the translate role.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::settings) enum Role {
-    Translate,
-    Talk,
-    Learn,
-    Snapshot,
-}
-
+use crate::{
+    components::model_picker::{ModelPicker, model_pickers},
+    turn_config::roles::{Role, role_allows, role_pin, set_role_pin},
+};
 impl Role {
-    fn key(self) -> &'static str {
-        match self {
-            Self::Translate => "translate",
-            Self::Talk => "talk",
-            Self::Learn => "learn",
-            Self::Snapshot => "snapshot",
-        }
-    }
-
-    fn label(self) -> &'static str {
+    fn settings_label(self) -> &'static str {
         match self {
             Self::Translate => ui_text!("common.translate"),
             Self::Talk => ui_text!("settings.models.chat"),
@@ -36,19 +14,7 @@ impl Role {
             Self::Snapshot => ui_text!("common.snapshot"),
         }
     }
-
-    fn mode(self) -> Option<Mode> {
-        match self {
-            Self::Translate => Some(Mode::Translate),
-            Self::Talk => Some(Mode::Talk),
-            Self::Learn => Some(Mode::Learn),
-            Self::Snapshot => None,
-        }
-    }
 }
-
-const ROLES: [Role; 4] = [Role::Translate, Role::Talk, Role::Learn, Role::Snapshot];
-
 impl SettingsView {
     pub(in crate::settings) fn begin_models(
         &mut self,
@@ -65,21 +31,12 @@ impl SettingsView {
                     let pin = role_pin(&settings, role);
                     pin.is_some() && pin != translate_pin
                 });
-        self.model_pickers = Some(ROLES.map(|role| {
-            let picker = cx.new(|cx| {
-                let mut list =
-                    ListPopoverList::new(ui_text!("settings.models.model"), true, window, cx);
-                list.set_width(288.);
-                list
-            });
-            cx.subscribe_in(&picker, window, move |this, _, event, _, cx| {
-                if let ListPopoverSelected::Item(reference) = event {
-                    this.assign_role(role, (!reference.is_empty()).then(|| reference.clone()), cx);
-                }
-            })
-            .detach();
-            picker
-        }));
+        self.model_pickers = Some(model_pickers(
+            ui_text!("settings.models.model"),
+            window,
+            cx,
+            Self::assign_role,
+        ));
     }
 
     /// Writes the role pin to `roleModels.<role>`, removing the key when unassigned.
@@ -91,22 +48,7 @@ impl SettingsView {
     ) {
         self.change(
             SettingsChange::Models,
-            |settings| {
-                let roles = settings
-                    .extra
-                    .entry("roleModels".into())
-                    .or_insert_with(|| json!({}));
-                if let Some(roles) = roles.as_object_mut() {
-                    match reference {
-                        Some(reference) => {
-                            roles.insert(role.key().into(), json!(reference));
-                        }
-                        None => {
-                            roles.remove(role.key());
-                        }
-                    }
-                }
-            },
+            |settings| set_role_pin(settings, role, reference),
             cx,
         );
     }
@@ -275,87 +217,14 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Div {
         let p = self.palette;
-        let hovered = crate::motion::hover_strong_bg(&p);
-        let pinned = role_pin(settings, role);
-        let chosen = pinned.and_then(|pin| {
-            models
-                .iter()
-                .find(|model| model.reference == pin && role_allows(model, role))
-        });
-        let eligible_count = models.iter().filter(|m| role_allows(m, role)).count();
-        let label = chosen.map_or_else(
-            || unassigned_label(role).to_owned(),
-            |model| model.name.clone(),
-        );
-        let selected = Some(chosen.map_or_else(String::new, |model| model.reference.clone()));
-        picker.update(cx, |list, cx| {
-            list.sync(role_choices(models, role), selected, None, p, cx)
-        });
-        let logo = chosen.map(|model| (model.target.provider_id.clone(), model.kind));
-        let control: AnyElement = if eligible_count == 0 {
-            mumo_button(
-                ("role-empty", role as usize),
-                ButtonVariant::Outline,
-                ButtonSize::Default,
-                &p,
-            )
-            .disabled(true)
-            .when_else(
-                stack_controls,
-                |button| button.w_full(),
-                |button| button.w(px(256.)),
-            )
-            .gap(px(8.))
-            .justify_start()
-            .font_weight(FontWeight::NORMAL)
-            .child(icon(I::Sparkle, 16.))
-            .child(div().min_w_0().flex_1().truncate().child(label))
-            .child(
-                div()
-                    .text_color(rgb(p.muted_foreground.rgb()))
-                    .child(icon(I::CaretUpDown, 16.)),
-            )
-            .into_any_element()
-        } else {
-            list_popover(
-                ("role-picker", role as usize),
-                picker,
-                Anchor::TopRight,
-                move |open, _, _| {
-                    let tooltip = label.clone();
-                    let button = mumo_button(
-                        ("role-trigger", role as usize),
-                        ButtonVariant::Outline,
-                        ButtonSize::Default,
-                        &p,
-                    )
-                    .when_else(
-                        stack_controls,
-                        |button| button.w_full(),
-                        |button| button.w(px(256.)),
-                    )
-                    .gap(px(8.))
-                    .justify_start()
-                    .font_weight(FontWeight::NORMAL)
-                    .when(open, |button| button.bg(hovered))
-                    .accessibility_label(ui_fmt!("settings.models.role_row.model", role.label()))
-                    .child(match &logo {
-                        Some((id, kind)) => parts::provider_logo(id, *kind, 16., &p),
-                        None => icon(I::Sparkle, 16.).into_any_element(),
-                    })
-                    .child(div().min_w_0().flex_1().truncate().child(label.clone()))
-                    .child(
-                        div()
-                            .text_color(rgb(p.muted_foreground.rgb()))
-                            .child(icon(I::CaretUpDown, 16.)),
-                    );
-                    with_tooltip(button, ("role-tooltip", role as usize), tooltip, &p)
-                        .into_any_element()
-                },
-            )
-            .into_any_element()
-        };
-
+        let (control, missing_pin) = ModelPicker {
+            role,
+            picker,
+            unassigned: unassigned_label(role),
+            accessible: ui_fmt!("settings.models.role_row.model", role.settings_label()),
+            stack_controls,
+        }
+        .render(settings, models, p, cx);
         parts::group_row(&p, divider)
             .flex_col()
             .items_stretch()
@@ -371,10 +240,14 @@ impl SettingsView {
                         |row| row.flex_col().items_stretch(),
                         |row| row.items_center().justify_between(),
                     )
-                    .child(div().font_weight(FontWeight::MEDIUM).child(role.label()))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(role.settings_label()),
+                    )
                     .child(control),
             )
-            .when(pinned.is_some() && chosen.is_none(), |row| {
+            .when(missing_pin, |row| {
                 row.child(
                     div()
                         .flex()
@@ -409,44 +282,10 @@ impl SettingsView {
     }
 }
 
-fn role_pin(settings: &SettingsFile, role: Role) -> Option<&str> {
-    settings
-        .extra
-        .get("roleModels")
-        .and_then(|roles| roles.get(role.key()))
-        .and_then(Value::as_str)
-        .filter(|pin| !pin.is_empty())
-}
-
-fn role_allows(model: &Model, role: Role) -> bool {
-    role.mode().is_none_or(|mode| model.usable_in(mode))
-}
-
 fn unassigned_label(role: Role) -> &'static str {
     if role == Role::Snapshot {
         ui_text!("settings.models.unassigned_label.translation_model")
     } else {
         ui_text!("settings.models.unassigned_label.label")
     }
-}
-
-fn role_choices(models: &[Model], role: Role) -> Vec<PopoverItem> {
-    let mut groups = Vec::<Vec<PopoverItem>>::new();
-    let mut indexes = HashMap::new();
-    for model in models.iter().filter(|model| role_allows(model, role)) {
-        let index = *indexes.entry(&model.target.provider_id).or_insert_with(|| {
-            groups.push(Vec::new());
-            groups.len() - 1
-        });
-        let mut option =
-            PopoverItem::new(&model.reference, &model.name).with_group(&model.provider_name);
-        option.keywords = format!("{} {}", model.raw_model_id, model.provider_name);
-        if model.target.translation_only {
-            option = option.with_badge(ui_text!("common.translation_only"));
-        }
-        groups[index].push(option);
-    }
-    std::iter::once(PopoverItem::new("", unassigned_label(role)))
-        .chain(groups.into_iter().flatten())
-        .collect()
 }
