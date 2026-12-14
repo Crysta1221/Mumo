@@ -175,17 +175,29 @@ impl SettingsView {
                 .update(cx, |list, cx| list.sync(add_lang_items, None, None, p, cx));
 
             for (code, (voice_items, selected_voice)) in lang_codes.iter().zip(voice_lists) {
-                st.ensure_language_widgets(code, settings, window, cx);
-                let busy = preview == Some(code);
+                let route = routes.get(code);
+                let active_conn =
+                    route.and_then(|r| connections.iter().find(|c| c.id == r.connection_id));
+                let ctrl = speech_ctrl.read(cx);
+                let manual_route = route.filter(|_| {
+                    active_conn.is_some_and(|conn| {
+                        ctrl.engine_meta(&conn.kind).is_some_and(|meta| {
+                            meta.allows_voice_input(
+                                ctrl.voice_error(&conn.id).is_some(),
+                                ctrl.voices_for_connection(conn),
+                            )
+                        })
+                    })
+                });
+                let busy = preview == Some(code)
+                    || active_conn.is_some_and(|conn| ctrl.is_loading_voices(&conn.id));
+                st.ensure_language_widgets(code, manual_route, window, cx);
                 for input in [st.manual_voice_inputs.get(code), st.sample_inputs.get(code)]
                     .into_iter()
                     .flatten()
                 {
                     input.update(cx, |state, cx| state.set_disabled(busy, cx));
                 }
-                let route = routes.get(code);
-                let active_conn =
-                    route.and_then(|r| connections.iter().find(|c| c.id == r.connection_id));
                 let selected = match (active_conn, route) {
                     (Some(conn), Some(route)) if !conn.gemini_models.is_empty() => format!(
                         "{}:{}",
@@ -392,7 +404,7 @@ impl SettingsView {
             let active_conn =
                 route.and_then(|r| connections.iter().find(|c| c.id == r.connection_id));
             let active_meta = active_conn.and_then(|c| ctrl_read.engine_meta(&c.kind));
-            let manual_voice = active_meta.is_some_and(|m| m.voice_mode == "manual");
+            let loading = active_conn.is_some_and(|conn| ctrl_read.is_loading_voices(&conn.id));
             let engine_controls = active_meta.is_some_and(|m| !m.needs_voice_selection());
 
             let slot_id = format!("test-{code}");
@@ -420,7 +432,7 @@ impl SettingsView {
                 (Some(conn), Some(route)) => ctrl_read.route_available(conn, route, code),
                 _ => os_availability == VoiceAvailability::Available,
             };
-            let can_test = busy || (!test_text.trim().is_empty() && has_usable_route);
+            let can_test = busy || (!loading && !test_text.trim().is_empty() && has_usable_route);
             let code_play = code.clone();
             let slot_play = slot_id.clone();
             let text_play = test_text.clone();
@@ -455,7 +467,7 @@ impl SettingsView {
                 choices = choices.child(voice_select_slot().child(speech_picker(
                     ("speech-engine", index),
                     list,
-                    busy,
+                    busy || loading,
                     button,
                 )));
             }
@@ -576,13 +588,15 @@ impl SettingsView {
                 && !engine_controls
             {
                 let voice_list = st.row_voice_lists.get(code).expect("row voice list");
-                let voice_label = route
-                    .and_then(|route| route.voice_label.clone().or_else(|| route.voice_id.clone()))
-                    .unwrap_or_else(|| ui_text!("settings.speech.speech_page.voice_select").into());
-                if ctrl_read
-                    .voices_for_connection(conn)
-                    .is_some_and(|voices| !voices_for_lang(voices, code).is_empty())
+                if let Some(voices) = ctrl_read.voices_for_connection(conn)
+                    && !voices_for_lang(voices, code).is_empty()
                 {
+                    let voice_label = route
+                        .and_then(|r| r.voice_id.as_deref())
+                        .and_then(|id| voices.iter().find(|v| v.id == id))
+                        .map_or(ui_text!("settings.speech.speech_page.voice_select"), |v| {
+                            v.label.as_str()
+                        });
                     let button = mumo_button(
                         ("speech-voice-btn", index),
                         ButtonVariant::Outline,
@@ -592,17 +606,17 @@ impl SettingsView {
                     .w_full()
                     .justify_between()
                     .accessibility_label(ui_fmt!(
-                        "settings.speech.speech_page.voice_3",
+                        "settings.speech.speech_page.external_voice",
                         lang_name = lang_name
                     ))
-                    .child(div().min_w_0().truncate().child(voice_label))
+                    .child(div().min_w_0().truncate().child(voice_label.to_owned()))
                     .child(icon(I::CaretDown, 12.));
-                    choices = choices.child(speech_picker(
+                    choices = choices.child(voice_select_slot().child(speech_picker(
                         ("speech-voice-pop", index),
                         voice_list,
-                        busy,
+                        busy || loading,
                         button,
-                    ));
+                    )));
                 }
             }
 
@@ -681,7 +695,6 @@ impl SettingsView {
             if let Some(conn) = active_conn
                 && !engine_controls
             {
-                let loading = ctrl_read.is_loading_voices(&conn.id);
                 let fetch_error = ctrl_read.voice_error(&conn.id);
                 let cached = ctrl_read.voices_for_connection(conn);
                 let availability =
@@ -712,6 +725,25 @@ impl SettingsView {
                         ),
                     );
                 }
+                if let Some(route) = route
+                    && let Some(id) = route.voice_id.as_deref()
+                    && !loading
+                    && cached.is_none_or(|voices| !voices.iter().any(|v| v.id == id))
+                    && !st.manual_voice_inputs.contains_key(code)
+                {
+                    let label = route.voice_label.as_deref().unwrap_or(id);
+                    let message = if cached.is_some() {
+                        ui_fmt!("settings.speech.speech_page.missing_voice", voice = label)
+                    } else {
+                        ui_fmt!("settings.speech.speech_page.saved_voice", voice = label)
+                    };
+                    controls_col = controls_col.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(p.muted_foreground.rgb()))
+                            .child(message),
+                    );
+                }
                 if availability == VoiceAvailability::FetchFailed {
                     controls_col = controls_col.child(
                         div()
@@ -736,7 +768,7 @@ impl SettingsView {
                 );
             }
 
-            if manual_voice && let Some(manual_input) = st.manual_voice_inputs.get(code) {
+            if let Some(manual_input) = st.manual_voice_inputs.get(code) {
                 controls_col = controls_col.child(input_shell(&p, Input::new(manual_input)));
             }
             if sample_preset.is_empty()
@@ -796,58 +828,4 @@ impl SettingsView {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn aniwaffle_is_only_offered_for_japanese_and_english() {
-        let conn = SavedTtsConnection::from_json(&serde_json::json!({
-            "id":"aw", "kind":"aniwaffle", "name":"Aniwaffle"
-        }))
-        .unwrap();
-        for code in ["ja", "en", "ja-JP", "EN-US"] {
-            assert!(conn.supports_language(code));
-        }
-        for code in ["ko", "zh-CN", "fr", ""] {
-            assert!(!conn.supports_language(code));
-        }
-    }
-
-    #[test]
-    fn presets_match_the_connection_without_hiding_other_voicevox_servers() {
-        let conn = SavedTtsConnection::from_json(&serde_json::json!({
-            "id":"a", "kind":"voicevox", "name":"Custom", "url":"http://127.0.0.1:50021/"
-        }))
-        .unwrap();
-        let mut preset = SpeechPreset {
-            name: "VOICEVOX".into(),
-            kind: "voicevox".into(),
-            url: Some("http://127.0.0.1:50021".into()),
-            model: None,
-        };
-        assert!(preset_added(&preset, std::slice::from_ref(&conn)));
-        preset.url = Some("http://127.0.0.1:50121".into());
-        assert!(!preset_added(&preset, &[conn]));
-    }
-
-    #[test]
-    fn renamed_preset_stays_hidden_after_reload() {
-        let preset = SpeechPreset {
-            name: "OpenAI".into(),
-            kind: "speech_api".into(),
-            url: Some("https://api.openai.com/v1".into()),
-            model: None,
-        };
-        let mut conn = SavedTtsConnection::from_json(&serde_json::json!({
-            "id":"x","name":"Custom","kind":"speech_api","url":"https://api.openai.com/v1/"
-        }))
-        .unwrap();
-        assert!(preset_added(&preset, std::slice::from_ref(&conn)));
-        conn.preset_id = Some(preset.id().into());
-        conn.url = Some("https://example.com/v1".into());
-        assert!(preset_added(
-            &preset,
-            &[SavedTtsConnection::from_json(&conn.to_json()).unwrap()]
-        ));
-    }
-}
+mod tests;

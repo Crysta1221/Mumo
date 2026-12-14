@@ -7,8 +7,8 @@ use gpui_kit::{Context, Entity, EventEmitter};
 use mumo_core::{
     storage::{ProviderFile, SettingsFile},
     tts::{
-        Connection, Engine, PlaybackEvent, Request, Service, Voice, tts_engines, tts_list_voices,
-        tts_start, tts_stop,
+        self, Connection, Engine, ModelChoice, PlaybackEvent, Request, Service, Voice, tts_engines,
+        tts_list_voices, tts_start, tts_stop,
     },
 };
 use serde_json::{Value, json};
@@ -46,6 +46,8 @@ pub struct SpeechEngineMeta {
     pub kind: String,
     pub label: String,
     pub voice_mode: String,
+    pub manual_voice_fallback: bool,
+    pub model_choice: ModelChoice,
     pub address: Option<String>,
     pub api_key_required: Option<bool>,
     pub api_key_missing_message: Option<String>,
@@ -81,6 +83,8 @@ impl SpeechEngineMeta {
             kind,
             label: value["label"].as_str().unwrap_or("").to_owned(),
             voice_mode: value["voice"].as_str().unwrap_or("list").to_owned(),
+            manual_voice_fallback: value["manualVoiceFallback"].as_bool().unwrap_or(false),
+            model_choice: serde_json::from_value(value["modelChoice"].clone()).unwrap_or_default(),
             address: value["address"].as_str().map(str::to_owned),
             api_key_required: api_key.and_then(|k| k["required"].as_bool()),
             api_key_missing_message: api_key
@@ -90,6 +94,11 @@ impl SpeechEngineMeta {
             hint: value["hint"].as_str().map(str::to_owned),
             presets,
         })
+    }
+
+    pub fn allows_voice_input(&self, failed: bool, cached: Option<&[Voice]>) -> bool {
+        self.voice_mode == "manual"
+            || (self.manual_voice_fallback && failed && cached.is_none_or(<[Voice]>::is_empty))
     }
 
     pub fn needs_voice_selection(&self) -> bool {
@@ -327,6 +336,42 @@ pub enum SpeechEvent {
     Error(String),
 }
 
+pub(crate) fn speech_error_message(error: String) -> String {
+    match error.as_str() {
+        tts::ANIWAFFLE_CREDIT_ERROR => ui_text!("settings.speech.aniwaffle.credit"),
+        tts::ANIWAFFLE_LENGTH_ERROR => ui_text!("settings.speech.aniwaffle.length"),
+        tts::ANIWAFFLE_KEY_ERROR => ui_text!("settings.speech.aniwaffle.key"),
+        tts::ANIWAFFLE_ENDPOINT_ERROR => ui_text!("settings.speech.aniwaffle.endpoint"),
+        _ => return error,
+    }
+    .to_owned()
+}
+
+#[derive(Default)]
+struct VoiceCatalog {
+    voices: Option<Vec<Voice>>,
+    pending: Option<uuid::Uuid>,
+    error: Option<String>,
+}
+
+impl VoiceCatalog {
+    fn finish(&mut self, request: uuid::Uuid, result: Result<Vec<Voice>, String>) -> bool {
+        // A key change can invalidate a catalog and start another request for the same ID.
+        if self.pending != Some(request) {
+            return false;
+        }
+        self.pending = None;
+        match result {
+            Ok(voices) => {
+                self.voices = Some(voices);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(speech_error_message(error)),
+        }
+        true
+    }
+}
+
 /// Manages active TTS playback (both Windows OS system voices and external engines),
 /// voice lists per connection, and status updates on the UI thread.
 pub struct SpeechController {
@@ -335,9 +380,7 @@ pub struct SpeechController {
     pub(crate) gemini_providers: Vec<SavedTtsConnection>,
     engines: Vec<SpeechEngineMeta>,
     system_voices: Vec<Voice>,
-    connection_voices: HashMap<String, Vec<Voice>>,
-    loading_voices: HashMap<String, bool>,
-    voice_errors: HashMap<String, String>,
+    voice_catalogs: HashMap<String, VoiceCatalog>,
     current: Option<SpeechStatus>,
     generation: u64,
 }
@@ -373,9 +416,7 @@ impl SpeechController {
             gemini_providers: Vec::new(),
             engines,
             system_voices: Vec::new(),
-            connection_voices: HashMap::new(),
-            loading_voices: HashMap::new(),
-            voice_errors: HashMap::new(),
+            voice_catalogs: HashMap::new(),
             current: None,
             generation: 0,
         };
@@ -410,21 +451,22 @@ impl SpeechController {
 
     pub fn voices_for_connection(&self, connection: &SavedTtsConnection) -> Option<&[Voice]> {
         connection.built_in_voices().or_else(|| {
-            self.connection_voices
+            self.voice_catalogs
                 .get(&connection.id)
-                .map(Vec::as_slice)
+                .and_then(|catalog| catalog.voices.as_deref())
         })
     }
 
     pub fn is_loading_voices(&self, connection_id: &str) -> bool {
-        self.loading_voices
+        self.voice_catalogs
             .get(connection_id)
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|catalog| catalog.pending.is_some())
     }
 
     pub fn voice_error(&self, connection_id: &str) -> Option<&str> {
-        self.voice_errors.get(connection_id).map(String::as_str)
+        self.voice_catalogs
+            .get(connection_id)
+            .and_then(|catalog| catalog.error.as_deref())
     }
 
     pub fn status(&self, slot_id: &str) -> Option<&SpeechPlaybackState> {
@@ -457,8 +499,9 @@ impl SpeechController {
         else {
             return false;
         };
-        meta.voice_mode == "manual"
-            || self.voices_for_connection(conn).is_none_or(|voices| {
+        let voices = self.voices_for_connection(conn);
+        meta.allows_voice_input(self.voice_error(&conn.id).is_some(), voices)
+            || voices.is_none_or(|voices| {
                 voices
                     .iter()
                     .any(|voice| voice.id == id && voice_matches(voice, code))
@@ -533,15 +576,17 @@ impl SpeechController {
 
     pub fn fetch_voices(&mut self, connection: SavedTtsConnection, cx: &mut Context<Self>) {
         let id = connection.id.clone();
+        let catalog = self.voice_catalogs.entry(id.clone()).or_default();
         let Some(parsed) = connection.into_connection() else {
             let error = ui_text!("speech_controller.fetch_voices.speech").to_owned();
-            self.voice_errors.insert(id, error.clone());
+            catalog.error = Some(error.clone());
             cx.emit(SpeechEvent::Error(error));
             cx.notify();
             return;
         };
-        self.loading_voices.insert(id.clone(), true);
-        self.voice_errors.remove(&id);
+        let request = uuid::Uuid::new_v4();
+        catalog.pending = Some(request);
+        catalog.error = None;
         cx.notify();
 
         let runtime = self.runtime.clone();
@@ -551,16 +596,14 @@ impl SpeechController {
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
             let _ = weak.update(cx, |this, cx| {
-                this.loading_voices.insert(id.clone(), false);
-                match result {
-                    Ok(voices) => {
-                        this.voice_errors.remove(&id);
-                        this.connection_voices.insert(id, voices);
-                    }
-                    Err(err) => {
-                        this.voice_errors.insert(id, err.clone());
-                        cx.emit(SpeechEvent::Error(err));
-                    }
+                let Some(catalog) = this.voice_catalogs.get_mut(&id) else {
+                    return;
+                };
+                if !catalog.finish(request, result) {
+                    return;
+                }
+                if let Some(error) = &catalog.error {
+                    cx.emit(SpeechEvent::Error(error.clone()));
                 }
                 cx.emit(SpeechEvent::Updated);
                 cx.notify();
@@ -570,8 +613,7 @@ impl SpeechController {
     }
 
     pub fn invalidate_voices(&mut self, connection_id: &str) {
-        self.connection_voices.remove(connection_id);
-        self.voice_errors.remove(connection_id);
+        self.voice_catalogs.remove(connection_id);
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -760,6 +802,7 @@ impl SpeechController {
                                 true
                             }
                             InternalEvent::Failed(err) => {
+                                let err = speech_error_message(err);
                                 this.current = Some(SpeechStatus {
                                     slot_id: slot_id.clone(),
                                     state: SpeechPlaybackState::Error(err.clone()),
@@ -854,122 +897,8 @@ fn pick_os_voice(voices: &[Voice], code: &str, saved: Option<&str>) -> Option<St
         .map(|(_, v)| v.id.clone())
 }
 
-#[test]
-fn os_voice_never_falls_back_to_a_different_language() {
-    let voices = ["en-US", "ja-JP", "zh-CN"].map(|id| Voice {
-        id: id.into(),
-        label: id.into(),
-        language: Some(id.into()),
-    });
-    assert_eq!(pick_os_voice(&voices, "ko", None), None);
-    assert_eq!(pick_os_voice(&voices, "zh-Hant", Some("zh-CN")), None);
-    assert_eq!(
-        pick_os_voice(&voices, "ja", Some("en-US")).as_deref(),
-        Some("ja-JP")
-    );
-    assert_eq!(
-        pick_os_voice(&voices, "en", Some("removed")).as_deref(),
-        Some("en-US")
-    );
-}
-
 #[allow(dead_code)]
 fn _entity_check(_: &Entity<SpeechController>) {}
 
-#[test]
-fn retired_connections_round_trip_without_becoming_playable() {
-    let data = json!({
-        "id": "legacy", "name": "Custom", "kind": "voicepeak",
-        "executable": "legacy.exe"
-    });
-    let connection = SavedTtsConnection::from_json(&data).unwrap();
-    assert_eq!(connection.to_json(), data);
-    assert!(connection.into_connection().is_none());
-}
-
-#[test]
-fn gemini_route_survives_rename_and_manual_connections_never_inherit_keys() {
-    let linked = SavedTtsConnection::gemini_provider("p1", "Original");
-    let renamed = SavedTtsConnection::gemini_provider("p1", "Renamed");
-    assert_eq!(linked.id, renamed.id);
-    assert_ne!(linked.name, renamed.name);
-    assert_eq!(linked.gemini_provider_id.as_deref(), Some("p1"));
-    assert_eq!(linked.into_connection().unwrap().kind, Engine::Gemini);
-    let manual = SavedTtsConnection::from_json(&linked.to_json()).unwrap();
-    assert_eq!(manual.gemini_provider_id, None);
-}
-
-#[test]
-fn gemini_voices_are_available_before_fetching() {
-    let linked = SavedTtsConnection::gemini_provider("p1", "Gemini");
-    let mut manual = SavedTtsConnection::from_json(&linked.to_json()).unwrap();
-    for conn in [&linked, &manual] {
-        let voices = conn.built_in_voices().unwrap();
-        assert!(voices.iter().any(|voice| voice.id == "Kore"));
-    }
-    manual.kind = "voicevox".into();
-    assert!(manual.built_in_voices().is_none());
-}
-
-#[test]
-fn gemini_catalog_respects_disabled_models_and_custom_endpoints() {
-    let mut provider = ProviderFile::new(
-        "p".into(),
-        "Gemini".into(),
-        "gemini".into(),
-        "https://generativelanguage.googleapis.com/v1beta/".into(),
-    );
-    provider.extra.insert(
-        "disabledModelIds".into(),
-        json!([mumo_core::tts::DEFAULT_GEMINI_MODEL]),
-    );
-    let conn = SavedTtsConnection::from_provider("p", &provider).unwrap();
-    assert!(
-        conn.gemini_models
-            .iter()
-            .all(|(id, _)| id != mumo_core::tts::DEFAULT_GEMINI_MODEL)
-    );
-    provider.base_url = "https://example.com/v1beta".into();
-    assert!(SavedTtsConnection::from_provider("p", &provider).is_none());
-    provider.base_url.clear();
-    provider.extra.insert(
-        "disabledModelIds".into(),
-        json!(mumo_core::byok::models::gemini_speech_models().collect::<Vec<_>>()),
-    );
-    assert!(SavedTtsConnection::from_provider("p", &provider).is_none());
-}
-
-#[test]
-fn gemini_routes_keep_the_voice_and_resolve_enabled_speech_models() {
-    let mut provider = ProviderFile::new(
-        "p".into(),
-        "Gemini".into(),
-        "gemini".into(),
-        "https://generativelanguage.googleapis.com".into(),
-    );
-    provider.models = vec![
-        json!({"id":"gemini-3.8-flash-lite-tts", "name":"Lite"}),
-        json!({"id":"gemini-3.8-flash-tts", "name":"Flash"}),
-        json!({"id":"gemini-2.5-flash-preview-tts"}),
-        json!({"id":"gemini-2.5-flash"}),
-    ];
-    provider.extra.insert(
-        "disabledModelIds".into(),
-        json!(["gemini-2.5-flash-preview-tts"]),
-    );
-    let conn = SavedTtsConnection::from_provider("p", &provider).unwrap();
-    assert_eq!(conn.gemini_models.len(), 2);
-    let mut route =
-        SavedTtsRoute::from_json(&json!({"connectionId":conn.id, "voiceId":"Kore"})).unwrap();
-    assert_eq!(
-        conn.selected_model(&route),
-        Some(mumo_core::tts::DEFAULT_GEMINI_MODEL)
-    );
-    route.model = Some("gemini-3.8-flash-lite-tts".into());
-    let saved = SavedTtsRoute::from_json(&route.to_json()).unwrap();
-    assert_eq!(saved, route);
-    assert_eq!(
-        conn.selected_model(&saved),
-        Some("gemini-3.8-flash-lite-tts")
-    );
-}
+#[cfg(test)]
+mod tests;

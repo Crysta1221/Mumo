@@ -14,7 +14,7 @@ use gpui_kit::{
 use mumo_core::{
     language::{LANGUAGES, find_language},
     storage::SettingsFile,
-    tts::{Connection, Engine, Voice, tts_has_key, tts_list_voices, tts_store_key},
+    tts::{Connection, Engine, ModelChoice, Voice, tts_has_key, tts_list_voices, tts_store_key},
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -279,7 +279,7 @@ impl SpeechState {
     fn ensure_language_widgets(
         &mut self,
         code: &str,
-        settings: &SettingsFile,
+        manual_route: Option<&SavedTtsRoute>,
         window: &mut Window,
         cx: &mut Context<SettingsView>,
     ) {
@@ -322,12 +322,13 @@ impl SpeechState {
             self.row_voice_lists.insert(code.to_owned(), list);
             self._subs.push(sub);
         }
-        if !self.manual_voice_inputs.contains_key(code) {
-            let routes = load_routes(settings);
-            let initial = routes
-                .get(code)
-                .and_then(|r| r.voice_id.clone())
-                .unwrap_or_default();
+        if manual_route.is_none() {
+            self.manual_voice_inputs.remove(code);
+        }
+        if let Some(route) = manual_route
+            && !self.manual_voice_inputs.contains_key(code)
+        {
+            let initial = route.voice_id.clone().unwrap_or_default();
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(ui_text!(
@@ -336,18 +337,25 @@ impl SpeechState {
                     .default_value(initial)
             });
             let code_owned = code.to_owned();
-            let sub = cx.subscribe_in(
+            cx.subscribe_in(
                 &input,
                 window,
                 move |this, state, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    if matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. })
+                        && !state.read(cx).is_composing()
+                        && this
+                            .speech_state
+                            .as_ref()
+                            .and_then(|st| st.manual_voice_inputs.get(&code_owned))
+                            == Some(state)
+                    {
                         let voice_id = state.read(cx).value().trim().to_owned();
                         this.speech_set_manual_voice(&code_owned, &voice_id, cx);
                     }
                 },
-            );
+            )
+            .detach();
             self.manual_voice_inputs.insert(code.to_owned(), input);
-            self._subs.push(sub);
         }
         if sample_text(code).is_empty() && !self.sample_inputs.contains_key(code) {
             let input = cx.new(|cx| {
@@ -376,7 +384,7 @@ impl SettingsView {
                 (id, Some(model.to_owned()))
             });
         let chosen = id.to_owned();
-        self.change(
+        let saved = self.change(
             SettingsChange::Speech,
             move |settings| {
                 let mut routes = load_routes(settings);
@@ -400,6 +408,9 @@ impl SettingsView {
             },
             cx,
         );
+        if saved && let Some(st) = &mut self.speech_state {
+            st.manual_voice_inputs.remove(lang_code);
+        }
     }
 
     pub(in crate::settings) fn speech_set_row_voice(
@@ -425,7 +436,7 @@ impl SettingsView {
                 .read(cx)
                 .voices_for_connection(&conn)
                 .and_then(|vs| vs.iter().find(|v| v.id == chosen).map(|v| v.label.clone()));
-            self.change(
+            let saved = self.change(
                 SettingsChange::Speech,
                 move |settings| {
                     let mut routes = load_routes(settings);
@@ -440,6 +451,9 @@ impl SettingsView {
                 },
                 cx,
             );
+            if saved && let Some(st) = &mut self.speech_state {
+                st.manual_voice_inputs.remove(lang_code);
+            }
         } else {
             self.change(
                 SettingsChange::Speech,
@@ -475,7 +489,9 @@ impl SettingsView {
             SettingsChange::Speech,
             move |settings| {
                 let mut routes = load_routes(settings);
-                if let Some(existing) = routes.get_mut(&code) {
+                if let Some(existing) = routes.get_mut(&code)
+                    && existing.voice_id.as_deref().unwrap_or_default() != trimmed
+                {
                     existing.voice_id = (!trimmed.is_empty()).then_some(trimmed);
                     existing.voice_label = None;
                 }
@@ -578,66 +594,4 @@ impl SettingsView {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn voice(id: &str, lang: &str) -> Voice {
-        Voice {
-            id: id.into(),
-            label: id.into(),
-            language: Some(lang.into()),
-        }
-    }
-
-    #[test]
-    fn speech_distinguishes_os_voice_fetch_error_from_not_installed() {
-        let failed = OsVoicesStatus::Failed;
-        assert_eq!(
-            classify_os_voice_availability(&failed, &[], "ja"),
-            VoiceAvailability::FetchFailed
-        );
-
-        let loaded_only_en = OsVoicesStatus::Loaded(vec![voice("en-1", "en-US")]);
-        assert_eq!(
-            classify_os_voice_availability(&loaded_only_en, &[], "ja"),
-            VoiceAvailability::NotInstalled
-        );
-        assert_eq!(
-            classify_os_voice_availability(&loaded_only_en, &[], "en"),
-            VoiceAvailability::Available
-        );
-
-        let loading = OsVoicesStatus::Loading;
-        assert_eq!(
-            classify_os_voice_availability(&loading, &[], "ja"),
-            VoiceAvailability::Loading
-        );
-        // Existing controller voices allow immediate OS voice audition while refreshing.
-        let cached = vec![voice("ja-1", "ja-JP")];
-        assert_eq!(
-            classify_os_voice_availability(&loading, &cached, "ja"),
-            VoiceAvailability::Available
-        );
-    }
-
-    #[test]
-    fn speech_distinguishes_remote_voice_fetch_error_from_not_installed() {
-        assert_eq!(
-            classify_connection_voice_availability(true, None, None, "ja"),
-            VoiceAvailability::Loading
-        );
-        assert_eq!(
-            classify_connection_voice_availability(false, Some("connection refused"), None, "ja"),
-            VoiceAvailability::FetchFailed
-        );
-        let en_only = vec![voice("en-1", "en-US")];
-        assert_eq!(
-            classify_connection_voice_availability(false, None, Some(&en_only), "ja"),
-            VoiceAvailability::NotInstalled
-        );
-        assert_eq!(
-            classify_connection_voice_availability(false, None, Some(&en_only), "en"),
-            VoiceAvailability::Available
-        );
-    }
-}
+mod tests;

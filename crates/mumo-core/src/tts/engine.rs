@@ -9,16 +9,20 @@ pub enum Engine {
     Voicevox,
     Coeiroink,
     SpeechApi,
+    Aniwaffle,
     Gemini,
 }
 
 /// The order the connection list offers the engines in.
-const ALL: [Engine; 4] = [
+const ALL: [Engine; 5] = [
     Engine::Voicevox,
     Engine::Coeiroink,
     Engine::SpeechApi,
+    Engine::Aniwaffle,
     Engine::Gemini,
 ];
+
+pub(super) const ANIWAFFLE_URL: &str = "https://aniwaffle.com/v1";
 
 /// How a voice is chosen.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -28,6 +32,18 @@ pub(super) enum VoiceChoice {
     List,
     /// Typed by hand.
     Manual,
+}
+
+/// How the connection chooses a synthesis model, independently of its voice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelChoice {
+    #[default]
+    None,
+    /// The connection must specify a model ID.
+    Manual,
+    /// Keep an existing model override without prompting for one.
+    Optional,
 }
 
 /// What a connection's address looks like.
@@ -40,7 +56,7 @@ enum Address {
     LocalHttp,
 }
 
-/// The connection has a model ID and an API key.
+/// How the connection authenticates with an API key.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ApiKeyRule {
@@ -71,6 +87,8 @@ pub struct EngineInfo {
     label: &'static str,
     group: &'static str,
     voice: VoiceChoice,
+    manual_voice_fallback: bool,
+    model_choice: ModelChoice,
     #[serde(skip_serializing_if = "Option::is_none")]
     address: Option<Address>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,6 +107,7 @@ impl Engine {
             Self::Voicevox => "VOICEVOX 互換",
             Self::Coeiroink => "COEIROINK v2",
             Self::SpeechApi => "OpenAI Speech 互換",
+            Self::Aniwaffle => "Aniwaffle",
             Self::Gemini => "Gemini TTS",
         }
     }
@@ -104,10 +123,22 @@ impl Engine {
         self != Self::System
     }
 
+    pub(super) fn model_choice(self) -> ModelChoice {
+        match self {
+            Self::SpeechApi | Self::Gemini => ModelChoice::Manual,
+            Self::Aniwaffle => ModelChoice::Optional,
+            _ => ModelChoice::None,
+        }
+    }
+
     fn api_key(self) -> Option<ApiKeyRule> {
         match self {
             Self::SpeechApi => Some(ApiKeyRule {
                 required: false,
+                missing_message: None,
+            }),
+            Self::Aniwaffle => Some(ApiKeyRule {
+                required: true,
                 missing_message: None,
             }),
             Self::Gemini => Some(ApiKeyRule {
@@ -163,6 +194,7 @@ impl Engine {
                     None,
                 ),
             ],
+            Self::Aniwaffle => vec![preset(self.label(), Some(ANIWAFFLE_URL), None)],
             Self::Gemini => vec![preset(
                 "Gemini TTS",
                 None,
@@ -178,6 +210,8 @@ impl Engine {
             label: self.label(),
             group: "api",
             voice: self.voice(),
+            manual_voice_fallback: self == Self::Aniwaffle,
+            model_choice: self.model_choice(),
             address: self.address(),
             api_key: self.api_key(),
             always_show_label: self == Self::Voicevox,
@@ -193,6 +227,7 @@ impl Engine {
             Self::Voicevox => "voicevox",
             Self::Coeiroink => "coeiroink",
             Self::SpeechApi => "speech_api",
+            Self::Aniwaffle => "aniwaffle",
             Self::Gemini => "gemini",
         }
     }
@@ -203,49 +238,4 @@ pub(super) fn all_info() -> Vec<EngineInfo> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_match_what_the_frontend_sends() {
-        for engine in ALL {
-            let parsed: Engine = serde_json::from_str(&format!("\"{}\"", engine.as_str())).unwrap();
-            assert_eq!(parsed, engine);
-        }
-        assert!(serde_json::from_str::<Engine>("\"nope\"").is_err());
-    }
-
-    #[test]
-    fn only_http_engines_are_offered_with_presets() {
-        let infos = all_info();
-        let mut kinds: Vec<_> = infos.iter().map(|info| info.kind.as_str()).collect();
-        kinds.sort_unstable();
-        kinds.dedup();
-        assert_eq!(kinds.len(), infos.len());
-        assert_eq!(kinds, ["coeiroink", "gemini", "speech_api", "voicevox"]);
-        assert!(
-            infos
-                .iter()
-                .flat_map(|info| &info.presets)
-                .any(|preset| preset.model == Some("irodori-tts"))
-        );
-        assert!(
-            infos
-                .iter()
-                .all(|info| !info.presets.is_empty() && !info.label.is_empty())
-        );
-    }
-
-    #[test]
-    fn what_the_frontend_reads_keeps_its_shape() {
-        let value = serde_json::to_value(Engine::Gemini.info()).unwrap();
-        assert_eq!(value["kind"], "gemini");
-        assert_eq!(value["group"], "api");
-        assert_eq!(value["voice"], "list");
-        assert_eq!(value["apiKey"]["required"], true);
-        assert_eq!(value["presets"][0]["model"], "gemini-3.8-flash-tts");
-        assert!(value.get("address").is_none());
-        let coeiroink = serde_json::to_value(Engine::Coeiroink.info()).unwrap();
-        assert_eq!(coeiroink["address"], "local-http");
-    }
-}
+mod tests;

@@ -42,7 +42,11 @@ pub(super) fn endpoint(connection: &Connection, parts: &[&str]) -> Result<Url, S
         Engine::SpeechApi => "http://127.0.0.1:8088/v1",
         _ => return Err("このエンジンは接続先 URL を指定できません。".into()),
     };
-    let mut url = parse_url(connection.url.as_deref().unwrap_or(default))?;
+    endpoint_from(connection.url.as_deref().unwrap_or(default), parts)
+}
+
+pub(super) fn endpoint_from(base: &str, parts: &[&str]) -> Result<Url, String> {
+    let mut url = parse_url(base)?;
     match url.scheme() {
         "https" => {}
         "http" if loopback(&url) => {}
@@ -70,7 +74,7 @@ pub(super) fn client(url: &Url, limit: Duration) -> Result<Client, String> {
         .map_err(|_| "読み上げ用の HTTP 接続を初期化できませんでした。".into())
 }
 
-fn network_error(error: reqwest::Error) -> String {
+pub(super) fn network_error(error: reqwest::Error) -> String {
     if error.is_timeout() {
         "読み上げサーバーとの通信がタイムアウトしました。".into()
     } else if error.is_connect() {
@@ -81,7 +85,10 @@ fn network_error(error: reqwest::Error) -> String {
 }
 
 pub(super) async fn checked(request: RequestBuilder) -> Result<Response, String> {
-    let response = request.send().await.map_err(network_error)?;
+    check_status(request.send().await.map_err(network_error)?)
+}
+
+pub(super) fn check_status(response: Response) -> Result<Response, String> {
     match response.status() {
         status if status.is_success() => Ok(response),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(format!(
@@ -125,7 +132,14 @@ pub(super) async fn response_json<T: serde::de::DeserializeOwned>(
     request: RequestBuilder,
     limit: usize,
 ) -> Result<T, String> {
-    let bytes = bounded(checked(request).await?, limit).await?;
+    json_body(checked(request).await?, limit).await
+}
+
+pub(super) async fn json_body<T: serde::de::DeserializeOwned>(
+    response: Response,
+    limit: usize,
+) -> Result<T, String> {
+    let bytes = bounded(response, limit).await?;
     serde_json::from_slice(&bytes)
         .map_err(|_| "読み上げサーバーの応答形式が正しくありません。".into())
 }

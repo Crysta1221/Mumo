@@ -13,14 +13,17 @@ pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash-tts";
 pub mod keys;
 pub use keys::{tts_has_key, tts_store_key};
 
-pub use remote::gemini_voices;
+pub use remote::{
+    ANIWAFFLE_CREDIT_ERROR, ANIWAFFLE_ENDPOINT_ERROR, ANIWAFFLE_KEY_ERROR, ANIWAFFLE_LENGTH_ERROR,
+    gemini_voices,
+};
 pub use service::Service;
 
 use std::sync::Arc;
 
 use tokio::sync::mpsc::UnboundedSender;
 
-pub use engine::{Engine, EngineInfo};
+pub use engine::{Engine, EngineInfo, ModelChoice};
 use keys::read_key;
 use playback::speak;
 pub use types::{Connection, PlaybackEvent, Request, Voice, voice_language_rank};
@@ -34,7 +37,7 @@ pub fn tts_engines() -> Vec<engine::EngineInfo> {
 pub async fn tts_list_voices(connection: Connection) -> Result<Vec<Voice>, String> {
     validate_id(&connection.id)?;
     if connection.kind != Engine::System {
-        let key = if connection.kind == Engine::SpeechApi {
+        let key = if matches!(connection.kind, Engine::SpeechApi | Engine::Aniwaffle) {
             read_key(&connection.id)?
         } else {
             None
@@ -68,26 +71,4 @@ pub fn tts_stop(service: &Arc<Service>, id: String) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-
-    use super::*;
-
-    #[test]
-    fn stopped_id_cannot_start_after_ipc_reordering() {
-        let service = Service::default();
-        service.stop("first".into());
-        assert!(service.begin("first".into()).is_none());
-        assert!(service.begin("second".into()).is_some());
-    }
-
-    #[test]
-    fn finishing_an_old_job_cannot_clear_a_new_job() {
-        let service = Service::default();
-        let first = service.begin("first".into()).unwrap();
-        let second = service.begin("second".into()).unwrap();
-        assert!(first.is_cancelled());
-        service.finish(&first);
-        service.stop("second".into());
-        assert!(second.is_cancelled());
-    }
-}
+mod tests;

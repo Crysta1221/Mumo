@@ -5,6 +5,10 @@ use crate::settings::SettingsEvent;
 use super::*;
 
 impl SpeechConnectionEditor {
+    fn busy(&self) -> bool {
+        self.saving
+    }
+
     fn set_inputs_disabled(&self, disabled: bool, cx: &mut Context<SettingsView>) {
         self.name_input
             .update(cx, |input, cx| input.set_disabled(disabled, cx));
@@ -94,7 +98,7 @@ impl SettingsView {
             name_input,
             url_input,
             model_input,
-            key_input,
+            key_input: key_input.clone(),
             key_saved: false,
             forget_key: false,
             confirm_delete: false,
@@ -109,6 +113,7 @@ impl SettingsView {
                 let _ = weak.update(cx, |this, cx| {
                     if let Some(st) = &mut this.speech_state
                         && let Some(editor) = &mut st.editor
+                        && editor.key_input == key_input
                     {
                         editor.key_saved = saved;
                         cx.notify();
@@ -150,7 +155,7 @@ impl SettingsView {
         ) = {
             let Some(st) = &self.speech_state else { return };
             let Some(ed) = &st.editor else { return };
-            if ed.saving {
+            if ed.busy() {
                 return;
             }
             (
@@ -200,7 +205,7 @@ impl SettingsView {
             set_err(self, msg, Some(url_input), window, cx);
             return;
         }
-        if meta.api_key_required.is_some() && clean_model.is_empty() {
+        if meta.model_choice == ModelChoice::Manual && clean_model.is_empty() {
             set_err(
                 self,
                 ui_text!("settings.speech.save_speech_editor.model_input_required"),
@@ -233,8 +238,13 @@ impl SettingsView {
             id: initial.id.clone(),
             name: clean_name,
             kind: initial.kind.clone(),
-            url: meta.address.as_ref().map(|_| clean_url),
-            model: has_auth.then_some(clean_model),
+            url: if meta.address.is_some() {
+                Some(clean_url)
+            } else {
+                initial.url.clone()
+            },
+            model: (meta.model_choice != ModelChoice::None && !clean_model.is_empty())
+                .then_some(clean_model),
             executable: None,
         };
 
@@ -318,7 +328,7 @@ impl SettingsView {
             .speech_state
             .as_mut()
             .and_then(|st| st.editor.as_mut())
-            .filter(|ed| !ed.saving)
+            .filter(|ed| !ed.busy())
         else {
             return;
         };

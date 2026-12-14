@@ -18,7 +18,8 @@ impl SettingsView {
         let hint = meta.and_then(|m| m.hint.as_deref());
         let address_kind = meta.and_then(|m| m.address.as_deref());
         let has_auth = meta.is_some_and(|m| m.api_key_required.is_some());
-        let busy = ed.saving;
+        let busy = ed.busy();
+        let model_choice = meta.map_or(ModelChoice::None, |m| m.model_choice);
 
         let mut body: Vec<AnyElement> = vec![
             div()
@@ -59,64 +60,72 @@ impl SettingsView {
             );
         }
 
+        if model_choice == ModelChoice::Manual {
+            body.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(field_label(
+                        ui_text!("settings.speech.open_speech_editor.model"),
+                        &p,
+                    ))
+                    .child(input_shell(&p, Input::new(&ed.model_input)))
+                    .into_any_element(),
+            );
+        }
+
         if has_auth {
             body.push(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(14.))
+                    .gap(px(6.))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(field_label(ui_text!("settings.speech.open_speech_editor.model"), &p))
-                            .child(input_shell(&p, Input::new(&ed.model_input))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(field_label(ui_text!("settings.speech.open_speech_editor.api_key"), &p))
-                                    .when(ed.key_saved && !ed.forget_key, |row| {
-                                        row.child(
-                                            mumo_button(
-                                                "speech-forget-key",
-                                                ButtonVariant::Ghost,
-                                                ButtonSize::Xs,
-                                                &p,
-                                            )
-                                            .disabled(busy)
-                                            .child(ui_text!("settings.speech.speech_editor_subpage.save_key_delete"))
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| {
-                                                    if let Some(st) = &mut this.speech_state
-                                                        && let Some(editor) = &mut st.editor
-                                                    {
-                                                        editor.forget_key = true;
-                                                        cx.notify();
-                                                    }
-                                                }),
-                                            ),
-                                        )
-                                    }),
-                            )
-                            .child(ed.key_input.render("speech-key-reveal", busy, &p, cx))
-                            .when(ed.key_saved && !ed.forget_key, |col| {
-                                col.child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(p.muted_foreground.rgb()))
-                                        .child(ui_text!("settings.speech.speech_editor_subpage.key_input_required")),
+                            .items_center()
+                            .justify_between()
+                            .child(field_label(
+                                ui_text!("settings.speech.open_speech_editor.api_key"),
+                                &p,
+                            ))
+                            .when(ed.key_saved && !ed.forget_key, |row| {
+                                row.child(
+                                    mumo_button(
+                                        "speech-forget-key",
+                                        ButtonVariant::Ghost,
+                                        ButtonSize::Xs,
+                                        &p,
+                                    )
+                                    .disabled(busy)
+                                    .child(ui_text!(
+                                        "settings.speech.speech_editor_subpage.save_key_delete"
+                                    ))
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            if let Some(st) = &mut this.speech_state
+                                                && let Some(editor) = &mut st.editor
+                                            {
+                                                editor.forget_key = true;
+                                                cx.notify();
+                                            }
+                                        },
+                                    )),
                                 )
                             }),
                     )
+                    .child(ed.key_input.render("speech-key-reveal", busy, &p, cx))
+                    .when(ed.key_saved && !ed.forget_key, |col| {
+                        col.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(p.muted_foreground.rgb()))
+                                .child(ui_text!(
+                                    "settings.speech.speech_editor_subpage.key_input_required"
+                                )),
+                        )
+                    })
                     .into_any_element(),
             );
         }
