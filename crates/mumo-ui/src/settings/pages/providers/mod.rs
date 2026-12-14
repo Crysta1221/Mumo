@@ -156,15 +156,6 @@ pub(crate) const PRIMARY_PRESETS: [ProviderPreset; 3] = [
 /// Additional connection methods placed under the compact "Other connection options" disclosure.
 pub(crate) const OTHER_PRESETS: [ProviderPreset; 7] = [
     ProviderPreset {
-        preset_id: "openai",
-        name: || "OpenAI",
-        kind: ProviderKind::Openai,
-        default_url: OPENAI_OFFICIAL_BASE_URL,
-        default_auth_mode: AuthMode::Default,
-        description: || ui_text!("settings.providers.openai_api"),
-        is_gateway: false,
-    },
-    ProviderPreset {
         preset_id: "anthropic",
         name: || "Anthropic",
         kind: ProviderKind::Anthropic,
@@ -183,12 +174,12 @@ pub(crate) const OTHER_PRESETS: [ProviderPreset; 7] = [
         is_gateway: false,
     },
     ProviderPreset {
-        preset_id: "xai",
-        name: || "xAI",
-        kind: ProviderKind::Xai,
-        default_url: "https://api.x.ai/v1",
+        preset_id: "lmstudio",
+        name: || "LM Studio",
+        kind: ProviderKind::OpenaiCompat,
+        default_url: "http://localhost:1234/v1",
         default_auth_mode: AuthMode::Default,
-        description: || ui_text!("settings.providers.api_3"),
+        description: || ui_text!("settings.providers.lm_studio_server"),
         is_gateway: false,
     },
     ProviderPreset {
@@ -201,12 +192,21 @@ pub(crate) const OTHER_PRESETS: [ProviderPreset; 7] = [
         is_gateway: false,
     },
     ProviderPreset {
-        preset_id: "lmstudio",
-        name: || "LM Studio",
-        kind: ProviderKind::OpenaiCompat,
-        default_url: "http://localhost:1234/v1",
+        preset_id: "openai",
+        name: || "OpenAI",
+        kind: ProviderKind::Openai,
+        default_url: OPENAI_OFFICIAL_BASE_URL,
         default_auth_mode: AuthMode::Default,
-        description: || ui_text!("settings.providers.lm_studio_server"),
+        description: || ui_text!("settings.providers.openai_api"),
+        is_gateway: false,
+    },
+    ProviderPreset {
+        preset_id: "xai",
+        name: || "xAI",
+        kind: ProviderKind::Xai,
+        default_url: "https://api.x.ai/v1",
+        default_auth_mode: AuthMode::Default,
+        description: || ui_text!("settings.providers.api_3"),
         is_gateway: false,
     },
     ProviderPreset {
@@ -912,7 +912,10 @@ mod tests {
             .insert("presetId".into(), json!("chatgpt-oauth"));
         let files = [saved];
         let chatgpt = PRIMARY_PRESETS[1];
-        let openai = OTHER_PRESETS[0];
+        let openai = OTHER_PRESETS
+            .into_iter()
+            .find(|preset| preset.preset_id == "openai")
+            .unwrap();
         assert_eq!(chatgpt.existing(&files), Some(&files[0]));
         assert!(openai.existing(&files).is_none());
         assert!(chatgpt.existing(&[]).is_none());

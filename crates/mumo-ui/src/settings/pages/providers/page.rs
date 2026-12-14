@@ -20,7 +20,7 @@ impl SettingsView {
         let active = crate::motion::hover_strong_bg(&p);
         let store = ProviderStore::new(&self.paths);
         let ids = merged_provider_ids(&store, settings);
-        let saved: Vec<ProviderFile> = ids
+        let mut saved: Vec<ProviderFile> = ids
             .iter()
             .filter_map(|id| store.load(id).ok())
             .filter(|file| parse_kind(&file.kind) != ProviderKind::ManagedLocal)
@@ -33,6 +33,9 @@ impl SettingsView {
             return self.preset_choices(&saved, window, cx).into_any_element();
         }
 
+        saved.sort_by_cached_key(|provider| {
+            crate::turn_config::provider_display_name(provider).to_lowercase()
+        });
         let heading = section_heading()
             .child(row_copy(
                 ui_text!("settings.providers.providers_page.provider"),
