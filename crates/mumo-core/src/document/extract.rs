@@ -258,6 +258,14 @@ impl<'a> Device<'a> for Analysis {
             self.clips.pop();
         }
     }
-    fn push_transparency_group(&mut self, _: f32, _: Option<hi::SoftMask<'a>>, _: hi::BlendMode) {}
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<hi::SoftMask<'a>>,
+        _: hi::BlendMode,
+        _: bool,
+        _: bool,
+    ) {
+    }
     fn pop_transparency_group(&mut self) {}
 }

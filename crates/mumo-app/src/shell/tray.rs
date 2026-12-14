@@ -68,7 +68,7 @@ pub(crate) fn install(
     let menu_send = send.clone();
     let quit_id = quit.id().clone();
     let open_id = open.id().clone();
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
         let action = if event.id == quit_id {
             TrayAction::Quit
         } else if event.id == open_id {
@@ -77,7 +77,7 @@ pub(crate) fn install(
             return;
         };
         let _ = menu_send.send(action);
-    }));
+    })));
     TrayIconEvent::set_event_handler(Some(move |event| {
         if matches!(
             event,

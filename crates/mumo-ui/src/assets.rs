@@ -144,7 +144,9 @@ pub fn rasterize_svg(bytes: &[u8], width: u32, height: u32) -> Option<Arc<Render
     if width == 0 || height == 0 {
         return None;
     }
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
+    let tree =
+        resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default(), &Default::default())
+            .ok()?;
     let tree_size = tree.size();
     if tree_size.width() <= 0.0 || tree_size.height() <= 0.0 {
         return None;
@@ -236,7 +238,11 @@ pub(crate) fn decode_file_image(path: &Path) -> Option<Arc<RenderImage>> {
         .and_then(|bytes| image::load_from_memory(&bytes).ok())
         .map(|dyn_image| {
             let dyn_image = if dyn_image.width() > MAX_BG_DIM || dyn_image.height() > MAX_BG_DIM {
-                dyn_image.resize(MAX_BG_DIM, MAX_BG_DIM, image::imageops::FilterType::Triangle)
+                dyn_image.resize(
+                    MAX_BG_DIM,
+                    MAX_BG_DIM,
+                    image::imageops::FilterType::Triangle,
+                )
             } else {
                 dyn_image
             };

@@ -220,11 +220,7 @@ fn merge(doc: &mut Document, page: ObjectId, ir: &PageIr, bytes: &[u8]) -> Resul
     xobjects.set(name.clone(), form);
     resources.set("XObject", xobjects);
     let map = ir.page_to_layout.inverse() * Affine::new([1., 0., 0., -1., 0., ir.height as f64]);
-    let operands = map
-        .as_coeffs()
-        .into_iter()
-        .map(|n| Object::Real(n as f32))
-        .collect();
+    let operands = map.as_coeffs().into_iter().map(Object::Real).collect();
     let suffix = Content {
         operations: vec![
             Operation::new("Q", vec![]),

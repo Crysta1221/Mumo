@@ -48,9 +48,9 @@ fn installed() -> WinResult<Vec<(VoiceInformation, Voice)>> {
     for index in 0..collection.Size()? {
         let native = collection.GetAt(index)?;
         let voice = Voice {
-            id: native.Id()?.to_string(),
-            label: native.DisplayName()?.to_string(),
-            language: Some(native.Language()?.to_string()),
+            id: native.Id()?.to_string_lossy(),
+            label: native.DisplayName()?.to_string_lossy(),
+            language: Some(native.Language()?.to_string_lossy()),
         };
         voices.push((native, voice));
     }

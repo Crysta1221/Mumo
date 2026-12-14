@@ -378,7 +378,7 @@ fn rewrite_text(
                 };
             let adjustment = -(width + 1000.0 * spacing / state.size);
             ensure!(adjustment.is_finite(), "PDFの文字送りが無効です。");
-            result.push(Object::Real(adjustment));
+            result.push(Object::Real(f64::from(adjustment)));
         } else {
             kept.extend_from_slice(encoded);
         }

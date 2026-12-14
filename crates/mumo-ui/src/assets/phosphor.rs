@@ -77,7 +77,7 @@ mod tests {
                 let code = entry["properties"]["code"].as_u64().unwrap();
                 let path = format!("{weight}/{code:x}.svg");
                 let data = super::load(&path).unwrap_or_else(|| panic!("missing {path}"));
-                let tree = resvg::usvg::Tree::from_data(&data, &options)
+                let tree = resvg::usvg::Tree::from_data(&data, &options, &Default::default())
                     .unwrap_or_else(|error| panic!("invalid {path}: {error}"));
                 assert!(!tree.root().children().is_empty(), "empty {path}");
             }

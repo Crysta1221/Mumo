@@ -74,51 +74,61 @@ fn main() -> anyhow::Result<()> {
                 ..Default::default()
             };
 
-            match gpui_kit::open_window(options, cx, |window, cx| {
+            let opening = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| Workspace::new(services, window, cx))
-            }) {
-                Ok((handle, view)) => {
-                    #[cfg(windows)]
-                    {
-                        *view_slot.borrow_mut() = Some(view.clone());
-                        let revealed_watchdog = revealed.clone();
-                        let view_watchdog = view_slot.clone();
-                        cx.spawn(async move |cx| {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(1200))
-                                .await;
-                            let _ = handle.update(cx, |_, window, cx| {
-                                reveal_main_window(&revealed_watchdog, &view_watchdog, window, cx);
-                            });
+            });
+            cx.spawn(async move |cx| {
+                let opened = opening.await;
+                cx.update(move |cx| match opened {
+                    Ok((handle, view)) => {
+                        #[cfg(windows)]
+                        {
+                            *view_slot.borrow_mut() = Some(view.clone());
+                            let revealed_watchdog = revealed.clone();
+                            let view_watchdog = view_slot.clone();
+                            cx.spawn(async move |cx| {
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(1200))
+                                    .await;
+                                let _ = handle.update(cx, |_, window, cx| {
+                                    reveal_main_window(
+                                        &revealed_watchdog,
+                                        &view_watchdog,
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            })
+                            .detach();
+                        }
+                        #[cfg(windows)]
+                        if let Err(error) = shell::tray::install(handle, view.clone(), cx) {
+                            eprintln!("Could not create the system tray icon: {error:#}");
+                        }
+                        #[cfg(windows)]
+                        if let Some((snapshot, events)) = snapshot {
+                            install_capture_hud(snapshot, events, view, runtime_handle, cx);
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = (handle, view, snapshot);
+                        }
+                        cx.on_app_quit(|_| {
+                            mumo_core::byok::managed_local::shutdown();
+                            mumo_core::snapshot::shutdown();
+                            async {}
                         })
                         .detach();
+                        #[cfg(not(windows))]
+                        cx.activate(true);
                     }
-                    #[cfg(windows)]
-                    if let Err(error) = shell::tray::install(handle, view.clone(), cx) {
-                        eprintln!("Could not create the system tray icon: {error:#}");
+                    Err(error) => {
+                        eprintln!("Could not open Mumo: {error:#}");
+                        cx.quit();
                     }
-                    #[cfg(windows)]
-                    if let Some((snapshot, events)) = snapshot {
-                        install_capture_hud(snapshot, events, view, runtime_handle, cx);
-                    }
-                    #[cfg(not(windows))]
-                    {
-                        let _ = (handle, view, snapshot);
-                    }
-                    cx.on_app_quit(|_| {
-                        mumo_core::byok::managed_local::shutdown();
-                        mumo_core::snapshot::shutdown();
-                        async {}
-                    })
-                    .detach();
-                    #[cfg(not(windows))]
-                    cx.activate(true);
-                }
-                Err(error) => {
-                    eprintln!("Could not open Mumo: {error:#}");
-                    cx.quit();
-                }
-            }
+                });
+            })
+            .detach();
         });
     Ok(())
 }

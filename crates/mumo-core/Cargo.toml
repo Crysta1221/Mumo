@@ -10,11 +10,11 @@ base64.workspace = true
 directories = "6"
 fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-hayro = "0.9"
+hayro = "0.10"
 icu_segmenter = "2.4"
 keyring = "4.2.0"
 krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
-lopdf = { version = "0.47", default-features = false }
+lopdf = { version = "0.48", default-features = false }
 open.workspace = true
 percent-encoding = "2"
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -40,7 +40,7 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2
 rodio = { version = "0.23", default-features = false, features = ["playback", "hound"] }
 rten = "0.28"
 rten-tensor = "0.28"
-windows-numerics = "0.3"
+windows-numerics = "0.101"
 windows = { workspace = true, features = [
     "Media_Core",
     "Media_SpeechSynthesis",

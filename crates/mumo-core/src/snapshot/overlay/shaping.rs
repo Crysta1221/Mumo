@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
@@ -249,11 +249,20 @@ impl DWriteRenderer {
             }
         }
         patch.font_index = font_index;
-        let source_spacing = patch.source_line_spacing.filter(|&spacing| spacing >= font_size);
+        let source_spacing = patch
+            .source_line_spacing
+            .filter(|&spacing| spacing >= font_size);
         for spacing in [source_spacing, None] {
             patch.line_spacing = spacing;
-            let style = TextStyle { font_size, ..patch_style(patch) };
-            let minimum = if spacing.is_some() { font_size } else { MIN_TEXT_PX * scale };
+            let style = TextStyle {
+                font_size,
+                ..patch_style(patch)
+            };
+            let minimum = if spacing.is_some() {
+                font_size
+            } else {
+                MIN_TEXT_PX * scale
+            };
             patch::fit_patch(patch, font_size, minimum, |font_size, max_w, text| {
                 self.measure_text(TextStyle { font_size, ..style }, max_w, text)
             });
@@ -309,7 +318,8 @@ impl DWriteRenderer {
     }
 
     fn measure_text(&mut self, style: TextStyle, max_w: i32, text: &str) -> Option<TextLayout> {
-        let (layout, metrics) = self.create_layout(style, TextAlign::Left, 32768.0, 32768.0, text)?;
+        let (layout, metrics) =
+            self.create_layout(style, TextAlign::Left, 32768.0, 32768.0, text)?;
         let (wrapped, layout, metrics) =
             if metrics.width.ceil() as i32 <= max_w && !text.contains('\r') {
                 (text.to_owned(), layout, metrics)
@@ -346,8 +356,7 @@ impl DWriteRenderer {
             &patch.rendered,
         )?;
         let origin_y = text_origin_y(&layout, &metrics, patch);
-        let (mut is_trailing, mut is_inside) =
-            (windows::core::BOOL(0), windows::core::BOOL(0));
+        let (mut is_trailing, mut is_inside) = (windows::core::BOOL(0), windows::core::BOOL(0));
         let mut hit = DWRITE_HIT_TEST_METRICS::default();
         unsafe {
             layout.HitTestPoint(
@@ -517,14 +526,14 @@ impl DWriteRenderer {
             let bg = bgr_to_d2d(p.bg, 1.0);
             // Only erase the source ink box. Space borrowed by a longer translation
             // already has its original background, including adjacent UI details.
-            let source = p.source_bounds.map_or(rect, |[left, top, right, bottom]| {
-                D2D_RECT_F {
+            let source = p
+                .source_bounds
+                .map_or(rect, |[left, top, right, bottom]| D2D_RECT_F {
                     left: (left as f32).max(rect.left),
                     top: (top as f32).max(rect.top),
                     right: (right as f32).min(rect.right),
                     bottom: (bottom as f32).min(rect.bottom),
-                }
-            });
+                });
             if source.left < source.right
                 && source.top < source.bottom
                 && let Ok(brush) = unsafe { target.CreateSolidColorBrush(&bg, None) }
@@ -570,8 +579,8 @@ impl DWriteRenderer {
             }
             let origin_y = p.y as f32 + text_origin_y(&layout, &metrics, p);
             let origin = Vector2 {
-                X: (p.x + left) as f32,
-                Y: origin_y,
+                x: (p.x + left) as f32,
+                y: origin_y,
             };
             unsafe { target.PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_ALIASED) };
 
@@ -590,8 +599,8 @@ impl DWriteRenderer {
                         (1.0, 1.0),
                     ] {
                         let offset_origin = Vector2 {
-                            X: origin.X + dx * reach,
-                            Y: origin.Y + dy * reach,
+                            x: origin.x + dx * reach,
+                            y: origin.y + dy * reach,
                         };
                         unsafe {
                             target.DrawTextLayout(
@@ -621,15 +630,7 @@ impl DWriteRenderer {
             if !selected.is_empty()
                 && let (Some(bg_b), Some(fg_b)) = (hi_bg_brush.as_ref(), hi_fg_brush.as_ref())
             {
-                draw_selection_rects(
-                    target,
-                    &layout,
-                    origin,
-                    &p.rendered,
-                    selected,
-                    bg_b,
-                    fg_b,
-                );
+                draw_selection_rects(target, &layout, origin, &p.rendered, selected, bg_b, fg_b);
             }
 
             unsafe { target.PopAxisAlignedClip() };
@@ -711,7 +712,7 @@ fn draw_selection_rects(
     }
     let mut count = 0u32;
     let _ = unsafe {
-        layout.HitTestTextRange(start_u16, len_u16, origin.X, origin.Y, None, &mut count)
+        layout.HitTestTextRange(start_u16, len_u16, origin.x, origin.y, None, &mut count)
     };
     if count == 0 {
         return;
@@ -722,8 +723,8 @@ fn draw_selection_rects(
         layout.HitTestTextRange(
             start_u16,
             len_u16,
-            origin.X,
-            origin.Y,
+            origin.x,
+            origin.y,
             Some(&mut hit_metrics),
             &mut actual,
         )

@@ -82,7 +82,8 @@ impl Artwork {
         let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {VIEW_BOX_SIZE} {VIEW_BOX_SIZE}">{paths}</svg>"#
         );
-        let tree = Tree::from_str(&svg, &Default::default()).expect("valid assistant avatar SVG");
+        let tree = Tree::from_str(&svg, &Default::default(), &Default::default())
+            .expect("valid assistant avatar SVG");
         let layers = tree
             .root()
             .children()

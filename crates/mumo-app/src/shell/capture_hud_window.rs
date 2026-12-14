@@ -131,26 +131,31 @@ pub(crate) fn install(
                 other @ (UiEvent::ShowSelection { .. }
                 | UiEvent::ShowRegion { .. }
                 | UiEvent::Visible(true)) => {
-                    cx.update(|cx| {
-                        if bar.is_none() {
-                            match open_bar(
-                                snapshot.clone(),
-                                runtime.clone(),
-                                selected.clone(),
-                                colors.clone(),
-                                cx,
-                            ) {
-                                Ok(entity) => bar = Some(entity),
-                                Err(error) => {
-                                    eprintln!("Could not create the capture toolbar: {error:#}");
-                                    return;
-                                }
+                    if bar.is_none() {
+                        match open_bar(
+                            snapshot.clone(),
+                            runtime.clone(),
+                            selected.clone(),
+                            colors.clone(),
+                            cx,
+                        )
+                        .await
+                        {
+                            Ok(entity) => bar = Some(entity),
+                            Err(error) => {
+                                eprintln!("Could not create the capture toolbar: {error:#}");
+                                continue;
                             }
                         }
-                        if let Some(bar) = &bar {
-                            bar.update(cx, |this, cx| this.event(other, cx));
+                    }
+                    if let Some(bar) = &bar {
+                        if cx.update(|cx| bar.read(cx).panel.is_none())
+                            && let Err(error) = open_panel(bar, colors.clone(), cx).await
+                        {
+                            eprintln!("Could not create the capture panel: {error:#}");
                         }
-                    });
+                        cx.update(|cx| bar.update(cx, |this, cx| this.event(other, cx)));
+                    }
                 }
                 other => {
                     if let Some(bar) = &bar {
@@ -164,60 +169,99 @@ pub(crate) fn install(
     Ok(())
 }
 
-fn open_bar(
+async fn open_bar(
     snapshot: Snapshot,
     runtime: Handle,
     selected: Select,
     colors: Colors,
-    cx: &mut App,
+    cx: &mut gpui_kit::AsyncApp,
 ) -> Result<Entity<Hud>> {
-    let (_, bar) = gpui_kit::open_window(native::bar_options(), cx, |window, cx| {
-        let native = hwnd(window).unwrap_or_default();
-        cx.new(|_| Hud {
-            state: snapshot::snapshot_hud_state(&snapshot),
-            snapshot: snapshot.clone(),
-            runtime,
-            colors: colors.clone(),
-            selected: selected.clone(),
-            native,
-            panel: None,
-            anchors: Rc::default(),
-            hovered: None,
-            copied: false,
-            copy_reset: None,
-            toast: None,
-            toast_seq: 0,
-            position_pinned: false,
+    let (_, bar) = cx
+        .update(|cx| {
+            gpui_kit::open_window(native::bar_options(), cx, move |window, cx| {
+                let native = hwnd(window).unwrap_or_default();
+                cx.new(|_| Hud {
+                    state: snapshot::snapshot_hud_state(&snapshot),
+                    snapshot: snapshot.clone(),
+                    runtime,
+                    colors: colors.clone(),
+                    selected: selected.clone(),
+                    native,
+                    panel: None,
+                    anchors: Rc::default(),
+                    hovered: None,
+                    copied: false,
+                    copy_reset: None,
+                    toast: None,
+                    toast_seq: 0,
+                    position_pinned: false,
+                })
+            })
         })
-    })?;
-    let raw = bar.read(cx).native;
+        .await?;
+    let raw = cx.update(|cx| bar.read(cx).native);
     anyhow::ensure!(!raw.is_invalid(), "capture toolbar has no native window");
     native::prepare(raw)?;
     let (bar_sender, mut bar_events) = tokio::sync::mpsc::unbounded_channel();
     native::observe_bar(raw, bar_sender)?;
     snapshot::register_hud_hwnd(raw.0 as isize);
     let native_bar = bar.downgrade();
-    cx.spawn(async move |cx| {
-        while let Some(event) = bar_events.recv().await {
-            if native_bar
-                .update(cx, |this, cx| match event {
-                    native::BarEvent::PointerExit if !native::pointer_in_client(this.native) => {
-                        this.hide_tip(cx);
-                    }
-                    native::BarEvent::MoveFinished => {
-                        this.position_pinned = true;
-                        this.dismiss(cx);
-                    }
-                    _ => {}
-                })
-                .is_err()
-            {
-                break;
+    cx.update(|cx| {
+        cx.spawn(async move |cx| {
+            while let Some(event) = bar_events.recv().await {
+                if native_bar
+                    .update(cx, |this, cx| match event {
+                        native::BarEvent::PointerExit
+                            if !native::pointer_in_client(this.native) =>
+                        {
+                            this.hide_tip(cx);
+                        }
+                        native::BarEvent::MoveFinished => {
+                            this.position_pinned = true;
+                            this.dismiss(cx);
+                        }
+                        _ => {}
+                    })
+                    .is_err()
+                {
+                    break;
+                }
             }
-        }
-    })
-    .detach();
+        })
+        .detach()
+    });
     Ok(bar)
+}
+
+async fn open_panel(hud: &Entity<Hud>, colors: Colors, cx: &mut gpui_kit::AsyncApp) -> Result<()> {
+    let bar = hud.downgrade();
+    let (window, view) = cx
+        .update(|cx| {
+            gpui_kit::open_window(native::options(native::TIP), cx, move |window, cx| {
+                cx.new(|cx| Panel::new(bar, colors, window, cx))
+            })
+        })
+        .await?;
+    let native = window
+        .update(cx, |_, window, _| hwnd(window))?
+        .context("capture panel has no HWND")?;
+    native::prepare(native)?;
+    snapshot::register_panel_hwnd(native.0 as isize);
+    cx.update(|cx| {
+        hud.update(cx, |this, cx| {
+            if !this.state.translated_text.is_empty() {
+                view.update(cx, |view, cx| {
+                    view.sync_translation(&this.state.translated_text, cx)
+                });
+            }
+            this.panel = Some(PanelWindow {
+                window,
+                view,
+                native,
+            });
+        })
+    });
+    Ok(())
 }
 
 impl Hud {
@@ -353,49 +397,7 @@ impl Hud {
         snapshot::set_hud_expanded(&self.snapshot, false);
     }
 
-    fn ensure_panel(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.panel.is_some() {
-            return true;
-        }
-        let bar = cx.weak_entity();
-        let colors = self.colors.clone();
-        let opened = (|| -> Result<PanelWindow> {
-            let (window, view) =
-                gpui_kit::open_window(native::options(native::TIP), cx, |window, cx| {
-                    cx.new(|cx| Panel::new(bar, colors, window, cx))
-                })?;
-            let native = window
-                .update(cx, |_, window, _| hwnd(window))?
-                .context("capture panel has no HWND")?;
-            native::prepare(native)?;
-            snapshot::register_panel_hwnd(native.0 as isize);
-            Ok(PanelWindow {
-                window,
-                view,
-                native,
-            })
-        })();
-        match opened {
-            Ok(panel) => {
-                if !self.state.translated_text.is_empty() {
-                    panel.view.update(cx, |view, cx| {
-                        view.sync_translation(&self.state.translated_text, cx)
-                    });
-                }
-                self.panel = Some(panel);
-                true
-            }
-            Err(error) => {
-                eprintln!("Could not create the capture panel: {error:#}");
-                false
-            }
-        }
-    }
-
     fn open_picker(&mut self, command: Command, activate: bool, cx: &mut Context<Self>) {
-        if !self.ensure_panel(cx) {
-            return;
-        }
         let Some(panel) = &self.panel else { return };
         let Some(anchor) = self.anchors.borrow()[command as usize] else {
             return;
@@ -501,9 +503,6 @@ impl Hud {
                 .as_ref()
                 .is_some_and(|panel| panel.view.read(cx).mode.picker().is_some())
         {
-            return;
-        }
-        if !self.ensure_panel(cx) {
             return;
         }
         let Some(panel) = &self.panel else { return };
