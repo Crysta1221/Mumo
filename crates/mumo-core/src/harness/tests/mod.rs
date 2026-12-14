@@ -577,11 +577,7 @@ async fn leaves_source_text_in_translate_without_another_routing_call() {
 
 #[tokio::test]
 async fn explain_mode_explains_what_is_entered_without_a_scope_check() {
-    let (base, server) = serve(vec![stream(&[
-        "Choosing a model ",
-        "is a section title.",
-    ])])
-    .await;
+    let (base, server) = serve(vec![stream(&["Choosing a model ", "is a section title."])]).await;
     let root = tempfile::tempdir().unwrap();
     let paths = paths(root.path());
     let mut turn = input(

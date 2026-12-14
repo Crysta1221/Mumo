@@ -16,4 +16,4 @@ pub mod review;
 pub mod turn;
 
 #[cfg(test)]
-mod command_tests;
+mod tests;
