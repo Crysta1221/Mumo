@@ -346,7 +346,8 @@ fn layout_preserves_notation_and_separates_captions_cells_and_list_items() {
         .collect();
     // Font metrics and shaping can split translated text across multiple PDF runs.
     let extracted = sources.concat();
-    for translated in ["構成は実行を繰り返しても変わりません。", "参照実装"] {
+    for translated in ["構成は実行を繰り返しても変わりません。", "参照実装"]
+    {
         assert!(
             extracted.contains(translated),
             "reopened text is missing {translated:?}: {sources:?}"
