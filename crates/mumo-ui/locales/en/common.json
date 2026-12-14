@@ -1,4 +1,6 @@
 {
+  "show_secret": "Show value",
+  "hide_secret": "Hide value",
   "add": "Add",
   "back": "Back",
   "cancel": "Cancel",

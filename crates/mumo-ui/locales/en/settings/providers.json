@@ -130,8 +130,6 @@
   "provider_editor_subpage.enabled": "Use this connection",
   "provider_editor_subpage.api_key_optional": "API Key (optional)",
   "provider_editor_subpage.edit_key": "Change API key",
-  "provider_editor_subpage.show_key": "Show API key",
-  "provider_editor_subpage.hide_key": "Hide API key",
   "provider_editor_subpage.accessible_name": "Use {}",
   "provider_editor_subpage.add": "Add Parameter",
   "provider_editor_subpage.api_key": "API Key",

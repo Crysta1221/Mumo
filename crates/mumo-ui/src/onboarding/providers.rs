@@ -113,7 +113,7 @@ pub(super) struct OnboardingProviderEditor {
     pub(super) kind: ProviderKind,
     pub(super) name_input: Entity<InputState>,
     pub(super) url_input: Entity<InputState>,
-    pub(super) key_input: Entity<InputState>,
+    pub(super) key_input: crate::components::SecretInput,
     pub(super) auth_mode: AuthMode,
     pub(super) auth_header_name: Entity<InputState>,
     pub(super) auth_header_prefix: Entity<InputState>,
@@ -148,7 +148,7 @@ impl OnboardingProviderEditor {
         for input in [
             &self.name_input,
             &self.url_input,
-            &self.key_input,
+            self.key_input.field(),
             &self.auth_header_name,
             &self.auth_header_prefix,
         ] {
@@ -300,7 +300,7 @@ impl OnboardingView {
         let url = existing.map_or(preset.default_url, |file| file.base_url.as_str());
         let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name.clone()));
         let url_input = cx.new(|cx| InputState::new(window, cx).default_value(url.to_owned()));
-        let key_input = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let key_input = crate::components::SecretInput::new("", window, cx);
         let auth_header_name = cx.new(|cx| InputState::new(window, cx).placeholder("X-API-Key"));
         let auth_header_prefix = cx.new(|cx| {
             InputState::new(window, cx).placeholder(ui_text!(
@@ -314,7 +314,7 @@ impl OnboardingView {
         } else if is_local_server {
             url_input.focus_handle(cx).focus(window, cx);
         } else if !matches!(preset.default_auth_mode, AuthMode::None | AuthMode::OAuth) {
-            key_input.focus_handle(cx).focus(window, cx);
+            key_input.field().focus_handle(cx).focus(window, cx);
         }
 
         let saved_provider_id = existing.map(|file| file.id.clone());
@@ -921,7 +921,7 @@ impl OnboardingView {
         }
         let kind = ed.kind;
         let base_url = ed.url_input.read(cx).value().trim().to_owned();
-        let typed_key = ed.key_input.read(cx).value().trim().to_owned();
+        let typed_key = ed.key_input.field().read(cx).value().trim().to_owned();
         let auth_mode = ed.auth_mode;
         let auth_header_name = {
             let s = ed.auth_header_name.read(cx).value().trim().to_owned();
@@ -1013,9 +1013,9 @@ impl OnboardingView {
             self.show_error(ui_text!("onboarding.providers.sign_in_required"), cx);
             return;
         }
-        let typed_key = ed.key_input.read(cx).value().trim().to_owned();
+        let typed_key = ed.key_input.field().read(cx).value().trim().to_owned();
         if requires_api_key(ed.kind, ed.auth_mode) && typed_key.is_empty() && !ed.key_saved {
-            ed.key_input.focus_handle(cx).focus(window, cx);
+            ed.key_input.field().focus_handle(cx).focus(window, cx);
             self.show_error(
                 ui_text!("settings.providers.save_provider_editor.api_key_input_required"),
                 cx,
@@ -1505,13 +1505,7 @@ impl OnboardingView {
                 ))
             })
             .child(field_label(label, p))
-            .child(crate::components::api_key::api_key_input(
-                "ob-provider-key-reveal",
-                &ed.key_input,
-                busy,
-                p,
-                cx,
-            ))
+            .child(ed.key_input.render("ob-provider-key-reveal", busy, p, cx))
     }
 
     fn render_local_setup(

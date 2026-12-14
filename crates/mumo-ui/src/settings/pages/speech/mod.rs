@@ -157,7 +157,7 @@ pub(in crate::settings) struct SpeechConnectionEditor {
     pub(in crate::settings) name_input: Entity<InputState>,
     pub(in crate::settings) url_input: Entity<InputState>,
     pub(in crate::settings) model_input: Entity<InputState>,
-    pub(in crate::settings) key_input: Entity<InputState>,
+    pub(in crate::settings) key_input: crate::components::SecretInput,
     pub(in crate::settings) key_saved: bool,
     pub(in crate::settings) forget_key: bool,
     pub(in crate::settings) confirm_delete: bool,

@@ -12,6 +12,7 @@ impl SpeechConnectionEditor {
         self.model_input
             .update(cx, |input, cx| input.set_disabled(disabled, cx));
         self.key_input
+            .field()
             .update(cx, |input, cx| input.set_disabled(disabled, cx));
     }
 }
@@ -72,11 +73,11 @@ impl SettingsView {
                 .placeholder(ui_text!("settings.speech.open_speech_editor.model"))
                 .default_value(conn.model.clone().unwrap_or_default())
         });
-        let key_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(ui_text!("settings.speech.open_speech_editor.api_key"))
-                .masked(true)
-        });
+        let key_input = crate::components::SecretInput::new(
+            ui_text!("settings.speech.open_speech_editor.api_key"),
+            window,
+            cx,
+        );
         name_input.focus_handle(cx).focus(window, cx);
 
         let meta = self
@@ -161,7 +162,7 @@ impl SettingsView {
                 ed.name_input.read(cx).value().trim().to_owned(),
                 ed.url_input.read(cx).value().trim().to_owned(),
                 ed.model_input.read(cx).value().trim().to_owned(),
-                ed.key_input.read(cx).value().trim().to_owned(),
+                ed.key_input.field().read(cx).value().trim().to_owned(),
                 ed.key_saved,
                 ed.forget_key,
             )
@@ -215,7 +216,7 @@ impl SettingsView {
                 meta.api_key_missing_message.as_deref().unwrap_or(ui_text!(
                     "settings.speech.save_speech_editor.api_key_input_required"
                 )),
-                Some(key_input),
+                Some(key_input.field().clone()),
                 window,
                 cx,
             );
@@ -474,7 +475,7 @@ impl SettingsView {
                                         )
                                     }),
                             )
-                            .child(crate::components::api_key::api_key_input("speech-key-reveal", &ed.key_input, busy, &p, cx))
+                            .child(ed.key_input.render("speech-key-reveal", busy, &p, cx))
                             .when(ed.key_saved && !ed.forget_key, |col| {
                                 col.child(
                                     div()

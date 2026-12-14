@@ -1,4 +1,6 @@
 {
+  "show_secret": "入力内容を表示",
+  "hide_secret": "入力内容を隠す",
   "add": "追加",
   "back": "戻る",
   "cancel": "キャンセル",

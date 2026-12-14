@@ -130,8 +130,6 @@
   "provider_editor_subpage.enabled": "この接続先を使う",
   "provider_editor_subpage.api_key_optional": "APIキー（任意）",
   "provider_editor_subpage.edit_key": "APIキーを変更",
-  "provider_editor_subpage.show_key": "APIキーを表示",
-  "provider_editor_subpage.hide_key": "APIキーを隠す",
   "provider_editor_subpage.accessible_name": "{} を使う",
   "provider_editor_subpage.add": "パラメータを追加",
   "provider_editor_subpage.api_key": "API キー",

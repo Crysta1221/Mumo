@@ -1,9 +1,10 @@
-pub(crate) mod api_key;
 pub mod assistant_avatar;
 pub mod button;
 pub mod dialog;
 pub mod gradient_text;
 pub mod highlight;
+pub(crate) mod input;
+pub(crate) use input::SecretInput;
 pub mod list_popover;
 mod popover;
 pub mod progress;

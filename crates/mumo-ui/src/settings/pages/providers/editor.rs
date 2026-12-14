@@ -99,11 +99,7 @@ impl SettingsView {
                 .placeholder("https://api.example.com/v1")
                 .default_value(initial_url)
         });
-        let key_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(key_placeholder(kind))
-                .masked(true)
-        });
+        let key_input = crate::components::SecretInput::new(key_placeholder(kind), window, cx);
         cx.observe(&name_input, |_, _, cx| cx.notify()).detach();
         let auth_header_name = cx.new(|cx| {
             InputState::new(window, cx)
@@ -197,7 +193,7 @@ impl SettingsView {
             .unwrap_or(false);
 
         if provider.is_none() && !matches!(auth_mode, AuthMode::None | AuthMode::OAuth) {
-            key_input.focus_handle(cx).focus(window, cx);
+            key_input.field().focus_handle(cx).focus(window, cx);
         } else if auth_mode != AuthMode::OAuth {
             name_input.focus_handle(cx).focus(window, cx);
         }
@@ -313,7 +309,7 @@ impl SettingsView {
             .unwrap_or_else(|| format!("draft-{}", Uuid::new_v4()));
         let kind = ed.kind;
         let base_url = ed.url_input.read(cx).value().trim().to_owned();
-        let typed_key = ed.key_input.read(cx).value().trim().to_owned();
+        let typed_key = ed.key_input.field().read(cx).value().trim().to_owned();
         let auth_mode = ed.auth_mode;
         let auth_header_name = {
             let s = ed.auth_header_name.read(cx).value().trim().to_owned();
@@ -389,7 +385,7 @@ impl SettingsView {
         }
         let clean_name = ed.name_input.read(cx).value().trim().to_owned();
         let clean_url = ed.url_input.read(cx).value().trim().to_owned();
-        let typed_key = ed.key_input.read(cx).value().trim().to_owned();
+        let typed_key = ed.key_input.field().read(cx).value().trim().to_owned();
         let auth_mode = ed.auth_mode;
         let kind = ed.kind;
         let auth_header_name = {
@@ -426,7 +422,7 @@ impl SettingsView {
         }
         if requires_api_key(kind, auth_mode) && typed_key.is_empty() && (!key_saved || key_editing)
         {
-            ed.key_input.focus_handle(cx).focus(window, cx);
+            ed.key_input.field().focus_handle(cx).focus(window, cx);
             self.error(
                 ui_text!("settings.providers.save_provider_editor.api_key_input_required"),
                 cx,
@@ -570,7 +566,7 @@ impl SettingsView {
             return;
         };
         ed.set_busy(true, cx);
-        let field = ed.key_input.clone();
+        let field = ed.key_input.field().clone();
         let task = self.runtime.spawn(byok_read_api_key(id));
         cx.notify();
         cx.spawn_in(window, async move |weak, cx| {
@@ -580,7 +576,7 @@ impl SettingsView {
                     .providers
                     .editor
                     .as_mut()
-                    .filter(|ed| ed.key_input == field)
+                    .filter(|ed| ed.key_input.field() == &field)
                 else {
                     return;
                 };
@@ -1066,13 +1062,7 @@ impl SettingsView {
     ) -> gpui_kit::Div {
         let show_input = !ed.key_saved || ed.key_editing;
         let field = if show_input {
-            crate::components::api_key::api_key_input(
-                "provider-key-reveal",
-                &ed.key_input,
-                busy,
-                p,
-                cx,
-            )
+            ed.key_input.render("provider-key-reveal", busy, p, cx)
         } else {
             input_shell(
                 p,
@@ -1675,7 +1665,7 @@ impl ProviderEditorState {
         for input in [
             &self.name_input,
             &self.url_input,
-            &self.key_input,
+            self.key_input.field(),
             &self.model_search,
             &self.manual_model_input,
             &self.auth_header_name,
@@ -1694,7 +1684,7 @@ impl ProviderEditorState {
     fn reset_key_input(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
         self.key_editing = false;
         self.original_key = None;
-        self.key_input.update(cx, |input, cx| {
+        self.key_input.field().update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.set_masked(true, window, cx);
         });

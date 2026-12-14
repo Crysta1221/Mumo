@@ -705,7 +705,7 @@ pub(in crate::settings) struct ProviderEditorState {
     pub(in crate::settings) kind: ProviderKind,
     pub(in crate::settings) name_input: Entity<InputState>,
     pub(in crate::settings) url_input: Entity<InputState>,
-    pub(in crate::settings) key_input: Entity<InputState>,
+    pub(in crate::settings) key_input: crate::components::SecretInput,
     pub(in crate::settings) auth_mode: AuthMode,
     pub(in crate::settings) auth_header_name: Entity<InputState>,
     pub(in crate::settings) auth_header_prefix: Entity<InputState>,

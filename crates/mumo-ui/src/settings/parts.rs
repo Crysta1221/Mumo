@@ -102,18 +102,7 @@ pub fn field_label(label: impl Into<SharedString>, palette: &ThemePalette) -> Di
         .child(label.into())
 }
 
-pub fn input_shell(palette: &ThemePalette, child: impl IntoElement) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .rounded_full()
-        .border_1()
-        .border_color(rgba_alpha(palette.input, 0.48))
-        .bg(rgb(palette.input_background.rgb()))
-        .px(px(12.))
-        .py(px(7.))
-        .child(child)
-}
+pub use crate::components::input::input_shell;
 
 pub fn empty_note(text: impl Into<SharedString>, palette: &ThemePalette) -> Div {
     div()
