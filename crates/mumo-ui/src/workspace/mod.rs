@@ -176,6 +176,7 @@ pub struct Workspace {
     dialog: Option<dialog::Dialog>,
     closing_dialog: Option<(dialog::Dialog, Instant)>,
     open_document: Option<(ReplyLocation, Entity<DocumentView>, Subscription)>,
+    document_saves: HashMap<ReplyLocation, reply::DocumentSave>,
     needs_composer_refresh: bool,
     /// Live quiz card state per assistant message id (picked choice, fill-in input, focus).
     quiz_ui: HashMap<String, QuizUi>,
@@ -201,7 +202,7 @@ struct ModelOverride {
     reference: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct ReplyLocation {
     session_id: String,
     message_id: String,
@@ -455,6 +456,7 @@ impl Workspace {
             dialog: None,
             closing_dialog: None,
             open_document: None,
+            document_saves: HashMap::new(),
             needs_composer_refresh: false,
             quiz_ui: HashMap::new(),
             diff_shown: HashMap::new(),

@@ -42,6 +42,12 @@ pub enum DocumentEvent {
     Close,
 }
 
+#[derive(Clone)]
+pub(crate) enum HistorySave {
+    Saving,
+    Failed(String),
+}
+
 pub struct DocumentView {
     pdf: Arc<PdfDocument>,
     reply: DocumentReply,
@@ -66,6 +72,8 @@ pub struct DocumentView {
     images: Images,
     toast: Option<ToastMessage>,
     toast_seq: u64,
+    history_save: Option<HistorySave>,
+    history_error_toast: Option<u64>,
     save: Option<CancellationToken>,
     save_progress: Option<(usize, usize)>,
 }
@@ -170,6 +178,8 @@ impl DocumentView {
             images: Images::default(),
             toast: None,
             toast_seq: 0,
+            history_save: None,
+            history_error_toast: None,
             save: None,
             save_progress: None,
         }
@@ -199,6 +209,20 @@ impl DocumentView {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn set_history_save(&mut self, state: Option<HistorySave>, cx: &mut Context<Self>) {
+        if let Some(id) = self.history_error_toast.take()
+            && self.toast.as_ref().is_some_and(|toast| toast.id == id)
+        {
+            self.toast = None;
+        }
+        if let Some(HistorySave::Failed(error)) = &state {
+            self.show_toast(error.clone(), ToastTone::Error, cx);
+            self.history_error_toast = Some(self.toast_seq);
+        }
+        self.history_save = state;
+        cx.notify();
     }
 
     pub fn set_palette(&mut self, palette: ThemePalette, cx: &mut Context<Self>) {
@@ -312,8 +336,30 @@ impl Render for DocumentView {
                         div()
                             .text_size(px(12.))
                             .text_color(rgb(p.muted_foreground.rgb()))
-                            .child(self.reply.target.clone()),
+                            .truncate()
+                            .child(if matches!(self.history_save, Some(HistorySave::Saving)) {
+                                ui_text!("pdf.history_saving").to_owned()
+                            } else {
+                                self.reply.target.clone()
+                            }),
                     ),
+            )
+            .when(
+                matches!(self.history_save, Some(HistorySave::Failed(_))),
+                |toolbar| {
+                    toolbar.child(
+                        mumo_button(
+                            "pdf-history-retry",
+                            ButtonVariant::Outline,
+                            ButtonSize::Sm,
+                            &p,
+                        )
+                        .child(ui_text!("pdf.history_retry"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.emit(DocumentEvent::Changed(this.reply.clone()));
+                        })),
+                    )
+                },
             )
             .child(view_mode)
             .child(

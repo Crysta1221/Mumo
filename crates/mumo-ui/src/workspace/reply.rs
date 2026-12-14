@@ -1,14 +1,15 @@
 use super::conversation::collect_style_marks;
 use super::{QuizUi, ReplyLocation, Workspace, now_millis};
 use crate::{
-    document::{DocumentEvent, DocumentView},
+    document::{DocumentEvent, DocumentView, HistorySave},
     message::{CardAction, CardActionHandler, MessageState, QuizState},
     settings::SettingsSection,
     speech_controller::{SpeechControls, speech_language_code},
     turn_config::{self},
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Subscription, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Subscription,
+    Window,
     base::input::{InputEvent, InputState},
     div,
 };
@@ -25,6 +26,35 @@ use mumo_core::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
+
+// A queued snapshot already contains every previous edit to the document.
+pub(super) struct DocumentSave {
+    latest: Rc<DocumentReply>,
+    state: HistorySave,
+}
+
+impl DocumentSave {
+    fn queue(
+        saves: &mut HashMap<ReplyLocation, Self>,
+        location: &ReplyLocation,
+        updated: DocumentReply,
+    ) -> Option<Rc<DocumentReply>> {
+        let latest = Rc::new(updated);
+        let previous = saves.insert(
+            location.clone(),
+            Self {
+                latest: latest.clone(),
+                state: HistorySave::Saving,
+            },
+        );
+        let busy = previous.is_some_and(|save| matches!(save.state, HistorySave::Saving));
+        (!busy).then_some(latest)
+    }
+
+    fn newer_than(&self, written: &Rc<DocumentReply>) -> Option<Rc<DocumentReply>> {
+        (!Rc::ptr_eq(&self.latest, written)).then(|| self.latest.clone())
+    }
+}
 
 impl Workspace {
     pub(super) fn sync_quiz_ui(
@@ -158,8 +188,18 @@ impl Workspace {
                     actions: on_action,
                     quiz: quiz_state,
                 };
-                crate::message::reply_message(id.clone(), reply, &palette, &state, window, cx)
-                    .into_any_element()
+                let card =
+                    crate::message::reply_message(id.clone(), reply, &palette, &state, window, cx);
+                if reply["type"] == "document"
+                    && let Some(location) = self.reply_location(id)
+                    && let Some(save) = self.document_saves.get(&location)
+                    && let HistorySave::Failed(error) = &save.state
+                {
+                    return card
+                        .child(crate::message::error_card(&palette, error.clone()))
+                        .into_any_element();
+                }
+                card.into_any_element()
             }
             ChatMessage::Assistant { .. } => div().into_any_element(),
         }
@@ -268,7 +308,15 @@ impl Workspace {
         else {
             return;
         };
-        let Ok(doc_reply) = serde_json::from_value::<DocumentReply>(reply.clone()) else {
+        let location = ReplyLocation {
+            session_id: session.id.clone(),
+            message_id: message_id.to_owned(),
+        };
+        let doc_reply = self.document_saves.get(&location).map_or_else(
+            || serde_json::from_value::<DocumentReply>(reply.clone()),
+            |save| Ok((*save.latest).clone()),
+        );
+        let Ok(doc_reply) = doc_reply else {
             self.show_chat_error(
                 ui_text!("workspace.reply.open_document_modal.pdf_translation_load_error"),
                 cx,
@@ -307,10 +355,6 @@ impl Workspace {
             .unwrap_or(ui_text!("workspace.reply.translated_document"))
             .to_owned();
         let pdf_loc = pdf_location(attachment, &session.id, &user_id);
-        let location = ReplyLocation {
-            session_id: session.id.clone(),
-            message_id: message_id.to_owned(),
-        };
         let request = self.session_request;
         let pdfs = self.services.sessions.pdfs().clone();
         let runtime = self.services.runtime.clone();
@@ -343,37 +387,27 @@ impl Workspace {
                             view.set_filename(filename, cx);
                             view.set_palette(palette, cx);
                             view.set_passage_model(paths, input);
+                            if let Some(save) = this.document_saves.get(&location) {
+                                view.set_history_save(Some(save.state.clone()), cx);
+                            }
                             view
                         });
                         let save_loc = location.clone();
                         let sub = cx.subscribe_in(
                             &doc_view,
                             window,
-                            move |this, _, event: &DocumentEvent, window, cx| match event {
+                            move |this, view, event: &DocumentEvent, window, cx| match event {
                                 DocumentEvent::Changed(updated) => {
-                                    let Ok(next_json) = serde_json::to_value(updated) else {
-                                        return;
-                                    };
-                                    let updated_at = now_millis();
-                                    this.apply_reply_edit(&save_loc, updated_at, |reply| {
-                                        *reply = next_json.clone();
-                                    });
-                                    let runtime = this.services.runtime.clone();
-                                    let store = this.services.sessions.clone();
-                                    let loc = save_loc.clone();
-                                    cx.spawn_in(window, async move |_, _| {
-                                        let _ = save_reply(
-                                            &runtime,
-                                            store,
-                                            loc,
-                                            updated_at,
-                                            move |r| {
-                                                *r = next_json;
-                                            },
-                                        )
-                                        .await;
-                                    })
-                                    .detach();
+                                    if let Some(next) = DocumentSave::queue(
+                                        &mut this.document_saves,
+                                        &save_loc,
+                                        updated.clone(),
+                                    ) {
+                                        view.update(cx, |view, cx| {
+                                            view.set_history_save(Some(HistorySave::Saving), cx);
+                                        });
+                                        this.write_document(save_loc.clone(), next, window, cx);
+                                    }
                                 }
                                 DocumentEvent::Close => {
                                     this.close_open_document(window, cx);
@@ -387,6 +421,62 @@ impl Workspace {
                         cx.notify();
                     }
                     Err(err) => this.show_chat_error(err, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn write_document(
+        &mut self,
+        location: ReplyLocation,
+        snapshot: Rc<DocumentReply>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = self.services.runtime.clone();
+        let store = self.services.sessions.clone();
+        let updated_at = now_millis();
+        cx.spawn_in(window, async move |this, cx| {
+            let result =
+                save_document_pages(&runtime, store, &location, updated_at, &snapshot).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(save) = this.document_saves.get_mut(&location) else {
+                    return; // The conversation was deleted.
+                };
+                if let Some(next) = save.newer_than(&snapshot) {
+                    this.write_document(location, next, window, cx);
+                    return;
+                }
+                let current = this
+                    .open_document
+                    .as_ref()
+                    .filter(|(loc, _, _)| loc == &location)
+                    .map(|(_, view, _)| view.clone());
+                match result {
+                    Err(error) => {
+                        save.state = HistorySave::Failed(history_save_error(&error));
+                        if let Some(view) = current {
+                            view.update(cx, |view, cx| {
+                                view.set_history_save(Some(save.state.clone()), cx);
+                            });
+                        }
+                        cx.notify();
+                    }
+                    Ok(pages) => {
+                        this.document_saves.remove(&location);
+                        if let Some(view) = current {
+                            view.update(cx, |view, cx| view.set_history_save(None, cx));
+                        }
+                        this.finish_reply_save(
+                            &location,
+                            updated_at,
+                            Ok(Some(pages)),
+                            |reply, pages| reply["pages"] = pages,
+                            window,
+                            cx,
+                        );
+                    }
                 }
             });
         })
@@ -561,10 +651,7 @@ impl Workspace {
             Ok(None) => {}
             Err(error) => self.record_chat_error(
                 Some(location.session_id.clone()),
-                ui_fmt!(
-                    "workspace.reply.finish_reply_save.history_save_error",
-                    error = error
-                ),
+                history_save_error(&error),
             ),
         }
         cx.notify();
@@ -734,6 +821,33 @@ impl Workspace {
     }
 }
 
+fn history_save_error(error: &str) -> String {
+    ui_fmt!(
+        "workspace.reply.finish_reply_save.history_save_error",
+        error = error
+    )
+}
+
+async fn save_document_pages(
+    runtime: &tokio::runtime::Handle,
+    store: SessionStore,
+    location: &ReplyLocation,
+    updated_at: i64,
+    snapshot: &DocumentReply,
+) -> Result<Value, String> {
+    let pages = serde_json::to_value(&snapshot.pages).map_err(|error| error.to_string())?;
+    save_reply(runtime, store, location.clone(), updated_at, move |reply| {
+        if reply["type"] != "document" {
+            return None;
+        }
+        reply["pages"] = pages;
+        Some(reply["pages"].clone())
+    })
+    .await?
+    .flatten()
+    .ok_or_else(|| ui_text!("pdf.history_missing").to_owned())
+}
+
 async fn save_reply<T: Send + 'static>(
     runtime: &tokio::runtime::Handle,
     store: SessionStore,
@@ -781,3 +895,6 @@ fn pdf_location(attachment: Option<&Value>, session_id: &str, user_id: &str) -> 
             message_id: user_id.to_owned(),
         })
 }
+
+#[cfg(test)]
+mod tests;
