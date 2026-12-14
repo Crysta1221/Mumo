@@ -713,7 +713,6 @@ pub(in crate::settings) struct ProviderEditorState {
     pub(in crate::settings) query_params: Vec<PairInputRow>,
     pub(in crate::settings) advanced_open: bool,
     pub(in crate::settings) key_guide_open: bool,
-    pub(in crate::settings) reveal_key: bool,
     pub(in crate::settings) key_saved: bool,
     pub(in crate::settings) oauth_status: OAuthStatus,
     pub(in crate::settings) oauth_signing_in: bool,

@@ -1,3 +1,4 @@
+pub(crate) mod api_key;
 pub mod assistant_avatar;
 pub mod button;
 pub mod dialog;

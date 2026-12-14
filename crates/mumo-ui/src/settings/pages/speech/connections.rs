@@ -664,7 +664,7 @@ impl SettingsView {
                                         )
                                     }),
                             )
-                            .child(input_shell(&p, Input::new(&ed.key_input)))
+                            .child(crate::components::api_key::api_key_input("speech-key-reveal", &ed.key_input, busy, &p, cx))
                             .when(ed.key_saved && !ed.forget_key, |col| {
                                 col.child(
                                     div()
@@ -787,7 +787,8 @@ impl SettingsView {
             "speech-conn-delete-confirm",
             true,
             ui_text!("settings.speech.speech_confirmation.connection_delete"),
-            ui_fmt!("settings.speech.speech_confirmation.delete_language_voice",
+            ui_fmt!(
+                "settings.speech.speech_confirmation.delete_language_voice",
                 confirm_name = confirm_name
             ),
             ui_text!("common.delete"),

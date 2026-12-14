@@ -223,7 +223,6 @@ impl SettingsView {
             query_params,
             advanced_open,
             key_guide_open: false,
-            reveal_key: false,
             key_saved,
             oauth_status: OAuthStatus::default(),
             oauth_signing_in: false,
@@ -1067,38 +1066,13 @@ impl SettingsView {
     ) -> gpui_kit::Div {
         let show_input = !ed.key_saved || ed.key_editing;
         let field = if show_input {
-            input_shell(
+            crate::components::api_key::api_key_input(
+                "provider-key-reveal",
+                &ed.key_input,
+                busy,
                 p,
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(div().flex_1().min_w_0().child(Input::new(&ed.key_input)))
-                    .child(
-                        mumo_icon_button(
-                            "provider-key-reveal",
-                            if ed.reveal_key { I::EyeSlash } else { I::Eye },
-                            if ed.reveal_key {
-                                ui_text!("settings.providers.provider_editor_subpage.hide_key")
-                            } else {
-                                ui_text!("settings.providers.provider_editor_subpage.show_key")
-                            },
-                            ButtonSize::IconXs,
-                            p,
-                        )
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(ed) = &mut this.providers.editor {
-                                ed.reveal_key = !ed.reveal_key;
-                                ed.key_input.update(cx, |input, cx| {
-                                    input.set_masked(!ed.reveal_key, window, cx);
-                                });
-                                cx.notify();
-                            }
-                        })),
-                    ),
+                cx,
             )
-            .when(busy, |d| d.opacity(0.55))
         } else {
             input_shell(
                 p,
@@ -1720,7 +1694,6 @@ impl ProviderEditorState {
     fn reset_key_input(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
         self.key_editing = false;
         self.original_key = None;
-        self.reveal_key = false;
         self.key_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.set_masked(true, window, cx);

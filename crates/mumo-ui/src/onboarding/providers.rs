@@ -26,11 +26,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    components::button::row_button,
     assets::{PhosphorIcon as I, icon},
+    components::button::row_button,
     components::{
-        ButtonSize, ButtonVariant, SelectOption, mumo_button, mumo_icon_button, mumo_select,
-        reveal::reveal_lazy,
+        ButtonSize, ButtonVariant, SelectOption, mumo_button, mumo_select, reveal::reveal_lazy,
     },
     motion::{hover_bg, rgba_alpha},
     settings::{
@@ -122,7 +121,6 @@ pub(super) struct OnboardingProviderEditor {
     pub(super) query_params: Vec<PairInputRow>,
     pub(super) advanced_open: bool,
     pub(super) key_guide_open: bool,
-    pub(super) reveal_key: bool,
     pub(super) testing: bool,
     pub(super) saving: bool,
     pub(super) key_saved: bool,
@@ -275,7 +273,9 @@ impl OnboardingView {
             .find(|preset| preset.default_auth_mode == AuthMode::OAuth)
             .and_then(|preset| preset.existing(&saved))
             .and_then(|provider| {
-                mumo_core::byok::oauth::oauth_status(&provider.id).ok().flatten()
+                mumo_core::byok::oauth::oauth_status(&provider.id)
+                    .ok()
+                    .flatten()
             })
             .is_some_and(|status| status.connected && !status.needs_reauth);
     }
@@ -349,7 +349,6 @@ impl OnboardingView {
             query_params: Vec::new(),
             advanced_open: false,
             key_guide_open: false,
-            reveal_key: false,
             testing: false,
             saving: false,
             key_saved: false,
@@ -1506,42 +1505,13 @@ impl OnboardingView {
                 ))
             })
             .child(field_label(label, p))
-            .child(
-                input_shell(
-                    p,
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(div().flex_1().min_w_0().child(Input::new(&ed.key_input)))
-                        .child(
-                            mumo_icon_button(
-                                "ob-provider-key-reveal",
-                                if ed.reveal_key { I::EyeSlash } else { I::Eye },
-                                if ed.reveal_key {
-                                    ui_text!("settings.providers.provider_editor_subpage.hide_key")
-                                } else {
-                                    ui_text!("settings.providers.provider_editor_subpage.show_key")
-                                },
-                                ButtonSize::IconXs,
-                                p,
-                            )
-                            .disabled(busy)
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    if let Some(ed) = &mut this.editor {
-                                        ed.reveal_key = !ed.reveal_key;
-                                        ed.key_input.update(cx, |input, cx| {
-                                            input.set_masked(!ed.reveal_key, window, cx);
-                                        });
-                                        cx.notify();
-                                    }
-                                },
-                            )),
-                        ),
-                )
-                .when(busy, |d| d.opacity(0.55)),
-            )
+            .child(crate::components::api_key::api_key_input(
+                "ob-provider-key-reveal",
+                &ed.key_input,
+                busy,
+                p,
+                cx,
+            ))
     }
 
     fn render_local_setup(
