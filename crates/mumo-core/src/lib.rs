@@ -1,6 +1,7 @@
 pub mod app_info;
 pub mod byok;
 pub mod document;
+mod download;
 pub mod harness;
 pub mod language;
 pub mod markdown;

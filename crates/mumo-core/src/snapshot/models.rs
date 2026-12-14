@@ -5,8 +5,8 @@
 //! verification (when pinned), 125 ms throttled progress reporting, and watch-based
 //! cancellation.
 
+use crate::download::{CANCELLED, Cancellation};
 use std::{
-    future::Future,
     io::Write,
     path::{Path, PathBuf},
     sync::Mutex as SyncMutex,
@@ -26,7 +26,7 @@ use tokio::{
 
 pub(crate) const BASE_PACK_ID: &str = "base";
 pub const INPAINT_PACK_ID: &str = "inpaint";
-const CANCELLED: &str = "ダウンロードをキャンセルしました。";
+
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(125);
 
 static CHANGES: Mutex<()> = Mutex::const_new(());
@@ -42,27 +42,6 @@ pub(crate) fn with_ocr_fs_lock<T>(f: impl FnOnce() -> T) -> T {
 struct ActiveInstall {
     id: uuid::Uuid,
     cancel: Option<watch::Sender<bool>>,
-}
-
-pub(crate) struct Cancellation(watch::Receiver<bool>);
-
-impl Cancellation {
-    fn check(&self) -> Result<(), String> {
-        if *self.0.borrow() {
-            Err(CANCELLED.into())
-        } else {
-            Ok(())
-        }
-    }
-
-    async fn during<T>(&mut self, operation: impl Future<Output = T>) -> Result<T, String> {
-        self.check()?;
-        tokio::select! {
-            biased;
-            _ = self.0.wait_for(|cancelled| *cancelled) => Err(CANCELLED.into()),
-            result = operation => Ok(result),
-        }
-    }
 }
 
 struct InstallGuard;

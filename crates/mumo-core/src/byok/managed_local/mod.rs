@@ -4,9 +4,9 @@ mod hub;
 mod job;
 mod runtime;
 
+use crate::download::{CANCELLED, Cancellation};
 use std::{
     collections::HashMap,
-    future::Future,
     io::Write,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex as SyncMutex},
@@ -38,7 +38,6 @@ static CHANGES: Mutex<()> = Mutex::const_new(());
 static INSTALLING: SyncMutex<Option<ActiveInstall>> = SyncMutex::new(None);
 static LEGACY_PROFILES: LazyLock<SyncMutex<HashMap<String, Option<Profile>>>> =
     LazyLock::new(|| SyncMutex::new(HashMap::new()));
-const CANCELLED: &str = "ダウンロードをキャンセルしました。";
 
 /// Estimated download size for installing a local model variant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +65,11 @@ pub fn runtime_download_size() -> Option<u64> {
 
 /// Computes total download bytes, including the runtime archive only when not yet installed.
 pub fn estimate_download_size(paths: &AppPaths, model_bytes: u64) -> DownloadSizeEstimate {
-    estimate_download_size_with_state(model_bytes, is_runtime_installed(paths), runtime_download_size())
+    estimate_download_size_with_state(
+        model_bytes,
+        is_runtime_installed(paths),
+        runtime_download_size(),
+    )
 }
 
 fn estimate_download_size_with_state(
@@ -110,11 +113,7 @@ pub fn format_progress(received: u64, total: u64) -> String {
         return format_size(received);
     }
     if total as f64 >= GB {
-        format!(
-            "{:.2} / {:.2} GB",
-            received as f64 / GB,
-            total as f64 / GB
-        )
+        format!("{:.2} / {:.2} GB", received as f64 / GB, total as f64 / GB)
     } else {
         format!(
             "{:.0} / {:.0} MB",
@@ -184,27 +183,6 @@ fn check_disk_space(dir: &Path, required: u64) -> Result<(), String> {
 struct ActiveInstall {
     id: uuid::Uuid,
     cancel: Option<watch::Sender<bool>>,
-}
-
-struct Cancellation(watch::Receiver<bool>);
-
-impl Cancellation {
-    fn check(&self) -> Result<(), String> {
-        if *self.0.borrow() {
-            Err(CANCELLED.into())
-        } else {
-            Ok(())
-        }
-    }
-
-    async fn during<T>(&mut self, operation: impl Future<Output = T>) -> Result<T, String> {
-        self.check()?;
-        tokio::select! {
-            biased;
-            _ = self.0.wait_for(|cancelled| *cancelled) => Err(CANCELLED.into()),
-            result = operation => Ok(result),
-        }
-    }
 }
 
 struct InstallGuard;
@@ -333,9 +311,7 @@ async fn download(
         .during(client.get(url).send())
         .await?
         .and_then(|res| res.error_for_status())
-        .map_err(|_| {
-            "ダウンロードに失敗しました。ネットワーク接続と配布元を確認してください。"
-        })?;
+        .map_err(|_| "ダウンロードに失敗しました。ネットワーク接続と配布元を確認してください。")?;
     let mut file = tokio::fs::File::create(path).await.map_err(write_error)?;
     let mut hash = Sha256::new();
     let mut received = 0_u64;
@@ -521,7 +497,10 @@ async fn install_model(
         check_disk_space(&runtime, required_disk_bytes(0, estimate.runtime_bytes))?;
     }
     if model_need > 0 {
-        check_disk_space(&root, required_disk_bytes(model_need, estimate.runtime_bytes))?;
+        check_disk_space(
+            &root,
+            required_disk_bytes(model_need, estimate.runtime_bytes),
+        )?;
     }
     let staged_runtime = runtime::stage(&client, &runtime, &progress, cancellation).await?;
     if let Some((model, _)) = already_installed {
