@@ -20,7 +20,7 @@ impl SettingsView {
         let mut body: Vec<AnyElement> = Vec::new();
 
         if let Some(provider) = saved_provider
-            && (ed.auth_mode != AuthMode::OAuth || ed.oauth_status.connected)
+            && (ed.options.auth_mode != AuthMode::OAuth || ed.oauth_status.connected)
         {
             let pid = provider.id.clone();
             body.push(
@@ -48,7 +48,7 @@ impl SettingsView {
             );
         }
 
-        let is_chatgpt_oauth = ed.auth_mode == AuthMode::OAuth && !ed.is_gateway;
+        let is_chatgpt_oauth = ed.options.is_chatgpt_oauth(ed.is_gateway);
 
         if is_chatgpt_oauth {
             // ChatGPT OAuth: show ONLY the official-style login button / connected account status
@@ -154,7 +154,9 @@ impl SettingsView {
                 .border_t_1()
                 .border_color(surface_border(&p));
 
-            let key_field = (ed.auth_mode != AuthMode::None || ed.key_saved)
+            let key_field = ed
+                .options
+                .shows_key(ed.key_saved)
                 .then(|| self.provider_key_field(ed, busy, &p, cx));
             if ed.is_gateway {
                 let (auth_fields, connection_fields) =

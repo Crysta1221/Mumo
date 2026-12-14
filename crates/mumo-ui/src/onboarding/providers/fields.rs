@@ -1,99 +1,6 @@
 use super::*;
 
 impl OnboardingView {
-    fn render_kv_block(
-        label: &'static str,
-        add_label: &'static str,
-        is_query: bool,
-        busy: bool,
-        rows: &[PairInputRow],
-        p: &mumo_core::theme::ThemePalette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let mut col = div().flex().flex_col().gap(px(6.)).child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .child(field_label(label, p))
-                .child(
-                    mumo_button(
-                        SharedString::from(format!("ob-kv-add-{label}")),
-                        ButtonVariant::Ghost,
-                        ButtonSize::Default,
-                        p,
-                    )
-                    .disabled(busy)
-                    .child(icon(I::Plus, 15.))
-                    .child(add_label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(ed) = &mut this.editor {
-                            let row = PairInputRow {
-                                name: cx.new(|cx| {
-                                    InputState::new(window, cx).placeholder(if is_query {
-                                        ui_text!("settings.providers.kv_editor_block.key")
-                                    } else {
-                                        ui_text!("settings.providers.open_provider_editor.header")
-                                    })
-                                }),
-                                value: cx.new(|cx| {
-                                    InputState::new(window, cx).placeholder(ui_text!(
-                                        "settings.providers.open_provider_editor.placeholder_2"
-                                    ))
-                                }),
-                            };
-                            if is_query {
-                                ed.query_params.push(row);
-                            } else {
-                                ed.custom_headers.push(row);
-                            }
-                            cx.notify();
-                        }
-                    })),
-                ),
-        );
-
-        for (index, row) in rows.iter().enumerate() {
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().flex_1().min_w_0().child(
-                        input_shell(p, Input::new(&row.name)).when(busy, |d| d.opacity(0.55)),
-                    ))
-                    .child(div().flex_1().min_w_0().child(
-                        input_shell(p, Input::new(&row.value)).when(busy, |d| d.opacity(0.55)),
-                    ))
-                    .child(
-                        mumo_button(
-                            SharedString::from(format!("ob-kv-del-{label}-{index}")),
-                            ButtonVariant::Destructive,
-                            ButtonSize::Icon,
-                            p,
-                        )
-                        .accessibility_label(ui_text!("common.delete"))
-                        .child(icon(I::Trash, 16.))
-                        .disabled(busy)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(ed) = &mut this.editor {
-                                if is_query {
-                                    if index < ed.query_params.len() {
-                                        ed.query_params.remove(index);
-                                    }
-                                } else if index < ed.custom_headers.len() {
-                                    ed.custom_headers.remove(index);
-                                }
-                                cx.notify();
-                            }
-                        })),
-                    ),
-            );
-        }
-        col
-    }
-
     pub(super) fn render_extra_fields(
         ed: &OnboardingProviderEditor,
         busy: bool,
@@ -143,112 +50,22 @@ impl OnboardingView {
             auth_fields = auth_fields.child(Self::render_key_input_field(ed, busy, &p, cx));
         }
 
-        auth_fields = auth_fields.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(field_label(
-                    ui_text!("settings.providers.open_provider_editor.auth"),
-                    &p,
-                ))
-                .child(
-                    mumo_select(
-                        "ob-provider-auth-mode",
-                        AUTH_OPTIONS
-                            .iter()
-                            .map(|(_, key, label)| SelectOption::new(*key, label()))
-                            .collect(),
-                        auth_mode_key(ed.auth_mode),
-                        &p,
-                        scheme,
-                    )
-                    .w_full(true)
-                    .disabled(busy)
-                    .on_change(cx.listener(|this, key, _, cx| {
-                        if let Some((mode, _, _)) =
-                            AUTH_OPTIONS.iter().find(|(_, value, _)| value == key)
-                            && let Some(ed) = &mut this.editor
-                        {
-                            ed.auth_mode = *mode;
-                            cx.notify();
-                        }
-                    })),
-                ),
-        );
-
-        if ed.auth_mode == AuthMode::CustomHeader {
-            auth_fields = auth_fields.child(
-                div()
-                    .grid()
-                    .grid_cols(2)
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(field_label(
-                                ui_text!("settings.providers.open_provider_editor.header"),
-                                &p,
-                            ))
-                            .child(
-                                input_shell(&p, Input::new(&ed.auth_header_name))
-                                    .when(busy, |d| d.opacity(0.55)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(field_label(
-                                ui_text!(
-                                    "settings.providers.provider_editor_subpage.field_label_2"
-                                ),
-                                &p,
-                            ))
-                            .child(
-                                input_shell(&p, Input::new(&ed.auth_header_prefix))
-                                    .when(busy, |d| d.opacity(0.55)),
-                            ),
-                    ),
-            );
-        }
-
-        let connection_fields = div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(Self::render_kv_block(
-                ui_text!("settings.providers.provider_editor_subpage.custom_header"),
-                ui_text!("settings.providers.provider_editor_subpage.header_add"),
-                false,
-                busy,
-                &ed.custom_headers,
-                &p,
-                cx,
-            ))
-            .child(Self::render_kv_block(
-                ui_text!("settings.providers.provider_editor_subpage.query"),
-                ui_text!("settings.providers.provider_editor_subpage.add"),
-                true,
-                busy,
-                &ed.query_params,
-                &p,
-                cx,
-            ));
-
-        (auth_fields, connection_fields)
+        ed.options.render(
+            auth_fields,
+            busy,
+            p,
+            scheme,
+            |this| this.editor.as_mut().map(|ed| &mut ed.options),
+            cx,
+        )
     }
-
     pub(super) fn render_key_input_field(
         ed: &OnboardingProviderEditor,
         busy: bool,
         p: &mumo_core::theme::ThemePalette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let label = if requires_api_key(ed.kind, ed.auth_mode) {
+        let label = if requires_api_key(ed.kind, ed.options.auth_mode) {
             ui_text!("settings.providers.provider_editor_subpage.api_key")
         } else {
             ui_text!("settings.providers.provider_editor_subpage.api_key_optional")

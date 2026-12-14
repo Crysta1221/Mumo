@@ -1,3 +1,4 @@
+use crate::components::provider_options::{GATEWAY_KINDS, ProviderOptions, ProviderValues};
 mod auth_ui;
 mod confirmation;
 pub(crate) use auth_ui::{
@@ -301,44 +302,6 @@ pub(crate) fn format_byok_error(err: &str) -> String {
     ByokErrorKind::strip_prefix(err).to_owned()
 }
 
-type AuthOption = (AuthMode, &'static str, fn() -> &'static str);
-type GatewayKindOption = (ProviderKind, fn() -> &'static str);
-
-const AUTH_OPTIONS: [AuthOption; 7] = [
-    (AuthMode::Default, "default", || {
-        ui_text!("settings.providers.labels.label")
-    }),
-    (AuthMode::OAuth, "oauth", || {
-        ui_text!("settings.providers.oauth_label")
-    }),
-    (AuthMode::Bearer, "bearer", || {
-        ui_text!("settings.providers.labels.label_2")
-    }),
-    (AuthMode::XApiKey, "x_api_key", || {
-        ui_text!("settings.providers.header")
-    }),
-    (AuthMode::ApiKey, "api_key", || {
-        ui_text!("settings.providers.header_2")
-    }),
-    (AuthMode::CustomHeader, "custom_header", || {
-        ui_text!("settings.providers.provider_editor_subpage.custom_header")
-    }),
-    (AuthMode::None, "none", || {
-        ui_text!("settings.providers.auth")
-    }),
-];
-
-const GATEWAY_KINDS: [GatewayKindOption; 4] = [
-    (ProviderKind::OpenaiCompat, || {
-        ui_text!("settings.providers.openai_2")
-    }),
-    (ProviderKind::AnthropicCompat, || {
-        ui_text!("settings.providers.labels.label_3")
-    }),
-    (ProviderKind::Gemini, || "Gemini"),
-    (ProviderKind::Ollama, || "Ollama"),
-];
-
 fn parse_kind(raw: &str) -> ProviderKind {
     serde_json::from_value(Value::String(raw.to_owned())).unwrap_or(ProviderKind::OpenaiCompat)
 }
@@ -357,29 +320,12 @@ fn kind_label(kind: ProviderKind) -> &'static str {
     }
 }
 
-fn auth_mode_key(mode: AuthMode) -> &'static str {
-    AUTH_OPTIONS
-        .iter()
-        .find(|(m, _, _)| *m == mode)
-        .map_or("default", |(_, key, _)| *key)
-}
-
 fn parse_auth_mode(raw: Option<&Value>) -> AuthMode {
     raw.and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default()
 }
 
-pub(crate) fn requires_api_key(kind: ProviderKind, auth: AuthMode) -> bool {
-    match auth {
-        AuthMode::None | AuthMode::OAuth => false,
-        AuthMode::Default => !matches!(
-            kind,
-            ProviderKind::Ollama | ProviderKind::OpenaiCompat | ProviderKind::ManagedLocal
-        ),
-        _ => true,
-    }
-}
-
+pub(crate) use crate::components::provider_options::requires_api_key;
 fn key_placeholder(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::Anthropic => "sk-ant-...",
@@ -406,11 +352,6 @@ fn pairs_from_value(val: Option<&Value>) -> Vec<NameValuePair> {
         .unwrap_or_default()
 }
 
-pub(in crate::settings) struct PairInputRow {
-    pub(in crate::settings) name: Entity<InputState>,
-    pub(in crate::settings) value: Entity<InputState>,
-}
-
 pub(in crate::settings) struct ProviderEditorState {
     pub(in crate::settings) editing_id: Option<String>,
     saved_provider: Option<Arc<ProviderFile>>,
@@ -422,11 +363,7 @@ pub(in crate::settings) struct ProviderEditorState {
     pub(in crate::settings) name_input: Entity<InputState>,
     pub(in crate::settings) url_input: Entity<InputState>,
     pub(in crate::settings) key_input: crate::components::SecretInput,
-    pub(in crate::settings) auth_mode: AuthMode,
-    pub(in crate::settings) auth_header_name: Entity<InputState>,
-    pub(in crate::settings) auth_header_prefix: Entity<InputState>,
-    pub(in crate::settings) custom_headers: Vec<PairInputRow>,
-    pub(in crate::settings) query_params: Vec<PairInputRow>,
+    pub(in crate::settings) options: ProviderOptions,
     pub(in crate::settings) advanced_open: bool,
     pub(in crate::settings) key_guide_open: bool,
     pub(in crate::settings) key_saved: bool,

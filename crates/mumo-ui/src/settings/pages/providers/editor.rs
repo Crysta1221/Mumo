@@ -105,56 +105,17 @@ impl SettingsView {
         });
         let key_input = crate::components::SecretInput::new(key_placeholder(kind), window, cx);
         cx.observe(&name_input, |_, _, cx| cx.notify()).detach();
-        let auth_header_name = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("X-API-Key")
-                .default_value(header_name)
-        });
-        let auth_header_prefix = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(ui_text!(
-                    "settings.providers.open_provider_editor.placeholder"
-                ))
-                .default_value(header_prefix)
-        });
-
-        let custom_headers: Vec<PairInputRow> = headers
-            .into_iter()
-            .map(|pair| PairInputRow {
-                name: cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .placeholder(ui_text!("settings.providers.open_provider_editor.header"))
-                        .default_value(pair.name)
-                }),
-                value: cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .placeholder(ui_text!(
-                            "settings.providers.open_provider_editor.placeholder_2"
-                        ))
-                        .default_value(pair.value)
-                }),
-            })
-            .collect();
-        let query_params: Vec<PairInputRow> = params
-            .into_iter()
-            .map(|pair| PairInputRow {
-                name: cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .placeholder(ui_text!(
-                            "settings.providers.open_provider_editor.placeholder_3"
-                        ))
-                        .default_value(pair.name)
-                }),
-                value: cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .placeholder(ui_text!(
-                            "settings.providers.open_provider_editor.placeholder_2"
-                        ))
-                        .default_value(pair.value)
-                }),
-            })
-            .collect();
-
+        let options = ProviderOptions::new(
+            auth_mode,
+            ProviderValues {
+                auth_header_name: Some(header_name),
+                auth_header_prefix: Some(header_prefix),
+                custom_headers: headers,
+                query_params: params,
+            },
+            window,
+            cx,
+        );
         let model_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(ui_text!(
                 "settings.providers.open_provider_editor.model_search"
@@ -216,11 +177,7 @@ impl SettingsView {
             name_input,
             url_input,
             key_input,
-            auth_mode,
-            auth_header_name,
-            auth_header_prefix,
-            custom_headers,
-            query_params,
+            options,
             advanced_open,
             key_guide_open: false,
             key_saved,
@@ -285,21 +242,6 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn collect_pairs(rows: &[PairInputRow], cx: &gpui_kit::App) -> Vec<NameValuePair> {
-        rows.iter()
-            .filter_map(|row| {
-                let name = row.name.read(cx).value().trim().to_owned();
-                if name.is_empty() {
-                    return None;
-                }
-                Some(NameValuePair {
-                    name,
-                    value: row.value.read(cx).value().trim().to_owned(),
-                })
-            })
-            .collect()
-    }
-
     pub(in crate::settings) fn test_provider_editor(&mut self, cx: &mut Context<Self>) {
         let Some(ed) = &self.providers.editor else {
             return;
@@ -314,17 +256,13 @@ impl SettingsView {
         let kind = ed.kind;
         let base_url = ed.url_input.read(cx).value().trim().to_owned();
         let typed_key = ed.key_input.field().read(cx).value().trim().to_owned();
-        let auth_mode = ed.auth_mode;
-        let auth_header_name = {
-            let s = ed.auth_header_name.read(cx).value().trim().to_owned();
-            (!s.is_empty()).then_some(s)
-        };
-        let auth_header_prefix = {
-            let s = ed.auth_header_prefix.read(cx).value().trim().to_owned();
-            (!s.is_empty()).then_some(s)
-        };
-        let custom_headers = Self::collect_pairs(&ed.custom_headers, cx);
-        let query_params = Self::collect_pairs(&ed.query_params, cx);
+        let auth_mode = ed.options.auth_mode;
+        let ProviderValues {
+            auth_header_name,
+            auth_header_prefix,
+            custom_headers,
+            query_params,
+        } = ed.options.values(cx);
 
         if base_url.is_empty() {
             self.error(
@@ -390,18 +328,14 @@ impl SettingsView {
         let clean_name = ed.name_input.read(cx).value().trim().to_owned();
         let clean_url = ed.url_input.read(cx).value().trim().to_owned();
         let typed_key = ed.key_input.field().read(cx).value().trim().to_owned();
-        let auth_mode = ed.auth_mode;
+        let auth_mode = ed.options.auth_mode;
         let kind = ed.kind;
-        let auth_header_name = {
-            let s = ed.auth_header_name.read(cx).value().trim().to_owned();
-            (!s.is_empty()).then_some(s)
-        };
-        let auth_header_prefix = {
-            let s = ed.auth_header_prefix.read(cx).value().trim().to_owned();
-            (!s.is_empty()).then_some(s)
-        };
-        let custom_headers = Self::collect_pairs(&ed.custom_headers, cx);
-        let query_params = Self::collect_pairs(&ed.query_params, cx);
+        let ProviderValues {
+            auth_header_name,
+            auth_header_prefix,
+            custom_headers,
+            query_params,
+        } = ed.options.values(cx);
         let key_saved = ed.key_saved;
         let key_editing = ed.key_editing;
         let key_changed = ed.original_key.as_deref() != Some(typed_key.as_str());
@@ -612,17 +546,10 @@ impl ProviderEditorState {
             self.key_input.field(),
             &self.model_search,
             &self.manual_model_input,
-            &self.auth_header_name,
-            &self.auth_header_prefix,
         ] {
             input.update(cx, |state, cx| state.set_disabled(busy, cx));
         }
-        for row in self.custom_headers.iter().chain(self.query_params.iter()) {
-            row.name
-                .update(cx, |state, cx| state.set_disabled(busy, cx));
-            row.value
-                .update(cx, |state, cx| state.set_disabled(busy, cx));
-        }
+        self.options.set_disabled(busy, cx);
     }
 
     fn reset_key_input(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {

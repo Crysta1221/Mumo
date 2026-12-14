@@ -1,3 +1,4 @@
+use crate::components::provider_options::{GATEWAY_KINDS, ProviderOptions, ProviderValues};
 mod fields;
 mod oauth;
 mod view;
@@ -5,7 +6,7 @@ mod view;
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight,
+    AnyElement, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight,
     InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
     Styled, Window,
     base::input::{Input, InputEvent, InputState},
@@ -20,8 +21,7 @@ use mumo_core::{
         models::{byok_fetch_models, byok_test_connection},
         oauth::{OAuthStatus, sign_out_chatgpt_oauth, start_chatgpt_oauth},
         types::{
-            AuthMode, ByokErrorKind, FetchModelsInput, NameValuePair, OPENAI_OFFICIAL_BASE_URL,
-            ProviderKind,
+            AuthMode, ByokErrorKind, FetchModelsInput, OPENAI_OFFICIAL_BASE_URL, ProviderKind,
         },
     },
     storage::{ProviderFile, ProviderStore},
@@ -53,48 +53,6 @@ use crate::{
 
 use super::{OnboardingView, Step};
 
-type AuthOption = (AuthMode, &'static str, fn() -> &'static str);
-type GatewayKindOption = (ProviderKind, fn() -> &'static str);
-
-const AUTH_OPTIONS: [AuthOption; 6] = [
-    (AuthMode::Default, "default", || {
-        ui_text!("settings.providers.labels.label")
-    }),
-    (AuthMode::Bearer, "bearer", || {
-        ui_text!("settings.providers.labels.label_2")
-    }),
-    (AuthMode::XApiKey, "x_api_key", || {
-        ui_text!("settings.providers.header")
-    }),
-    (AuthMode::ApiKey, "api_key", || {
-        ui_text!("settings.providers.header_2")
-    }),
-    (AuthMode::CustomHeader, "custom_header", || {
-        ui_text!("settings.providers.provider_editor_subpage.custom_header")
-    }),
-    (AuthMode::None, "none", || {
-        ui_text!("settings.providers.auth")
-    }),
-];
-
-const GATEWAY_KINDS: [GatewayKindOption; 4] = [
-    (ProviderKind::OpenaiCompat, || {
-        ui_text!("settings.providers.openai_2")
-    }),
-    (ProviderKind::AnthropicCompat, || {
-        ui_text!("settings.providers.labels.label_3")
-    }),
-    (ProviderKind::Gemini, || "Gemini"),
-    (ProviderKind::Ollama, || "Ollama"),
-];
-
-fn auth_mode_key(mode: AuthMode) -> &'static str {
-    AUTH_OPTIONS
-        .iter()
-        .find(|(m, _, _)| *m == mode)
-        .map_or("default", |(_, key, _)| *key)
-}
-
 fn kind_key(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::OpenaiCompat => "openai_compat",
@@ -105,11 +63,6 @@ fn kind_key(kind: ProviderKind) -> &'static str {
     }
 }
 
-pub(super) struct PairInputRow {
-    pub(super) name: Entity<InputState>,
-    pub(super) value: Entity<InputState>,
-}
-
 pub(super) struct OnboardingProviderEditor {
     pub(super) preset_id: String,
     pub(super) preset_name: String,
@@ -118,11 +71,7 @@ pub(super) struct OnboardingProviderEditor {
     pub(super) name_input: Entity<InputState>,
     pub(super) url_input: Entity<InputState>,
     pub(super) key_input: crate::components::SecretInput,
-    pub(super) auth_mode: AuthMode,
-    pub(super) auth_header_name: Entity<InputState>,
-    pub(super) auth_header_prefix: Entity<InputState>,
-    pub(super) custom_headers: Vec<PairInputRow>,
-    pub(super) query_params: Vec<PairInputRow>,
+    pub(super) options: ProviderOptions,
     pub(super) advanced_open: bool,
     pub(super) key_guide_open: bool,
     pub(super) testing: bool,
@@ -141,7 +90,7 @@ impl OnboardingProviderEditor {
     }
 
     pub(super) fn is_chatgpt_oauth(&self) -> bool {
-        self.auth_mode == AuthMode::OAuth && !self.is_gateway
+        self.options.is_chatgpt_oauth(self.is_gateway)
     }
 
     fn is_local_server(&self) -> bool {
@@ -149,21 +98,10 @@ impl OnboardingProviderEditor {
     }
 
     pub(super) fn set_inputs_disabled(&self, disabled: bool, cx: &mut Context<OnboardingView>) {
-        for input in [
-            &self.name_input,
-            &self.url_input,
-            self.key_input.field(),
-            &self.auth_header_name,
-            &self.auth_header_prefix,
-        ] {
+        for input in [&self.name_input, &self.url_input, self.key_input.field()] {
             input.update(cx, |state, cx| state.set_disabled(disabled, cx));
         }
-        for row in self.custom_headers.iter().chain(self.query_params.iter()) {
-            row.name
-                .update(cx, |state, cx| state.set_disabled(disabled, cx));
-            row.value
-                .update(cx, |state, cx| state.set_disabled(disabled, cx));
-        }
+        self.options.set_disabled(disabled, cx);
     }
 }
 
@@ -214,21 +152,6 @@ enum OnboardingOAuthOutcome {
         usage_limit: bool,
     },
     Failed(String),
-}
-
-fn collect_pairs(rows: &[PairInputRow], cx: &App) -> Vec<NameValuePair> {
-    rows.iter()
-        .filter_map(|row| {
-            let name = row.name.read(cx).value().trim().to_owned();
-            if name.is_empty() {
-                return None;
-            }
-            Some(NameValuePair {
-                name,
-                value: row.value.read(cx).value().trim().to_owned(),
-            })
-        })
-        .collect()
 }
 
 fn preset_is_ready(provider: &ProviderFile) -> bool {
@@ -305,13 +228,12 @@ impl OnboardingView {
         let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name.clone()));
         let url_input = cx.new(|cx| InputState::new(window, cx).default_value(url.to_owned()));
         let key_input = crate::components::SecretInput::new("", window, cx);
-        let auth_header_name = cx.new(|cx| InputState::new(window, cx).placeholder("X-API-Key"));
-        let auth_header_prefix = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(ui_text!(
-                "settings.providers.open_provider_editor.placeholder"
-            ))
-        });
-
+        let options = ProviderOptions::new(
+            preset.default_auth_mode,
+            ProviderValues::default(),
+            window,
+            cx,
+        );
         let is_local_server = preset.preset_id == "ollama" || preset.preset_id == "lmstudio";
         if preset.is_gateway {
             name_input.focus_handle(cx).focus(window, cx);
@@ -346,11 +268,7 @@ impl OnboardingView {
             name_input,
             url_input,
             key_input,
-            auth_mode: preset.default_auth_mode,
-            auth_header_name,
-            auth_header_prefix,
-            custom_headers: Vec::new(),
-            query_params: Vec::new(),
+            options,
             advanced_open: false,
             key_guide_open: false,
             testing: false,
@@ -571,17 +489,13 @@ impl OnboardingView {
         let kind = ed.kind;
         let base_url = ed.url_input.read(cx).value().trim().to_owned();
         let typed_key = ed.key_input.field().read(cx).value().trim().to_owned();
-        let auth_mode = ed.auth_mode;
-        let auth_header_name = {
-            let s = ed.auth_header_name.read(cx).value().trim().to_owned();
-            (!s.is_empty()).then_some(s)
-        };
-        let auth_header_prefix = {
-            let s = ed.auth_header_prefix.read(cx).value().trim().to_owned();
-            (!s.is_empty()).then_some(s)
-        };
-        let custom_headers = collect_pairs(&ed.custom_headers, cx);
-        let query_params = collect_pairs(&ed.query_params, cx);
+        let auth_mode = ed.options.auth_mode;
+        let ProviderValues {
+            auth_header_name,
+            auth_header_prefix,
+            custom_headers,
+            query_params,
+        } = ed.options.values(cx);
 
         if base_url.is_empty() {
             self.show_error(ui_text!("onboarding.providers.url_required"), cx);
@@ -658,12 +572,13 @@ impl OnboardingView {
             self.show_error(ui_text!("onboarding.providers.url_required"), cx);
             return;
         }
-        if ed.auth_mode == AuthMode::OAuth && !ed.oauth_status.connected {
+        if ed.options.auth_mode == AuthMode::OAuth && !ed.oauth_status.connected {
             self.show_error(ui_text!("onboarding.providers.sign_in_required"), cx);
             return;
         }
         let typed_key = ed.key_input.field().read(cx).value().trim().to_owned();
-        if requires_api_key(ed.kind, ed.auth_mode) && typed_key.is_empty() && !ed.key_saved {
+        if requires_api_key(ed.kind, ed.options.auth_mode) && typed_key.is_empty() && !ed.key_saved
+        {
             ed.key_input.field().focus_handle(cx).focus(window, cx);
             self.show_error(
                 ui_text!("settings.providers.save_provider_editor.api_key_input_required"),
@@ -672,19 +587,15 @@ impl OnboardingView {
             return;
         }
 
-        let auth_mode = ed.auth_mode;
+        let auth_mode = ed.options.auth_mode;
         let kind = ed.kind;
         let preset_id = ed.preset_id.clone();
-        let auth_header_name = {
-            let s = ed.auth_header_name.read(cx).value().trim().to_owned();
-            (!s.is_empty()).then_some(s)
-        };
-        let auth_header_prefix = {
-            let s = ed.auth_header_prefix.read(cx).value().trim().to_owned();
-            (!s.is_empty()).then_some(s)
-        };
-        let custom_headers = collect_pairs(&ed.custom_headers, cx);
-        let query_params = collect_pairs(&ed.query_params, cx);
+        let ProviderValues {
+            auth_header_name,
+            auth_header_prefix,
+            custom_headers,
+            query_params,
+        } = ed.options.values(cx);
         let existing_id = ed.saved_provider_id.clone();
         let existing = existing_id.is_some();
         let already_key_saved = ed.key_saved;

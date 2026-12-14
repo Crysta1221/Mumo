@@ -9,6 +9,7 @@ pub mod list_popover;
 pub(crate) mod model_picker;
 mod popover;
 pub mod progress;
+pub(crate) mod provider_options;
 pub mod result_card;
 pub mod reveal;
 pub mod rotating_text;

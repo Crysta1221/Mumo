@@ -213,7 +213,9 @@ impl OnboardingView {
 
                 let (auth_fields, connection_fields) =
                     Self::render_extra_fields(ed, busy, false, false, p, scheme, cx);
-                let key_field = (ed.auth_mode != AuthMode::None)
+                let key_field = ed
+                    .options
+                    .shows_key(false)
                     .then(|| Self::render_key_input_field(ed, busy, &p, cx));
                 return div()
                     .flex()
@@ -294,7 +296,7 @@ impl OnboardingView {
                                 .when(busy, |d| d.opacity(0.55)),
                         ),
                 );
-            } else if ed.auth_mode != AuthMode::None {
+            } else if ed.options.shows_key(false) {
                 form = form.child(Self::render_key_input_field(ed, busy, &p, cx));
             }
 
