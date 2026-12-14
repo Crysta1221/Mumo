@@ -75,6 +75,35 @@ fn input(base: &str, mode: &str, text: &str) -> RunTurnInput {
 }
 
 #[tokio::test]
+async fn notes_follow_the_interface_while_the_translation_keeps_its_target() {
+    for (locale, language, target, target_name, code) in [
+        ("ja", "Japanese", "English", "英語", "en"),
+        ("en", "English", "Japanese", "日本語", "ja"),
+    ] {
+        let (base, server) =
+            serve(vec![completion(r#"{"translation":"result","notes":[]}"#)]).await;
+        let root = tempfile::tempdir().unwrap();
+        let mut turn = input(&base, "translate", "十人十色");
+        turn.explanation_language = super::types::ExplanationLanguage::from_locale(locale);
+        let cfg = &mut turn.mode_targets.translate;
+        cfg.show_notes = true;
+        cfg.target_lang = target_name.into();
+        cfg.target_lang_eng = target.into();
+        cfg.target_lang_code = code.into();
+        byok_run_turn(&paths(root.path()), turn, unbounded_channel().0)
+            .await
+            .unwrap();
+        let requests = server.await.unwrap();
+        let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        let prompt = body["messages"][0]["content"].as_str().unwrap();
+        assert!(prompt.contains(&format!("into {target}")));
+        assert!(prompt.contains(&format!("`notes[].text` in {language}")));
+        assert!(prompt.contains(&format!("{language} explanation starting")));
+        assert!(!prompt.contains("{language}"));
+    }
+}
+
+#[tokio::test]
 async fn translate_retries_then_preserves_the_detected_language_and_source() {
     let (base, server) = serve(vec![
         Response {
@@ -461,6 +490,8 @@ async fn talk_emits_checked_markdown_through_the_event_channel() {
     let body: Value = serde_json::from_slice(&calls[1].body).unwrap();
     let system = body["messages"][0]["content"].as_str().unwrap();
     let user = body["messages"][1]["content"].as_str().unwrap();
+    assert!(system.contains("clear Japanese by default"));
+    assert!(system.contains("translation in ```ja"));
     assert!(system.contains("Follow explicit requests in <USER_MESSAGE>"));
     assert!(!system.contains("German") && !system.contains("formal business register"));
     assert!(user.contains("<QUOTED_TEXT>") && user.contains("Target language: 英語"));
@@ -547,8 +578,8 @@ async fn leaves_source_text_in_translate_without_another_routing_call() {
 #[tokio::test]
 async fn explain_mode_explains_what_is_entered_without_a_scope_check() {
     let (base, server) = serve(vec![stream(&[
-        "「Choosing a model」は",
-        "節の名前として読めます。",
+        "Choosing a model ",
+        "is a section title.",
     ])])
     .await;
     let root = tempfile::tempdir().unwrap();
@@ -558,6 +589,7 @@ async fn explain_mode_explains_what_is_entered_without_a_scope_check() {
         "learn",
         "Compare reasoning depth, latency, and cost across our lineup in Choosing a model.",
     );
+    turn.explanation_language = super::types::ExplanationLanguage::En;
     turn.mode_targets.learn.learn_kind = Some(LearnKind::Explain);
     let result = byok_run_turn(&paths, turn, unbounded_channel().0)
         .await
@@ -567,7 +599,10 @@ async fn explain_mode_explains_what_is_entered_without_a_scope_check() {
     assert_eq!(reply["type"], "answer");
     let calls = server.await.unwrap();
     assert_eq!(calls.len(), 1);
-    assert!(String::from_utf8_lossy(&calls[0].body).contains("<USER_MESSAGE>"));
+    let request = String::from_utf8_lossy(&calls[0].body);
+    assert!(request.contains("<USER_MESSAGE>"));
+    assert!(request.contains("clear, natural English"));
+    assert!(request.contains("translation in ```en"));
 }
 
 #[tokio::test]

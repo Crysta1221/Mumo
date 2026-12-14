@@ -1,5 +1,6 @@
 use super::types::{
-    Approach, ConversationTurnInput, DetailLevel, GlossaryEntryInput, LearnLevel, ModeId,
+    Approach, ConversationTurnInput, DetailLevel, ExplanationLanguage, GlossaryEntryInput,
+    LearnLevel, ModeId,
 };
 
 fn escape_xml_tag(text: &str, tag: &str) -> String {
@@ -93,21 +94,26 @@ pub(super) fn build_history_block(history: &[ConversationTurnInput]) -> String {
     xml_block("CONVERSATION_HISTORY", &lines.join("\n"))
 }
 
-pub(super) fn detail_notes_instruction(detail: DetailLevel, show_notes: bool) -> &'static str {
-    if !show_notes {
-        return "Notes policy: Notes are disabled. Always return \"notes\": [].";
-    }
-    match detail {
-        DetailLevel::Concise => {
-            "Notes policy: Provide at most 1-2 brief, high-signal Japanese notes only for non-obvious terminology or nuance choices; return [] if straightforward."
+pub(super) fn detail_notes_instruction(
+    detail: DetailLevel,
+    language: ExplanationLanguage,
+) -> String {
+    let count = match detail {
+        DetailLevel::Concise => "at most 1-2 brief",
+        DetailLevel::Standard => "2-3 concise",
+        DetailLevel::Detailed => "up to 4 thorough",
+    };
+    let rule = match language {
+        ExplanationLanguage::Ja => {
+            "Write every `notes[].text` in Japanese. 訳文が英語でも、解説は必ず日本語のです・ます調で書いてください。例：令和 → は日本の元号です。"
         }
-        DetailLevel::Standard => {
-            "Notes policy: Provide 2-3 concise, high-value Japanese notes explaining key terminology, nuance, or register choices; return [] if trivial."
+        ExplanationLanguage::En => {
+            "Write every `notes[].text` in English, even when translating into another language. Example: 令和 → is a Japanese era name."
         }
-        DetailLevel::Detailed => {
-            "Notes policy: Provide up to 4 thorough Japanese notes explaining nuances, register choices, idioms, and terminology decisions; return [] if trivial."
-        }
-    }
+    };
+    format!(
+        "Provide {count} notes on non-obvious terminology, nuance, idioms or register. Return [] if trivial. Keep the quoted expression in `term`. {rule} The target language and writing style apply only to `translation`. Check each explanation's language before returning JSON."
+    )
 }
 
 pub(super) fn detail_prose_instruction(detail: DetailLevel) -> &'static str {
@@ -166,11 +172,11 @@ pub(super) fn talk_variants_instruction(
     }
     if show_examples {
         Some(
-            "Response format preference (Multiple options / 複数案): When helping phrase, reply, or compare nuances, offer 2-3 distinct natural variations (e.g., casual vs neutral/polite, or concise vs expressive) with brief Japanese nuance notes or a comparison Markdown table, and include paired fenced-block ExampleCards for the variations.",
+            "Response format preference (Multiple options / 複数案): When helping phrase, reply, or compare nuances, offer 2-3 distinct natural variations (e.g., casual vs neutral/polite, or concise vs expressive) with brief nuance notes or a comparison Markdown table, and include paired fenced-block ExampleCards for the variations.",
         )
     } else {
         Some(
-            "Response format preference (Multiple options / 複数案): When helping phrase, reply, or compare nuances, offer 2-3 distinct natural variations (e.g., casual vs neutral/polite, or concise vs expressive) with brief Japanese nuance notes or a comparison Markdown table (using inline code rather than fenced code blocks).",
+            "Response format preference (Multiple options / 複数案): When helping phrase, reply, or compare nuances, offer 2-3 distinct natural variations (e.g., casual vs neutral/polite, or concise vs expressive) with brief nuance notes or a comparison Markdown table (using inline code rather than fenced code blocks).",
         )
     }
 }
@@ -184,11 +190,11 @@ pub(super) fn reading_aid_instruction(
     }
     if is_json_correction {
         Some(
-            "Reading & pronunciation aid: Where helpful for non-obvious vocabulary, phrasing, or characters, include concise pronunciation/reading guides in Japanese inside `notes` or `feedback` (e.g., IPA/katakana stress for English, pinyin for Chinese, or furigana/romaji). Keep `revision.text` and `suggestion.text` strictly clean without inline pronunciation annotations.",
+            "Reading & pronunciation aid: Where helpful for non-obvious vocabulary, phrasing, or characters, include concise pronunciation/reading guides in the explanation language inside `notes` or `feedback` (e.g., IPA/katakana stress for English, pinyin for Chinese, or furigana/romaji). Keep `revision.text` and `suggestion.text` strictly clean without inline pronunciation annotations.",
         )
     } else {
         Some(
-            "Reading & pronunciation aid: Where helpful for non-obvious vocabulary, phrasing, or characters, include concise pronunciation/reading guides in Japanese within your Markdown explanations (e.g., IPA/katakana stress for English, pinyin for Chinese, or furigana/romaji). Keep fenced ExampleCard lines clean.",
+            "Reading & pronunciation aid: Where helpful for non-obvious vocabulary, phrasing, or characters, include concise pronunciation/reading guides in the explanation language within your Markdown explanations (e.g., IPA/katakana stress for English, pinyin for Chinese, or furigana/romaji). Keep fenced ExampleCard lines clean.",
         )
     }
 }

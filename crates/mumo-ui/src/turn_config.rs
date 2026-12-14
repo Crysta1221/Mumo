@@ -363,6 +363,9 @@ pub fn run_input(
         Mode::ALL.map(|mode| exec_config(settings, mode, get_model(mode)));
     let common = settings.extra.get("common");
     RunTurnInput {
+        explanation_language: mumo_core::harness::types::ExplanationLanguage::from_locale(
+            crate::i18n::current_locale_id(),
+        ),
         current_mode: mode_id(current),
         auto_mode: bool_setting(common, "autoMode", true),
         approach: if string(common, "approach", preferences::NATURAL) == preferences::LITERAL {

@@ -278,6 +278,7 @@ mod tests {
             ..empty_cfg.clone()
         };
         let input = RunTurnInput {
+            explanation_language: Default::default(),
             current_mode: ModeId::Translate,
             auto_mode: true,
             approach: Approach::Natural,

@@ -1,8 +1,8 @@
 use reqwest::Client;
 use serde_json::Value;
 
-use crate::byok::ollama_template::plamo_target_language;
 use crate::byok::managed_local::Profile;
+use crate::byok::ollama_template::plamo_target_language;
 use crate::byok::{AttachmentInput, EMPTY_RESPONSE, PreparedTarget};
 
 use super::guardrails;
@@ -93,7 +93,7 @@ pub(super) fn coerce_notes(raw: Option<&Value>) -> Vec<TranslationNoteOutput> {
 const TRANSLATION_WITH_NOTES_SCHEMA: &str = r#"{
   "translation": "string",
   "sourceLanguage": "string (English language name) or null",
-  "notes": [{ "term": "string", "text": "string (Japanese explanation starting immediately after term)" }]
+  "notes": [{ "term": "string", "text": "string ({language} explanation starting immediately after term)" }]
 }"#;
 
 pub(super) async fn execute_image_translation(
@@ -121,8 +121,11 @@ pub(super) async fn execute_image_translation(
         system.push(rule.into());
     }
     if cfg.show_notes {
-        system.push(detail_notes_instruction(input.detail, true).into());
-        system.push("Each note is an object with string fields `term` and `text`, written so its Japanese explanation can be appended directly to the term.".into());
+        system.push(detail_notes_instruction(
+            input.detail,
+            input.explanation_language,
+        ));
+        system.push("Each note is an object with string fields `term` and `text`, written so its explanation can be appended directly to the term.".into());
     } else {
         system.push("Set `notes` to an empty array.".into());
     }
@@ -260,6 +263,9 @@ pub(super) async fn execute_translate(
     }
     .trim();
     let mut applied_style = !target.translation_only;
+    let notes_schema = input
+        .explanation_language
+        .schema(TRANSLATION_WITH_NOTES_SCHEMA);
     let (system_prompt, user_prompt) = if matches!(target.local_profile, Some(Profile::Plamo)) {
         let code = input
             .known_languages
@@ -432,7 +438,10 @@ pub(super) async fn execute_translate(
             "Ensure the translation reads cleanly and matches idiomatic conventions of {target_desc} for the requested fidelity mode and style."
         ));
         if with_notes {
-            system_parts.push(detail_notes_instruction(input.detail, true).to_string());
+            system_parts.push(detail_notes_instruction(
+                input.detail,
+                input.explanation_language,
+            ));
             system_parts.push(
                 if expect_lang {
                     "Identify the original language in `sourceLanguage`."
@@ -442,7 +451,7 @@ pub(super) async fn execute_translate(
                 .to_string(),
             );
             system_parts.push(format!(
-                "Return a single JSON object. Keep the translation itself free of labels and notes. Write each note's `text` so it can be concatenated immediately after `term`.\n{TRANSLATION_WITH_NOTES_SCHEMA}"
+                "Return a single JSON object. Keep the translation itself free of labels and notes. Write each note's `text` so it can be concatenated immediately after `term`.\n{notes_schema}"
             ));
         } else if expect_lang {
             system_parts.push(
@@ -490,7 +499,7 @@ pub(super) async fn execute_translate(
             &system_prompt,
             &user_prompt,
             Some(0.15),
-            TRANSLATION_WITH_NOTES_SCHEMA,
+            &notes_schema,
             |value| {
                 let text = value
                     .get("translation")

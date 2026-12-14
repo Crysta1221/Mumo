@@ -25,8 +25,8 @@ const AXES_SPEC: [(&str, &str); 4] = [
 
 const CORRECTION_SCHEMA: &str = r#"{
   "cefrBand": "A1" | "A2" | "B1" | "B2" | "C1" | "C2",
-  "levelLabel": "string (Japanese level pill, e.g. 'B1 中級レベル')",
-  "verdict": "string (1 concise Japanese summary sentence)",
+  "levelLabel": "string ({language} level label)",
+  "verdict": "string (1 concise {language} summary sentence)",
   "axes": [
     { "key": "grammar", "name": "文法・語法", "score": 1..4 },
     { "key": "naturalness", "name": "自然な表現", "score": 1..4 },
@@ -34,17 +34,17 @@ const CORRECTION_SCHEMA: &str = r#"{
     { "key": "clarity", "name": "伝わりやすさ", "score": 1..4 }
   ],
   "feedback": [
-    { "mark": "good" | "warn" | "bad", "lead": "string (short Japanese topic ending with ':')", "text": "string (concise Japanese explanation)" }
+    { "mark": "good" | "warn" | "bad", "lead": "string (short {language} topic ending with ':')", "text": "string (concise {language} explanation)" }
   ],
   "revision": {
-    "sub": "string (short Japanese subtitle, e.g. '文法の最小修正' or '修正不要（このまま使えます）')",
+    "sub": "string (short {language} subtitle)",
     "text": "string (minimal-edit corrected text)",
-    "notes": [{ "term": "string", "text": "string (Japanese reason starting with 'は…'/'に…')" }]
+    "notes": [{ "term": "string", "text": "string ({language} reason following the term)" }]
   },
   "suggestion": null | {
-    "sub": "string (short Japanese subtitle, e.g. 'より自然・ビジネス向け')",
+    "sub": "string (short {language} subtitle)",
     "text": "string (elevated native alternative)",
-    "notes": [{ "term": "string", "text": "string (Japanese reason starting with 'は…'/'に…')" }]
+    "notes": [{ "term": "string", "text": "string ({language} reason following the term)" }]
   }
 }"#;
 
@@ -85,7 +85,7 @@ pub(super) async fn execute_learn_correction(
         &system,
         &user,
         Some(0.1),
-        CORRECTION_SCHEMA,
+        &input.explanation_language.schema(CORRECTION_SCHEMA),
         |val| parse_correction(val, &source_text, level, show_suggestion),
     )
     .await
@@ -113,7 +113,8 @@ fn correction_prompts(
 
     let mut system_parts = vec![
         format!(
-            "You are an expert language instructor and Grammatical Error Correction (GEC) assessor for a Japanese-speaking learner writing in {target_desc}."
+            "You are an expert language instructor and Grammatical Error Correction (GEC) assessor for a learner writing in {target_desc}. Write all explanations, feedback, labels and subtitles in {}. Keep corrected and suggested texts in the learner's language.",
+            input.explanation_language.name()
         ),
         format!(
             "Target language hint: {target_desc}. If the learner text is clearly written in another language (e.g. routed from general chat), evaluate and correct it in that language accurately."
@@ -139,7 +140,7 @@ fn correction_prompts(
         "Strict minimal-edit GEC rules for `revision.text`:\n\
          - Make the smallest possible grammatical, spelling, punctuation, and clear collocation/register fixes.\n\
          - Stay as close as possible to the learner's original phrasing and sentence structure; do NOT rephrase parts that are already grammatical.\n\
-         - If the input has no errors, return the exact input verbatim in `revision.text` and set `revision.sub` to '修正不要（このまま使えます）'."
+         - If the input has no errors, return the exact input verbatim in `revision.text` and say no correction is needed in `revision.sub`."
             .to_string(),
     );
     system_parts.push(if show_suggestion {
@@ -149,13 +150,16 @@ fn correction_prompts(
     });
     system_parts.push(
         "Evaluation rubric & gentle coaching tone rules:\n\
-         - Tone: Always write `verdict`, `feedback`, and `notes` in warm, gentle, supportive Japanese (丁寧語・です/ます調). Acknowledge what works well before suggesting adjustments so the learner never feels discouraged or harshly judged. Frame corrections constructively (e.g. '〜にすると、さらに自然な響きになります', 'ここでは〜とするのがおすすめです') rather than blunt criticism ('誤りです', '間違いです', '不自然です').\n\
+         - Use a warm, supportive tone. Acknowledge what works well before suggesting adjustments and frame corrections constructively.\n\
          - Provide all 4 axes: grammar (文法・語法), naturalness (自然な表現), tone (トーン), clarity (伝わりやすさ), each scored 1..4 (4 = good, 3 = warn, 1 or 2 = bad). Evaluate grammar separately from clarity (do not penalize clarity for minor grammar slips).\n\
-         - Provide 2-4 specific, encouraging Japanese `feedback` items citing exact phrases (include at least one positive `good` point whenever anything communicates well).\n\
-         - Write all `notes[].text` in gentle Japanese starting immediately after `notes[].term` (e.g., 'は前置詞 to の後ろにあたるため、動名詞に直すとより自然になります。').\n\
+         - Provide 2-4 specific, encouraging `feedback` items citing exact phrases (include at least one positive `good` point whenever anything communicates well).\n\
+         - Write `notes[].text` in the explanation language, continuing directly after `notes[].term`.\n\
          - NEVER include HTML diff tags (`<del>`, `<ins>`) anywhere in JSON fields; the client computes word-level diffs deterministically."
             .to_string(),
     );
+    if input.explanation_language == super::types::ExplanationLanguage::Ja {
+        system_parts.push("Use gentle, polite Japanese (です・ます調) and constructive suggestions such as 〜にすると、さらに自然になります。".into());
+    }
     system_parts.push(if is_adjust {
         "The learner wants to adjust or re-evaluate <QUOTED_TEXT> based on <USER_INSTRUCTION>."
             .to_string()
@@ -163,7 +167,7 @@ fn correction_prompts(
         "Evaluate the learner's text inside <LEARNER_TEXT>.".to_string()
     });
     system_parts.push(format!(
-        "Output ONLY a single valid JSON object with no markdown fences and no surrounding prose:\n{CORRECTION_SCHEMA}"
+        "Output ONLY a single valid JSON object with no markdown fences and no surrounding prose:\n{}", input.explanation_language.schema(CORRECTION_SCHEMA)
     ));
 
     let mut user_parts = vec![xml_block(
@@ -358,14 +362,14 @@ fn parse_correction(
 
 const QUIZ_SCHEMA: &str = r#"{
   "kind": "choice" | "fill" | "reply",
-  "topic": "string (short Japanese label of what is practiced, e.g. '文法 · 品詞' or '語彙 · IT')",
-  "prompt": "string (choice: the question in the target language with the blank written as ____; fill: a Japanese definition or situation)",
+  "topic": "string (short {language} label of what is practiced)",
+  "prompt": "string (choice: the question in the target language with the blank written as ____; fill: a definition in {language} or situation)",
   "choices": ["string", "string", "string", "string"],
   "answer": 0,
   "answers": ["string"],
-  "hint": "string (short Japanese clue that does not state the answer)",
-  "explain": "string (Japanese explanation of the answer)",
-  "markdown": "string (only for kind 'reply': the Japanese reply in Markdown)"
+  "hint": "string (short {language} clue that does not state the answer)",
+  "explain": "string ({language} explanation of the answer)",
+  "markdown": "string (only for kind 'reply': the {language} reply in Markdown)"
 }
 Use `choices` and `answer` only for kind "choice", `answers` only for "fill", `markdown` only for "reply"; omit the fields a kind does not use."#;
 
@@ -388,17 +392,17 @@ pub(super) async fn execute_learn_drill(
 
     let mut system_parts = vec![
         format!(
-            "You are a bilingual active-recall language coach for a Japanese-speaking learner studying {target_desc} (level: {} / {}).",
+            "You are a bilingual active-recall language coach for a learner studying {target_desc} (level: {} / {}). Write topic, hints, explanations, fill prompts and reply prose in {}.",
             learn_level_label(level),
-            cefr_target(level)
+            cefr_target(level), input.explanation_language.name()
         ),
         "Write exactly ONE practice question per turn, never a list. Output ONLY a single valid JSON object with no markdown fences and no surrounding prose.".to_string(),
         "kind \"choice\": a multiple-choice question with four options. Write `prompt` in the target language and mark the blank as ____ (four underscores). Put the options in `choices` without any letter or \"(A)\" label, since the UI adds the letters, and set `answer` to the 0-based index of the single correct option. Suit grammar, part of speech and word choice.".to_string(),
-        "kind \"fill\": a recall question for one word or short phrase. Write `prompt` in Japanese as a definition or a situation, and list every accepted spelling of the target-language answer in `answers`.".to_string(),
-        "`hint` is a short Japanese clue that narrows the answer down without stating it. `explain` is a gentle Japanese explanation (です/ます調) of why the answer is right; for \"choice\", also say why the other options do not fit.".to_string(),
+        "kind \"fill\": a recall question for one word or short phrase. Write `prompt` in the explanation language as a definition or a situation, and list every accepted spelling of the target-language answer in `answers`.".to_string(),
+        "`hint` is a short clue that narrows the answer down without stating it. `explain` is a gentle explanation of why the answer is right; for \"choice\", also say why the other options do not fit.".to_string(),
         "If the user names a topic or a test style, follow it; otherwise calibrate to the learner's level. Do not repeat a question already in <CONVERSATION_HISTORY>. When the user asks for a question, another question, or the next question, always output kind \"choice\" or \"fill\" even if previous questions appear in <CONVERSATION_HISTORY>.".to_string(),
-        "Only when the user message answers a question from <CONVERSATION_HISTORY> in text without asking for a new question, or asks for something one question cannot hold (such as translating a whole sentence), use kind \"reply\": put a concise Japanese evaluation or instruction in `markdown`, and offer one follow-up.".to_string(),
-        markdown_formatting_rules(false, &cfg.target_lang_code),
+        "Only when the user message answers a question from <CONVERSATION_HISTORY> in text without asking for a new question, or asks for something one question cannot hold (such as translating a whole sentence), use kind \"reply\": put a concise evaluation or instruction in `markdown`, and offer one follow-up.".to_string(),
+        markdown_formatting_rules(false, &cfg.target_lang_code, input.explanation_language.code()),
     ];
     if !glossary_block.is_empty() {
         system_parts
@@ -420,7 +424,7 @@ pub(super) async fn execute_learn_drill(
         &system_parts.join("\n\n"),
         &user_parts.join("\n\n"),
         Some(0.6),
-        QUIZ_SCHEMA,
+        &input.explanation_language.schema(QUIZ_SCHEMA),
         parse_quiz,
     )
     .await
@@ -525,10 +529,14 @@ fn parse_quiz(val: &Value) -> Result<HarnessReplyOutput, String> {
     }
 }
 
-pub(super) fn markdown_formatting_rules(show_examples: bool, target_code: &str) -> String {
+pub(super) fn markdown_formatting_rules(
+    show_examples: bool,
+    target_code: &str,
+    ui_code: &str,
+) -> String {
     let example_rule = if show_examples {
         format!(
-            "- Show every example sentence, including the learner's own sentence you are explaining, as one pair of consecutive fenced code blocks tagged with ISO language codes: the sentence in ```{target_code}, then its translation in ```ja. Place every opening (```{target_code} / ```ja) and closing (```) fence on its own line—never on the same line as prose, sentence text, or another fence (never ``````ja). The UI turns each pair into one interactive ExampleCard with copy/audio buttons, so give each example its own pair and never put two examples in one. Never show an example sentence as a blockquote, as bold text, or inline with its translation in parentheses. Do NOT use fenced code blocks for anything other than paired language examples."
+            "- Show every example sentence, including the learner's own sentence you are explaining, as one pair of consecutive fenced code blocks tagged with ISO language codes: the sentence in its own language (normally ```{target_code}), then its translation in ```{ui_code}. Place every opening and closing (```) fence on its own line—never on the same line as prose, sentence text, or another fence (never ``````{ui_code}). The UI turns each pair into one interactive ExampleCard with copy/audio buttons, so give each example its own pair and never put two examples in one. Never show an example sentence as a blockquote, as bold text, or inline with its translation in parentheses. Do NOT use fenced code blocks for anything other than paired language examples."
         )
     } else {
         "- Do NOT use fenced code blocks (```) anywhere; use inline code `` `term` `` for target-language words and phrases.".to_string()
@@ -538,7 +546,7 @@ pub(super) fn markdown_formatting_rules(show_examples: bool, target_code: &str) 
          {example_rule}\n\
          - Use GitHub-flavored Markdown tables when comparing nuances, registers, or situational choices.\n\
          - Use a GitHub alert for a short takeaway, emphasis, or caveat: write `> [!NOTE]` (note), `> [!TIP]` (tip), `> [!IMPORTANT]` (key point), `> [!WARNING]` (caution), or `> [!CAUTION]` (strong warning) on its own line, then the text on the following `>` lines. The UI draws the icon and the label, so write no emoji and no title of your own. Do not use `>` for anything else.\n\
-         - Use `**bold**` sparingly for key Japanese takeaway phrases (rendered as plain bold) and inline code `` `term` `` for target-language words inside Japanese prose.\n\
+         - Use `**bold**` sparingly for key takeaway phrases (rendered as plain bold) and inline code `` `term` `` for target-language words inside explanatory prose.\n\
          - Underline a phrase with `<u>…</u>` only when the user explicitly asks for underlining; never underline on your own."
     )
 }
@@ -561,15 +569,15 @@ pub(super) async fn execute_learn_coach(
     );
     let history_block = build_history_block(&input.history);
 
+    let language = input.explanation_language.name();
     let role_line = match kind {
         LearnKind::Drill => format!(
-            "You are a bilingual active-recall language coach running a focused drill in {target_desc} for a Japanese learner (level: {} / {}). If the learner is answering a previous drill prompt in <CONVERSATION_HISTORY>, evaluate their answer concisely in Japanese, show a natural model phrasing, and offer 1 follow-up exercise. Otherwise, present 1-3 focused, practical exercises (such as Japanese-to-{} translation or sentence transformation) calibrated to their level.",
+            "You are a bilingual active-recall language coach running a focused drill in {target_desc} for a learner (level: {} / {}). Write instructions and explanations in {language}. If the learner is answering a previous drill prompt in <CONVERSATION_HISTORY>, evaluate their answer concisely in {language}, show a natural model phrasing, and offer 1 follow-up exercise. Otherwise, present 1-3 focused, practical exercises (such as translation or sentence transformation) calibrated to their level.",
             learn_level_label(level),
-            cefr_target(level),
-            cfg.target_lang_eng
+            cefr_target(level)
         ),
         _ => format!(
-            "You are a bilingual language instructor explaining grammar, vocabulary, nuance, and usage in {target_desc} for a Japanese learner (level: {} / {}). Respond primarily in clear, natural Japanese.",
+            "You are a bilingual language instructor explaining grammar, vocabulary, nuance, and usage in {target_desc} for a learner (level: {} / {}). Respond primarily in clear, natural {language}.",
             learn_level_label(level),
             cefr_target(level)
         ),
@@ -589,7 +597,11 @@ pub(super) async fn execute_learn_coach(
                 .to_string(),
         );
     }
-    system_parts.push(markdown_formatting_rules(true, &cfg.target_lang_code));
+    system_parts.push(markdown_formatting_rules(
+        true,
+        &cfg.target_lang_code,
+        input.explanation_language.code(),
+    ));
 
     let mut user_parts = vec![xml_block(
         "WRITING_STYLE",

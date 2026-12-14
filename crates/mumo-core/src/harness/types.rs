@@ -2,6 +2,41 @@ use serde::{Deserialize, Serialize};
 
 use crate::byok::{AttachmentInput, ProviderTarget};
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExplanationLanguage {
+    #[default]
+    Ja,
+    En,
+}
+
+impl ExplanationLanguage {
+    pub fn from_locale(locale: &str) -> Self {
+        match locale {
+            "en" => Self::En,
+            _ => Self::Ja,
+        }
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Ja => "Japanese",
+            Self::En => "English",
+        }
+    }
+
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::Ja => "ja",
+            Self::En => "en",
+        }
+    }
+
+    pub(super) fn schema(self, template: &str) -> String {
+        template.replace("{language}", self.name())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModeId {
@@ -120,6 +155,8 @@ pub struct ModeTargetsInput {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunTurnInput {
+    #[serde(default)]
+    pub explanation_language: ExplanationLanguage,
     pub current_mode: ModeId,
     pub auto_mode: bool,
     pub approach: Approach,
@@ -161,6 +198,8 @@ pub struct LanguageSpecInput {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerifyBackInput {
+    #[serde(default)]
+    pub explanation_language: ExplanationLanguage,
     pub provider: ProviderTarget,
     pub source_text: String,
     pub translation_text: String,

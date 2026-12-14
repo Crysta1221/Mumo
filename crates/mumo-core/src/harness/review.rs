@@ -2,8 +2,8 @@ use crate::paths::AppPaths;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::byok::ollama_template::plamo_target_language;
 use crate::byok::managed_local::Profile;
+use crate::byok::ollama_template::plamo_target_language;
 use crate::byok::{ProviderTarget, build_completion_client, prepare_target};
 
 use super::guardrails;
@@ -14,13 +14,15 @@ use super::prompt::{
 };
 use super::translate::coerce_notes;
 use super::types::{
-    CheckOutput, DetailLevel, GlossaryEntryInput, TranslationNoteOutput, VerifyBackInput,
-    VerifyBackOutput,
+    CheckOutput, DetailLevel, ExplanationLanguage, GlossaryEntryInput, TranslationNoteOutput,
+    VerifyBackInput, VerifyBackOutput,
 };
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotesInput {
+    #[serde(default)]
+    pub explanation_language: ExplanationLanguage,
     pub provider: ProviderTarget,
     pub detail: DetailLevel,
     pub source_text: String,
@@ -35,7 +37,7 @@ pub struct NotesInput {
 }
 
 const NOTES_SCHEMA: &str = r#"{
-  "notes": [{ "term": "string", "text": "string (Japanese explanation starting immediately after term, e.g. 'は…')" }]
+  "notes": [{ "term": "string", "text": "string ({language} explanation starting immediately after term)" }]
 }"#;
 
 /// Annotates the output of a translation-only model with a separately selected chat model.
@@ -51,19 +53,21 @@ pub async fn byok_translation_notes(
         &[&input.source_text, &input.translation_text],
     );
 
+    let schema = input.explanation_language.schema(NOTES_SCHEMA);
     let mut system_parts = vec![
         format!(
-            "You annotate a finished translation for a Japanese reader. <SOURCE_TEXT> ({}) was translated into {} as <TRANSLATION>. Do not retranslate or grade it; explain only choices that are not obvious: terminology, nuance, register, idioms.",
+            "You annotate a finished translation for the reader. <SOURCE_TEXT> ({}) was translated into {} as <TRANSLATION>. Do not retranslate or grade it; explain only choices that are not obvious: terminology, nuance, register, idioms.",
             input.source_lang_eng, input.target_lang_eng
         ),
-        detail_notes_instruction(input.detail, true).to_string(),
-        "In `notes`, each item is rendered as `{term}{text}` directly concatenated with no separator. Therefore `text` MUST be written in natural Japanese starting immediately after `term` (for example, term: \"〜\", text: \"は文脈上…という意味で訳しています。\").".to_string(),
+        detail_notes_instruction(input.detail, input.explanation_language),
+        "Each note is rendered as term followed by text. Start the explanation accordingly."
+            .to_string(),
     ];
     if !glossary_block.is_empty() {
         system_parts.push("<GLOSSARY> lists terms the translation was asked to use; mention one only if it explains a choice.".to_string());
     }
     system_parts.push(format!(
-        "Output ONLY a single valid JSON object with no markdown fences and no surrounding commentary:\n{NOTES_SCHEMA}"
+        "Output ONLY a single valid JSON object with no markdown fences and no surrounding commentary:\n{schema}"
     ));
 
     let mut user_parts = vec![xml_block(
@@ -82,7 +86,7 @@ pub async fn byok_translation_notes(
         &system_parts.join("\n\n"),
         &user_parts.join("\n\n"),
         Some(0.2),
-        NOTES_SCHEMA,
+        &schema,
         |val| {
             let obj = val
                 .as_object()
@@ -95,7 +99,7 @@ pub async fn byok_translation_notes(
 
 const MQM_CHECK_SCHEMA: &str = r#"{
   "verdict": "ok" | "caution" | "wrong",
-  "points": ["string (2-3 concise Japanese bullet items citing specific phrases)"]
+  "points": ["string (2-3 concise {language} bullet items citing specific phrases)"]
 }"#;
 
 fn language_code(code: Option<&str>) -> Option<&str> {
@@ -212,6 +216,7 @@ pub async fn byok_verify_back(
         return Ok(VerifyBackOutput { back, check: None });
     }
 
+    let schema = input.explanation_language.schema(MQM_CHECK_SCHEMA);
     let mqm_system = format!(
         "You are an expert MQM (Multidimensional Quality Metrics) translation equivalence reviewer.\n\
          Compare <SOURCE_TEXT>, <TRANSLATION>, and <BACK_TRANSLATION> on semantic accuracy (mistranslation, omission, addition), terminology, register/tone, and fluency.\n\
@@ -219,8 +224,9 @@ pub async fn byok_verify_back(
          - \"ok\": Meaning, tone, and details are preserved accurately with no distortion.\n\
          - \"caution\": Core meaning is preserved, with minor nuance, register, or phrasing caveats worth noting.\n\
          - \"wrong\": Critical mistranslation, omission, addition, or inverted meaning.\n\
-         Output ONLY a single valid JSON object:\n{MQM_CHECK_SCHEMA}\n\
-         All items in `points` must be concise Japanese sentences (2-3 items) citing concrete words or phrases."
+         Output ONLY a single valid JSON object:\n{schema}\n\
+         All items in `points` must be concise {} sentences (2-3 items) citing concrete words or phrases.",
+        input.explanation_language.name()
     );
     let mqm_user = [
         xml_block("SOURCE_TEXT", &input.source_text),
@@ -235,7 +241,7 @@ pub async fn byok_verify_back(
         &mqm_system,
         &mqm_user,
         Some(0.0),
-        MQM_CHECK_SCHEMA,
+        &schema,
         |val| {
             let obj = val
                 .as_object()

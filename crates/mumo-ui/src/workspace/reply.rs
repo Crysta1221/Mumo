@@ -621,6 +621,9 @@ impl Workspace {
             find_language(name).map_or(name.to_owned(), |language| language.english.to_owned())
         };
         let input = model.map(|model| VerifyBackInput {
+            explanation_language: mumo_core::harness::types::ExplanationLanguage::from_locale(
+                crate::i18n::current_locale_id(),
+            ),
             provider: model.target,
             source_text: self.back_source_text(&message_id, &reply),
             translation_text: reply["text"].as_str().unwrap_or_default().to_owned(),
