@@ -12,7 +12,7 @@ use crate::{
     motion::rgba_alpha,
 };
 
-pub(crate) const SETTINGS_CARD_RADIUS: f32 = 18.;
+pub(crate) use crate::components::grouped_card::SETTINGS_CARD_RADIUS;
 
 pub fn surface_border(palette: &ThemePalette) -> Hsla {
     rgba_alpha(palette.border, 0.72)

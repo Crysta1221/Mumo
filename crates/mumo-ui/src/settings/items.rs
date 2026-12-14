@@ -1,9 +1,7 @@
 use super::{SettingsChange, SettingsSection, SettingsView, parts};
 use crate::components::{SelectOption, SelectSize, mumo_select, mumo_switch};
 use crate::motion::rgba_alpha;
-use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, prelude::FluentBuilder as _, px,
-};
+use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, px};
 use mumo_core::storage::SettingsFile;
 
 pub(super) struct SettingChoice {
@@ -120,29 +118,22 @@ impl SettingItem {
                 let value = read(settings);
                 (
                     item_description,
-                    mumo_select(
-                        self.id,
-                        choices(),
-                        value,
-                        &palette,
-                        view.scheme,
-                    )
-                    .size(SelectSize::Sm)
-                    .min_w(132.)
-                    .accessibility_label(item_label)
-                    .on_change(cx.listener(move |view, value: &String, _, cx| {
-                        view.change(self.change, |settings| write(settings, value), cx);
-                    }))
-                    .into_any_element(),
+                    mumo_select(self.id, choices(), value, &palette, view.scheme)
+                        .size(SelectSize::Sm)
+                        .min_w(132.)
+                        .accessibility_label(item_label)
+                        .on_change(cx.listener(move |view, value: &String, _, cx| {
+                            view.change(self.change, |settings| write(settings, value), cx);
+                        }))
+                        .into_any_element(),
                 )
             }
         };
         let mut row = parts::group_row(&palette, index != 0).gap(px(12.));
         if view.search_item == Some(self.id) {
-            let radius = px(parts::SETTINGS_CARD_RADIUS - 1.);
+            use crate::components::grouped_card::GroupedCardRow;
             row = row
-                .when(index == 0, |row| row.rounded_t(radius))
-                .when(index + 1 == count, |row| row.rounded_b(radius))
+                .grouped_corners(index, count)
                 .bg(rgba_alpha(palette.accent, 0.75));
         }
         row.child(parts::row_copy(item_label, Some(description), &palette))

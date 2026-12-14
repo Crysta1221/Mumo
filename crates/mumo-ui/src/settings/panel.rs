@@ -47,9 +47,15 @@ impl Render for SettingsView {
             && (self.providers.editor.is_some() || self.local_models_open);
         let nested_theme =
             subpage_open && theme_page && appearance.is_some_and(|state| state.editor.is_some());
+        let nested_local = subpage_open
+            && self.local_models_open
+            && self.local_models.as_ref().is_some_and(|state| {
+                state.page != crate::components::local_models::LocalPage::Library
+            });
         let depth = u8::from(narrow && detail)
             + u8::from(subpage_open)
-            + u8::from(nested_provider || nested_theme);
+            + u8::from(nested_provider || nested_theme)
+            + u8::from(nested_local);
         let layer = (self.active, depth);
         let now = Instant::now();
         if self.opened && self.layer != Some(layer) {

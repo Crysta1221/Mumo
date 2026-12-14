@@ -10,7 +10,7 @@ impl OnboardingView {
         let scheme = self.scheme;
 
         if let Some(local) = &self.local_setup {
-            return self.render_local_setup(local, cx);
+            return self.render_local_setup(local, window, cx);
         }
 
         if let Some(ed) = &self.editor {
@@ -70,9 +70,7 @@ impl OnboardingView {
                                             .text_size(px(12.))
                                             .line_height(px(17.))
                                             .text_color(rgb(p.muted_foreground.rgb()))
-                                            .child(ui_text!(
-                                                "onboarding.providers.oauth_retry_hint"
-                                            )),
+                                            .child(ui_text!("onboarding.providers.retry_hint")),
                                     )
                                 })
                                 .child(
@@ -121,19 +119,72 @@ impl OnboardingView {
                 return col.into_any_element();
             }
 
+            let test_label = if ed.testing {
+                ui_text!("onboarding.providers.testing")
+            } else {
+                ui_text!("onboarding.providers.test_connection")
+            };
+            let test_card = group_surface(&p).child(
+                group_row(&p, false)
+                    .child(icon(I::Plug, 16.).flex_shrink_0())
+                    .child(row_copy(
+                        ui_text!("onboarding.providers.test_hint"),
+                        None,
+                        &p,
+                    ))
+                    .child(
+                        mumo_button(
+                            "ob-provider-test",
+                            ButtonVariant::Outline,
+                            ButtonSize::Default,
+                            &p,
+                        )
+                        .disabled(busy)
+                        .accessibility_label(test_label)
+                        .focus_visible(move |button| button.border_color(rgb(p.ring.rgb())))
+                        .child(test_label)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.test_onboarding_provider(cx);
+                        })),
+                    ),
+            );
+
+            let hint = if ed.can_retry_fetch() {
+                Some(if ed.key_saved {
+                    ui_text!("onboarding.providers.key_saved_retry_hint")
+                } else {
+                    ui_text!("onboarding.providers.retry_hint")
+                })
+            } else if ed.is_gateway {
+                Some(ui_text!("onboarding.providers.gateway_hint"))
+            } else if ed.is_local_server() {
+                Some(ui_text!("onboarding.providers.local_server_hint"))
+            } else {
+                requires_api_key(ed.kind, ed.options.auth_mode)
+                    .then(|| ui_text!("onboarding.providers.api_key_hint"))
+            };
+            let mut form =
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .w_full()
+                    .when_some(hint, |form, hint| {
+                        form.child(
+                            div()
+                                .text_size(px(12.))
+                                .line_height(px(17.))
+                                .text_color(rgb(p.muted_foreground.rgb()))
+                                .child(hint),
+                        )
+                    });
+
             // Custom Gateway: show full custom connection fields upfront.
             if ed.is_gateway {
                 let identity_col = div()
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(17.))
-                            .text_color(rgb(p.muted_foreground.rgb()))
-                            .child(ui_text!("onboarding.providers.gateway_hint")),
-                    )
                     .child(
                         div()
                             .grid()
@@ -217,11 +268,7 @@ impl OnboardingView {
                     .options
                     .shows_key(false)
                     .then(|| Self::render_key_input_field(ed, busy, &p, cx));
-                return div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .w_full()
+                return form
                     .child(identity_col)
                     .child(
                         div()
@@ -235,6 +282,7 @@ impl OnboardingView {
                             .children(key_field)
                             .child(connection_fields),
                     )
+                    .child(test_card)
                     .into_any_element();
             }
 
@@ -269,18 +317,6 @@ impl OnboardingView {
                 .unwrap_or_else(|_| div().into_any_element())
             });
 
-            let mut form = div().flex().flex_col().gap(px(14.)).w_full().child(
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
-                    .text_color(rgb(p.muted_foreground.rgb()))
-                    .child(if is_local_server {
-                        ui_text!("onboarding.providers.local_server_hint")
-                    } else {
-                        ui_text!("onboarding.providers.api_key_hint")
-                    }),
-            );
-
             if is_local_server {
                 form = form.child(
                     div()
@@ -300,25 +336,6 @@ impl OnboardingView {
                 form = form.child(Self::render_key_input_field(ed, busy, &p, cx));
             }
 
-            if ed.models_fetch_failed && ed.key_saved {
-                form = form.child(
-                    div()
-                        .px(px(12.))
-                        .py(px(10.))
-                        .rounded(px(12.))
-                        .border_1()
-                        .border_color(rgba_alpha(p.status.warn.color, 0.4))
-                        .bg(rgba_alpha(
-                            p.status.warn.color,
-                            p.status.warn.background_alpha,
-                        ))
-                        .text_size(px(12.))
-                        .line_height(px(17.))
-                        .text_color(rgb(p.foreground.rgb()))
-                        .child(ui_text!("onboarding.providers.key_saved_retry_hint")),
-                );
-            }
-
             form = form.child(
                 div()
                     .flex()
@@ -336,6 +353,7 @@ impl OnboardingView {
                             &p,
                         )
                         .disabled(busy)
+                        .focus_visible(move |button| button.bg(rgba_alpha(p.ring, 0.18)))
                         .child(icon(
                             if adv_open {
                                 I::CaretDown
@@ -357,19 +375,18 @@ impl OnboardingView {
                     .child(div().w_full().child(advanced)),
             );
 
-            return form.into_any_element();
+            return form.child(test_card).into_any_element();
         }
 
         // Provider Choice Screen: 3 equal-sized primary cards (Gemini, ChatGPT, Translate on this PC)
         // + compact collapsible "Other connection options" disclosure.
         let saved = crate::onboarding::list_providers(&self.paths);
-        let local_count =
-            managed_local::local_models_list(&self.paths).map_or(0, |list| list.len());
+        let local_count = installed_count(&self.paths);
         let narrow = window.viewport_size().width < px(560.);
 
         let is_preset_connected = |preset: ProviderPreset| -> bool {
             if preset.kind == ProviderKind::ManagedLocal {
-                local_count > 0
+                local_count.is_some_and(|count| count > 0)
             } else {
                 preset.existing(&saved).is_some_and(preset_is_ready)
                     && (preset.default_auth_mode != AuthMode::OAuth || self.chatgpt_connected)
@@ -383,6 +400,12 @@ impl OnboardingView {
             .w_full()
             .children(PRIMARY_PRESETS.into_iter().map(|preset| {
                 let is_conn = is_preset_connected(preset);
+                let description =
+                    if preset.kind == ProviderKind::ManagedLocal && local_count.is_none() {
+                        ui_text!("settings.providers.local_models_subpage.list_unavailable")
+                    } else {
+                        (preset.description)()
+                    };
                 row_button(
                     SharedString::from(format!("ob-primary-card-{}", preset.preset_id)),
                     rgba_alpha(p.muted, 0.50),
@@ -403,6 +426,7 @@ impl OnboardingView {
                 .rounded(px(SETTINGS_CARD_RADIUS))
                 .border_1()
                 .border_color(surface_border(&p))
+                .focus_visible(move |card| card.border_color(rgb(p.ring.rgb())))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_preset_editor(preset, window, cx);
                 }))
@@ -447,33 +471,22 @@ impl OnboardingView {
                                 .text_size(px(12.))
                                 .line_height(px(17.))
                                 .text_color(rgb(p.muted_foreground.rgb()))
-                                .child((preset.description)()),
+                                .child(description),
                         ),
                 )
             }));
 
         let other_open = self.other_presets_open;
         let weak_other = cx.entity().downgrade();
-        let other_list = reveal_lazy("ob-other-presets-reveal", other_open, move |_, cx| {
+        let other_list = reveal_lazy("ob-other-presets-reveal", other_open, move |window, cx| {
             weak_other
                 .update(cx, |this, cx| {
                     let p = this.palette;
-                    let hover = hover_bg(&p);
                     group_surface(&p)
                         .children(OTHER_PRESETS.into_iter().enumerate().map(|(i, preset)| {
                             let is_conn = preset.existing(&saved).is_some_and(preset_is_ready);
-                            group_row(&p, i > 0)
-                                .id(SharedString::from(format!(
-                                    "ob-preset-row-{}",
-                                    preset.preset_id
-                                )))
-                                .when(!is_conn, |row| {
-                                    row.cursor_pointer().hover(move |s| s.bg(hover)).on_click(
-                                        cx.listener(move |this, _, window, cx| {
-                                            this.open_preset_editor(preset, window, cx);
-                                        }),
-                                    )
-                                })
+                            let content = group_row(&p, i > 0)
+                                .w_full()
                                 .child(logo_tile(preset.preset_id, preset.kind, &p))
                                 .child(row_copy((preset.name)(), Some((preset.description)()), &p))
                                 .child(if is_conn {
@@ -492,7 +505,26 @@ impl OnboardingView {
                                         .text_color(rgb(p.muted_foreground.rgb()))
                                         .child(icon(I::Plus, 15.))
                                         .into_any_element()
-                                })
+                                });
+                            row_button(
+                                SharedString::from(format!("ob-preset-row-{}", preset.preset_id)),
+                                gpui_kit::Hsla::transparent_black(),
+                                rgb(p.foreground.rgb()).into(),
+                                &p,
+                                window,
+                                cx,
+                            )
+                            .w_full()
+                            .grouped_corners(i, OTHER_PRESETS.len())
+                            .disabled(is_conn)
+                            .accessibility_label((preset.name)())
+                            .focus_visible(move |row| row.bg(rgba_alpha(p.ring, 0.18)))
+                            .child(content)
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.open_preset_editor(preset, window, cx);
+                                },
+                            ))
                         }))
                         .into_any_element()
                 })
@@ -518,6 +550,7 @@ impl OnboardingView {
                             ButtonSize::Sm,
                             &p,
                         )
+                        .focus_visible(move |button| button.bg(rgba_alpha(p.ring, 0.18)))
                         .child(icon(
                             if other_open {
                                 I::CaretDown

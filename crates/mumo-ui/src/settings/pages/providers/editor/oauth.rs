@@ -107,25 +107,9 @@ impl SettingsView {
                 };
             };
 
-            match byok_fetch_models(input).await.and_then(require_models) {
-                Ok(fetched) => {
-                    let manual: Vec<Value> = file
-                        .models
-                        .into_iter()
-                        .filter(|m| m["manual"] == true)
-                        .collect();
-                    let mut merged: Vec<Value> = fetched
-                        .models
-                        .into_iter()
-                        .filter_map(|m| serde_json::to_value(m).ok())
-                        .collect();
-                    for m in manual {
-                        let mid = m["id"].as_str().unwrap_or("");
-                        if !merged.iter().any(|x| x["id"].as_str() == Some(mid)) {
-                            merged.push(m);
-                        }
-                    }
-                    file.models = merged;
+            match merge_discovered_models(&file.models, byok_fetch_models(input).await) {
+                Ok(models) => {
+                    file.models = models;
                     file.extra.insert(
                         "lastFetchedAt".into(),
                         json!(

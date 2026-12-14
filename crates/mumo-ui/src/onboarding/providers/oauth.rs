@@ -90,13 +90,9 @@ impl OnboardingView {
                     usage_limit: false,
                 };
             };
-            match byok_fetch_models(input).await.and_then(require_models) {
+            match merge_discovered_models(&file.models, byok_fetch_models(input).await) {
                 Ok(fetched) => {
-                    file.models = fetched
-                        .models
-                        .into_iter()
-                        .filter_map(|m| serde_json::to_value(m).ok())
-                        .collect();
+                    file.models = fetched;
                     file.extra
                         .insert("lastConnectionStatus".into(), json!("verified"));
                     if let Err(err) = store.save_if_current(&file, &before_fetch) {
@@ -147,10 +143,6 @@ impl OnboardingView {
                         provider_id,
                         status,
                     } => {
-                        let name = this.editor.as_ref().map_or_else(
-                            || ui_text!("settings.providers.chatgpt_subscription").to_owned(),
-                            |e| e.preset_name.clone(),
-                        );
                         if let Some(ed) = &mut this.editor {
                             ed.saved_provider_id = Some(provider_id.clone());
                             this.chatgpt_connected = status.connected && !status.needs_reauth;
@@ -170,11 +162,6 @@ impl OnboardingView {
                             return;
                         }
                         this.chatgpt_welcome = welcome;
-                        this.editor = None;
-                        this.show_status(
-                            ui_fmt!("onboarding.providers.saved_status", name = name),
-                            cx,
-                        );
                         // Advance to the common Model Setup step for ChatGPT as well.
                         this.go_to_step(Step::Models, window, cx);
                     }
@@ -236,7 +223,6 @@ impl OnboardingView {
         let Some(provider_id) = ed.saved_provider_id.clone() else {
             return;
         };
-        let display_name = ed.preset_name.clone();
         ed.saving = true;
         if let Some(ed) = &self.editor {
             ed.set_inputs_disabled(true, cx);
@@ -252,12 +238,8 @@ impl OnboardingView {
             let input = fetch_models_input(&file).ok_or_else(|| {
                 ui_text!("settings.providers.refresh_provider.connection_auth_error").to_owned()
             })?;
-            let fetched = byok_fetch_models(input).await.and_then(require_models)?;
-            file.models = fetched
-                .models
-                .into_iter()
-                .filter_map(|m| serde_json::to_value(m).ok())
-                .collect();
+            let fetched = merge_discovered_models(&file.models, byok_fetch_models(input).await)?;
+            file.models = fetched;
             file.extra
                 .insert("lastConnectionStatus".into(), json!("verified"));
             store
@@ -277,11 +259,6 @@ impl OnboardingView {
                 }
                 match res {
                     Ok(()) => {
-                        this.editor = None;
-                        this.show_status(
-                            ui_fmt!("onboarding.providers.saved_status", name = display_name),
-                            cx,
-                        );
                         cx.emit(crate::onboarding::OnboardingEvent::Changed(
                             SettingsChange::Providers,
                         ));

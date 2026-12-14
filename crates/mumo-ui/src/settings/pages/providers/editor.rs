@@ -42,13 +42,7 @@ impl SettingsView {
             .or_else(|| preset.map(|p| p.preset_id.to_owned()))
             .unwrap_or_else(|| "gateway".into());
         let is_gateway = preset.map_or_else(
-            || {
-                logo_id == "gateway"
-                    || (matches!(
-                        kind,
-                        ProviderKind::OpenaiCompat | ProviderKind::AnthropicCompat
-                    ) && logo_id != "lmstudio")
-            },
+            || presets::saved_is_gateway(&logo_id, kind),
             |preset| preset.is_gateway,
         );
         let initial_name = provider

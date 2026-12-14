@@ -7,9 +7,8 @@ use std::sync::Arc;
 
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, Window,
-    base::input::{Input, InputEvent, InputState},
+    InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window,
+    base::input::{Input, InputState},
     div,
     prelude::FluentBuilder as _,
     px, rgb,
@@ -17,13 +16,13 @@ use gpui_kit::{
 use mumo_core::{
     byok::{
         keys::byok_store_api_key,
-        managed_local::{self, InstalledModel, PRIMARY_LOCAL_MODEL_REPO, Progress, Repository},
         models::{byok_fetch_models, byok_test_connection},
         oauth::{OAuthStatus, sign_out_chatgpt_oauth, start_chatgpt_oauth},
         types::{
             AuthMode, ByokErrorKind, FetchModelsInput, OPENAI_OFFICIAL_BASE_URL, ProviderKind,
         },
     },
+    paths::AppPaths,
     storage::{ProviderFile, ProviderStore},
 };
 use serde_json::{Value, json};
@@ -31,24 +30,26 @@ use uuid::Uuid;
 
 use crate::{
     assets::{PhosphorIcon as I, icon},
-    components::button::row_button,
     components::{
-        ButtonSize, ButtonVariant, SelectOption, mumo_button, mumo_select, reveal::reveal_lazy,
+        ButtonSize, ButtonVariant, SelectOption,
+        button::row_button,
+        grouped_card::GroupedCardRow,
+        local_models::{LocalModelHost, LocalModelsState, LocalPage, installed_count},
+        mumo_button, mumo_select,
+        reveal::reveal_lazy,
     },
-    motion::{hover_bg, rgba_alpha},
+    motion::rgba_alpha,
     settings::{
-        LocalDownloadProgress, LocalPickerCallbacks, OTHER_PRESETS, PRIMARY_PRESETS,
-        ProviderPreset, RECOMMENDED_LOCAL_MODELS, SettingsChange, api_key_guide, format_byok_error,
-        mark_chatgpt_welcome,
+        OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, SettingsChange, api_key_guide,
+        format_byok_error, mark_chatgpt_welcome,
         parts::{
             SETTINGS_CARD_RADIUS, field_label, group_row, group_surface, input_shell, logo_tile,
             row_copy, surface_border,
         },
-        preferred_variant_file, render_api_key_guide, render_chatgpt_sign_in_button,
-        render_chatgpt_usage_banner, render_chatgpt_welcome, render_download_progress,
-        render_repository_picker, require_models, requires_api_key,
+        render_api_key_guide, render_chatgpt_sign_in_button, render_chatgpt_usage_banner,
+        render_chatgpt_welcome, requires_api_key,
     },
-    turn_config::{fetch_models_input, local_model_label},
+    turn_config::{fetch_models_input, local_model_label, merge_discovered_models},
 };
 
 use super::{OnboardingView, Step};
@@ -89,6 +90,10 @@ impl OnboardingProviderEditor {
         self.testing || self.saving || self.oauth_signing_in
     }
 
+    pub(super) fn can_retry_fetch(&self) -> bool {
+        self.models_fetch_failed && self.saved_provider_id.is_some()
+    }
+
     pub(super) fn is_chatgpt_oauth(&self) -> bool {
         self.options.is_chatgpt_oauth(self.is_gateway)
     }
@@ -105,32 +110,53 @@ impl OnboardingProviderEditor {
     }
 }
 
-pub(super) struct OnboardingLocalSetup {
-    pub(super) repo_input: Entity<InputState>,
-    pub(super) installed: Vec<InstalledModel>,
-    pub(super) repository: Option<Repository>,
-    pub(super) selected_variant: Option<String>,
-    pub(super) variant_picker_open: bool,
-    custom_repo_open: bool,
-    pub(super) inspecting: bool,
-    pub(super) downloading: Option<LocalDownloadProgress>,
-}
-
-impl OnboardingLocalSetup {
-    pub(super) fn is_busy(&self) -> bool {
-        self.inspecting || self.downloading.is_some()
+impl LocalModelHost for OnboardingView {
+    fn local_state(&mut self) -> Option<&mut LocalModelsState> {
+        self.local_setup.as_mut()
     }
 
-    fn set_inputs_disabled(&self, disabled: bool, cx: &mut Context<OnboardingView>) {
-        self.repo_input
-            .update(cx, |state, cx| state.set_disabled(disabled, cx));
+    fn local_runtime(&self) -> tokio::runtime::Handle {
+        self.runtime.clone()
+    }
+
+    fn local_error(&mut self, message: String, cx: &mut Context<Self>) {
+        self.show_error(message, cx);
+    }
+
+    fn local_paths(&self) -> &AppPaths {
+        &self.paths
+    }
+
+    fn local_status(&mut self, message: String, cx: &mut Context<Self>) {
+        self.show_status(message, cx);
+    }
+
+    fn local_model_installed(&mut self, _id: &str, cx: &mut Context<Self>) -> std::io::Result<()> {
+        let assignment = self.save_default_roles(true);
+        cx.emit(super::OnboardingEvent::Changed(SettingsChange::Providers));
+        cx.emit(super::OnboardingEvent::Changed(SettingsChange::Models));
+        assignment.map(|_| ())
+    }
+
+    fn navigate_local(&mut self, page: LocalPage, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = &mut self.local_setup else {
+            return;
+        };
+        if state.dialog_open() || state.page == page {
+            return;
+        }
+        state.navigate(page);
+        if page == LocalPage::HuggingFace {
+            state.repo_input.focus_handle(cx).focus(window, cx);
+        } else {
+            self.focus.focus(window, cx);
+        }
+        self.start_local_transition(page != LocalPage::Library, cx);
     }
 }
 
 enum OnboardingSaveOutcome {
-    Success {
-        display_name: String,
-    },
+    Success,
     FailedAtSave(String),
     FailedAtModelFetch {
         provider_id: String,
@@ -213,6 +239,9 @@ impl OnboardingView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_any_busy() {
+            return;
+        }
         if preset.kind == ProviderKind::ManagedLocal {
             self.open_local_setup(window, cx);
             return;
@@ -260,6 +289,7 @@ impl OnboardingView {
             }
         }
 
+        self.toast.change_screen();
         self.editor = Some(OnboardingProviderEditor {
             preset_id: preset.preset_id.to_owned(),
             preset_name,
@@ -284,199 +314,41 @@ impl OnboardingView {
     }
 
     pub(super) fn open_local_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let repo_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(ui_text!("settings.providers.new.placeholder"))
-                .default_value(PRIMARY_LOCAL_MODEL_REPO)
-        });
-        cx.subscribe_in(
-            &repo_input,
-            window,
-            |this, state, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) && !state.read(cx).is_composing()
-                {
-                    this.inspect_onboarding_local_repo(cx);
-                }
-            },
-        )
-        .detach();
-        let installed = managed_local::local_models_list(&self.paths).unwrap_or_default();
-        self.local_setup = Some(OnboardingLocalSetup {
-            repo_input,
-            installed,
-            repository: None,
-            selected_variant: None,
-            variant_picker_open: false,
-            custom_repo_open: false,
-            inspecting: false,
-            downloading: None,
-        });
-        // Immediately inspect the primary PLaMo 3 Translate 0.8B candidate so the user can review
-        // quantization (Q4_K_M), total size, and terms without extra clicks.
-        self.inspect_onboarding_local_repo(cx);
-    }
-
-    fn inspect_onboarding_local_repo(&mut self, cx: &mut Context<Self>) {
-        let Some(local) = &mut self.local_setup else {
-            return;
-        };
-        if local.is_busy() {
-            return;
-        }
-        let repo = local.repo_input.read(cx).value().trim().to_owned();
-        if repo.is_empty() {
-            self.show_error(
-                ui_text!("settings.providers.inspect_local_repo.input_required"),
-                cx,
-            );
-            return;
-        }
-        local.inspecting = true;
-        local.repository = None;
-        local.selected_variant = None;
-        local.variant_picker_open = false;
-        if let Some(local) = &self.local_setup {
-            local.set_inputs_disabled(true, cx);
-        }
-        cx.notify();
-
-        let task = self
-            .runtime
-            .spawn(async move { managed_local::local_model_variants(repo).await });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = weak.update(cx, |this, cx| {
-                let mut reenable = false;
-                if let Some(local) = &mut this.local_setup {
-                    local.inspecting = false;
-                    reenable = !local.is_busy();
-                    match result {
-                        Ok(repository) => {
-                            local.selected_variant = preferred_variant_file(&repository.variants);
-                            local.variant_picker_open = false;
-                            local.repository = Some(repository);
-                        }
-                        Err(err) => this.show_error(err, cx),
-                    }
-                }
-                if reenable && let Some(local) = &this.local_setup {
-                    local.set_inputs_disabled(false, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn start_onboarding_local_download(&mut self, cx: &mut Context<Self>) {
-        let Some(local) = &mut self.local_setup else {
-            return;
-        };
-        if local.is_busy() {
-            return;
-        }
-        let Some((repo_id, revision)) = local
-            .repository
-            .as_ref()
-            .map(|r| (r.repo.clone(), r.revision.clone()))
-        else {
-            return;
-        };
-        let Some(file) = local.selected_variant.clone() else {
-            return;
-        };
-
-        let id = Uuid::new_v4();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Progress>();
-        local.variant_picker_open = false;
-        local.downloading = Some(LocalDownloadProgress::new(id, file.clone()));
-        if let Some(local) = &self.local_setup {
-            local.set_inputs_disabled(true, cx);
-        }
-        cx.notify();
-
-        let paths = Arc::new(self.paths.clone());
-        let file_name = file.clone();
-        let task = self.runtime.spawn(async move {
-            managed_local::local_model_install(&paths, id, repo_id, revision, file_name, tx).await
-        });
-
-        cx.spawn(async move |weak, cx| {
-            while let Some(progress) = rx.recv().await {
-                let _ = weak.update(cx, |this, cx| {
-                    if let Some(local) = &mut this.local_setup
-                        && let Some(active) = &mut local.downloading
-                    {
-                        active.apply(progress);
-                        cx.notify();
-                    }
-                });
+        let state = match LocalModelsState::new(&self.paths, window, cx) {
+            Ok(state) => state,
+            Err(error) => {
+                self.show_error(error, cx);
+                return;
             }
-            let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = weak.update(cx, |this, cx| {
-                let paths = this.paths.clone();
-                match result {
-                    Ok(Some(installed)) => {
-                        let label = local_model_label(&installed.file);
-                        if let Some(local) = &mut this.local_setup {
-                            local.downloading = None;
-                            local.repository = None;
-                            local.selected_variant = None;
-                            local.variant_picker_open = false;
-                            local.installed =
-                                managed_local::local_models_list(&paths).unwrap_or_default();
-                        }
-                        if let Some(local) = &this.local_setup {
-                            local.set_inputs_disabled(local.is_busy(), cx);
-                        }
-                        // Preselect only Translate for translation-only local models without
-                        // overwriting any existing valid role selections.
-                        this.ensure_default_role_models(cx);
-                        this.show_status(
-                            ui_fmt!(
-                                "settings.providers.start_local_download.add_done",
-                                label = label
-                            ),
-                            cx,
-                        );
-                        cx.emit(super::OnboardingEvent::Changed(SettingsChange::Providers));
-                        cx.emit(super::OnboardingEvent::Changed(SettingsChange::Models));
-                    }
-                    Ok(None) => {
-                        if let Some(local) = &mut this.local_setup {
-                            local.downloading = None;
-                        }
-                        if let Some(local) = &this.local_setup {
-                            local.set_inputs_disabled(local.is_busy(), cx);
-                        }
-                        this.show_status(
-                            ui_text!("settings.providers.start_local_download.done"),
-                            cx,
-                        );
-                    }
-                    Err(err) => {
-                        if let Some(local) = &mut this.local_setup {
-                            local.downloading = None;
-                        }
-                        if let Some(local) = &this.local_setup {
-                            local.set_inputs_disabled(local.is_busy(), cx);
-                        }
-                        this.show_error(err, cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        };
+        self.local_setup = Some(state);
+        self.focus.focus(window, cx);
+        self.start_local_transition(true, cx);
     }
 
-    fn cancel_onboarding_local_download(&mut self, cx: &mut Context<Self>) {
-        if let Some(local) = &self.local_setup
-            && let Some(active) = &local.downloading
-        {
-            let _ = managed_local::local_model_cancel(active.id);
-        }
+    fn start_local_transition(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.toast.change_screen();
+        self.step_dir = if forward { 1. } else { -1. };
+        self.step_started_at = Some(std::time::Instant::now());
+        self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         cx.notify();
+    }
+
+    pub(super) fn back_from_local_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(local) = &mut self.local_setup else {
+            return;
+        };
+        if local.dismiss(cx) {
+            cx.notify();
+            return;
+        }
+        if local.page == LocalPage::Library {
+            self.local_setup = None;
+            self.focus.focus(window, cx);
+            self.start_local_transition(false, cx);
+        } else {
+            self.navigate_local(LocalPage::Library, window, cx);
+        }
     }
 
     pub(super) fn test_onboarding_provider(&mut self, cx: &mut Context<Self>) {
@@ -524,18 +396,21 @@ impl OnboardingView {
             custom_headers,
             query_params,
         };
+        let request_screen = self.toast.screen;
         let task = self
             .runtime
             .spawn(async move { byok_test_connection(input).await });
         cx.spawn(async move |weak, cx| {
             let res = task.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = weak.update(cx, |this, cx| {
-                if let Some(ed) = &mut this.editor {
-                    ed.testing = false;
+                if this.toast.screen != request_screen {
+                    return;
                 }
-                if let Some(ed) = &this.editor {
-                    ed.set_inputs_disabled(ed.is_busy(), cx);
-                }
+                let Some(ed) = &mut this.editor else {
+                    return;
+                };
+                ed.testing = false;
+                ed.set_inputs_disabled(ed.is_busy(), cx);
                 match res {
                     Ok(result) if result.ok => this.show_status(result.message, cx),
                     Ok(result) => this.show_error(format_byok_error(&result.message), cx),
@@ -624,7 +499,7 @@ impl OnboardingView {
                 String::new(),
             )
         });
-        file.name = clean_name.clone();
+        file.name = clean_name;
         file.kind = serde_json::to_value(kind)
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
@@ -666,7 +541,6 @@ impl OnboardingView {
 
         let settings = self.store.clone();
         let key_id = provider_id.clone();
-        let display_name = clean_name;
         let task = self.runtime.spawn(async move {
             let key_saved = already_key_saved || !typed_key.is_empty();
             if let Err(err) = store.save_edit(&file, previous.as_ref(), false, || {
@@ -697,13 +571,9 @@ impl OnboardingView {
                 };
             };
 
-            match byok_fetch_models(input).await.and_then(require_models) {
+            match merge_discovered_models(&file.models, byok_fetch_models(input).await) {
                 Ok(fetched) => {
-                    file.models = fetched
-                        .models
-                        .into_iter()
-                        .filter_map(|m| serde_json::to_value(m).ok())
-                        .collect();
+                    file.models = fetched;
                     file.extra
                         .insert("lastConnectionStatus".into(), json!("verified"));
                     if let Err(err) = store.save_if_current(&file, &before_fetch) {
@@ -714,7 +584,7 @@ impl OnboardingView {
                             usage_limit: false,
                         };
                     }
-                    OnboardingSaveOutcome::Success { display_name }
+                    OnboardingSaveOutcome::Success
                 }
                 Err(err) => {
                     file.extra
@@ -747,13 +617,8 @@ impl OnboardingView {
                     ed.set_inputs_disabled(ed.is_busy(), cx);
                 }
                 match outcome {
-                    OnboardingSaveOutcome::Success { display_name } => {
+                    OnboardingSaveOutcome::Success => {
                         cx.emit(super::OnboardingEvent::Changed(SettingsChange::Providers));
-                        this.editor = None;
-                        this.show_status(
-                            ui_fmt!("onboarding.providers.saved_status", name = display_name),
-                            cx,
-                        );
                         this.go_to_step(Step::Models, window, cx);
                     }
                     OnboardingSaveOutcome::FailedAtSave(err) => {
@@ -789,64 +654,4 @@ impl OnboardingView {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use mumo_core::paths::AppPaths;
-    use std::fs;
-
-    #[test]
-    fn retry_reuses_existing_provider_id_without_duplicating_settings_entry() {
-        let root =
-            std::env::temp_dir().join(format!("mumo-ob-provider-id-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let paths = AppPaths::new(root.join("config"), root.join("local"));
-        let store = ProviderStore::new(&paths);
-
-        let first = ProviderPreset::resolve_id(&store, "gemini", None).unwrap();
-        assert_eq!(first, "gemini");
-
-        // Save provider once, then simulate retrying after model fetch failure with saved_provider_id.
-        let file = ProviderFile::new(
-            first.clone(),
-            "Gemini".into(),
-            "gemini".into(),
-            "https://generativelanguage.googleapis.com/v1beta".into(),
-        );
-        store.save(&file).expect("save provider");
-        assert!(ProviderPreset::resolve_id(&store, "gemini", None).is_err());
-        let retry = ProviderPreset::resolve_id(&store, "gemini", Some(first.clone())).unwrap();
-        assert_eq!(retry, "gemini");
-
-        // Registering the same provider ID twice must remain deduplicated in settings.extra.
-        let mut settings = mumo_core::storage::SettingsFile::default();
-        register_provider_id(&mut settings, &first);
-        register_provider_id(&mut settings, &retry);
-        let ids: Vec<String> = serde_json::from_value(
-            settings
-                .extra
-                .get("providerIds")
-                .cloned()
-                .unwrap_or_default(),
-        )
-        .unwrap_or_default();
-        assert_eq!(ids, vec!["gemini".to_string()]);
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn oauth_provider_file_locks_official_endpoint_and_strips_custom_fields() {
-        let file = OnboardingView::build_oauth_provider_file(
-            ProviderFile::default(),
-            "chatgpt-oauth",
-            "ChatGPT",
-        );
-        assert_eq!(file.base_url, OPENAI_OFFICIAL_BASE_URL);
-        assert_eq!(file.kind, "openai");
-        assert_eq!(file.extra.get("authMode"), Some(&json!("oauth")));
-        assert_eq!(file.extra.get("customHeaders"), Some(&json!([])));
-        assert_eq!(file.extra.get("queryParams"), Some(&json!([])));
-        assert!(!file.extra.contains_key("authHeaderName"));
-        assert!(!file.extra.contains_key("authHeaderPrefix"));
-    }
-}
+mod tests;

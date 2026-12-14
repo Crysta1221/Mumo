@@ -54,6 +54,8 @@
   "local_models_subpage.label": "確認中…",
   "local_models_subpage.label_2": "検証中",
   "local_models_subpage.label_3": "ダウンロード中",
+  "local_models_subpage.list_error": "ローカルモデルの一覧を読み込めませんでした: {error}",
+  "local_models_subpage.list_unavailable": "モデル一覧を読み込めません。もう一度お試しください。",
   "local_models_subpage.memory_note": "実行にはモデルサイズ以上の空きメモリが必要で、PC の性能によっては動作しない場合があります。",
   "local_models_subpage.model": "モデルを探す",
   "local_models_subpage.model_add": "ローカルモデルを追加",
@@ -162,6 +164,7 @@
   "providers_page.provider_edit": "接続先を編集",
   "refresh_provider.connection_auth_error": "接続方式または認証方式を読み取れませんでした。",
   "refresh_provider.connection_model": "接続成功（{count}件のモデルを取得）",
+  "refresh_provider.empty_unchanged": "接続先からモデルが返されなかったため、保存済みの一覧を残しました。",
   "refresh_provider.model_update_done": "モデル一覧を更新しました（{count}件）",
   "remove_local_model.model_delete_done": "ローカルモデルを削除しました",
   "remove_manual_model.delete_done": "「{model_id}」を削除しました",
@@ -170,6 +173,7 @@
   "save_provider_editor.duplicate_name": "この表示名はすでに使われています。別の名前を入力してください。",
   "save_provider_editor.save_error": "保存できませんでした: {err}",
   "start_local_download.add_done": "「{label}」を追加しました",
+  "start_local_download.assignment_failed": "「{label}」は追加されましたが、モデルの割り当てを保存できませんでした: {error}",
   "start_local_download.done": "ダウンロードをキャンセルしました",
   "test_provider_editor.url_input_required": "ベース URL を入力してください"
 }

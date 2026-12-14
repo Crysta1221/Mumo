@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::{grouped_card::GroupedCardRow, local_models::installed_count};
 use crate::{components::button::row_button, settings::parts::SETTINGS_CARD_RADIUS};
 use gpui_kit::Hsla;
 
@@ -28,8 +29,9 @@ impl SettingsView {
         if self.providers.choosing_preset {
             return self.preset_chooser_subpage(&saved, window, cx);
         }
-        let local_count = local_models::installed_count(&self.paths);
-        if saved.is_empty() && local_count == 0 {
+        let local_count = installed_count(&self.paths);
+        let show_local = local_count != Some(0);
+        if saved.is_empty() && !show_local {
             return self.preset_choices(&saved, window, cx).into_any_element();
         }
 
@@ -94,10 +96,7 @@ impl SettingsView {
             )
             .w_full()
             .min_h(px(64.))
-            .when(index == 0, |row| row.rounded_t(px(SETTINGS_CARD_RADIUS)))
-            .when(index + 1 == saved_count && local_count == 0, |row| {
-                row.rounded_b(px(SETTINGS_CARD_RADIUS))
-            })
+            .grouped_corners(index, saved_count + usize::from(show_local))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -181,11 +180,16 @@ impl SettingsView {
             );
         }
 
-        let card = card.when(local_count > 0, |card| {
-            let subtitle = ui_fmt!(
-                "settings.providers.providers_page.model",
-                local_count = local_count
-            );
+        let card = card.when(show_local, |card| {
+            let subtitle = match local_count {
+                Some(count) => ui_fmt!(
+                    "settings.providers.providers_page.model",
+                    local_count = count
+                ),
+                None => {
+                    ui_text!("settings.providers.local_models_subpage.list_unavailable").to_owned()
+                }
+            };
             card.child(
                 div()
                     .when(saved_count > 0, |row| {
@@ -203,10 +207,7 @@ impl SettingsView {
                         .accessibility_label(ui_text!("settings.providers.local_llm"))
                         .w_full()
                         .min_h(px(64.))
-                        .rounded_b(px(SETTINGS_CARD_RADIUS))
-                        .when(saved_count == 0, |row| {
-                            row.rounded_t(px(SETTINGS_CARD_RADIUS))
-                        })
+                        .grouped_corners(saved_count, saved_count + 1)
                         .px(px(16.))
                         .py(px(12.))
                         .gap(px(12.))
@@ -306,64 +307,60 @@ impl SettingsView {
         let other_open = self.providers.other_presets_open;
         let added = OTHER_PRESETS.map(|preset| preset.existing(saved).is_some());
         let weak = cx.entity().downgrade();
-        let other_list = reveal_lazy(
-            "settings-other-presets-reveal",
-            other_open,
-            move |window, cx| {
-                weak.update(cx, |this, cx| {
-                    let p = this.palette;
-                    let muted = rgb(p.muted_foreground.rgb());
-                    group_surface(&p)
-                        .children(OTHER_PRESETS.into_iter().enumerate().map(
-                            |(position, preset)| {
-                                let added = added[position];
-                                let row = row_button(
-                                    ("preset-other-choice", position),
-                                    Hsla::transparent_black(),
-                                    rgb(p.foreground.rgb()).into(),
-                                    &p,
-                                    window,
-                                    cx,
-                                )
-                                .w_full()
-                                .disabled(added)
-                                .accessibility_label((preset.name)())
-                                .when(position == 0, |row| row.rounded_t(px(SETTINGS_CARD_RADIUS)))
-                                .when(position + 1 == OTHER_PRESETS.len(), |row| {
-                                    row.rounded_b(px(SETTINGS_CARD_RADIUS))
-                                })
-                                .child(
-                                    group_row(&p, false)
-                                        .w_full()
-                                        .child(logo_tile(preset.preset_id, preset.kind, &p))
-                                        .child(row_copy(
-                                            (preset.name)(),
-                                            Some((preset.description)()),
-                                            &p,
-                                        ))
-                                        .child(if added {
-                                            added_label(&p)
-                                        } else {
-                                            div().text_color(muted).child(icon(I::Plus, 16.))
-                                        }),
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
+        let other_list =
+            reveal_lazy(
+                "settings-other-presets-reveal",
+                other_open,
+                move |window, cx| {
+                    weak.update(cx, |this, cx| {
+                        let p = this.palette;
+                        let muted = rgb(p.muted_foreground.rgb());
+                        group_surface(&p)
+                            .children(OTHER_PRESETS.into_iter().enumerate().map(
+                                |(position, preset)| {
+                                    let added = added[position];
+                                    let row = row_button(
+                                        ("preset-other-choice", position),
+                                        Hsla::transparent_black(),
+                                        rgb(p.foreground.rgb()).into(),
+                                        &p,
+                                        window,
+                                        cx,
+                                    )
+                                    .w_full()
+                                    .disabled(added)
+                                    .accessibility_label((preset.name)())
+                                    .grouped_corners(position, OTHER_PRESETS.len())
+                                    .child(
+                                        group_row(&p, false)
+                                            .w_full()
+                                            .child(logo_tile(preset.preset_id, preset.kind, &p))
+                                            .child(row_copy(
+                                                (preset.name)(),
+                                                Some((preset.description)()),
+                                                &p,
+                                            ))
+                                            .child(if added {
+                                                added_label(&p)
+                                            } else {
+                                                div().text_color(muted).child(icon(I::Plus, 16.))
+                                            }),
+                                    )
+                                    .on_click(cx.listener(move |this, _, window, cx| {
                                         this.open_provider_preset(preset, window, cx);
-                                    },
-                                ));
-                                div()
-                                    .when(position > 0, |row| {
-                                        row.border_t_1().border_color(rgb(p.border.rgb()))
-                                    })
-                                    .child(row)
-                            },
-                        ))
-                        .into_any_element()
-                })
-                .unwrap_or_else(|_| div().into_any_element())
-            },
-        );
+                                    }));
+                                    div()
+                                        .when(position > 0, |row| {
+                                            row.border_t_1().border_color(rgb(p.border.rgb()))
+                                        })
+                                        .child(row)
+                                },
+                            ))
+                            .into_any_element()
+                    })
+                    .unwrap_or_else(|_| div().into_any_element())
+                },
+            );
 
         div()
             .flex()

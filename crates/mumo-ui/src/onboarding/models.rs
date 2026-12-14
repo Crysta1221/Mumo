@@ -103,11 +103,12 @@ impl OnboardingView {
         self.apply_auto_assign(true, cx);
     }
 
-    fn apply_auto_assign(&mut self, silent: bool, cx: &mut Context<Self>) {
+    /// Report whether assignments changed; the caller owns notifications.
+    pub(super) fn save_default_roles(&self, preserve_cleared: bool) -> std::io::Result<bool> {
         let settings = self.store.snapshot();
         let models = load_models(&self.paths, &settings);
         if models.is_empty() {
-            return;
+            return Ok(false);
         }
         let existing_roles = settings
             .extra
@@ -117,14 +118,14 @@ impl OnboardingView {
             .unwrap_or_default();
         let mut assignments = compute_role_assignments(&models, &existing_roles);
         assignments.retain(|key, desired| {
-            !(silent && self.cleared_roles.contains(*key))
+            !(preserve_cleared && self.cleared_roles.contains(*key))
                 && existing_roles.get(*key).and_then(Value::as_str) != desired.as_deref()
         });
         if assignments.is_empty() {
-            return;
+            return Ok(false);
         }
 
-        if let Err(err) = self.store.patch(|settings| {
+        self.store.patch(|settings| {
             let roles = settings
                 .extra
                 .entry("roleModels".into())
@@ -141,12 +142,21 @@ impl OnboardingView {
                     }
                 }
             }
-        }) {
-            self.show_error(
-                ui_fmt!("onboarding.providers.settings_save_failed", err = err),
-                cx,
-            );
-            return;
+        })?;
+        Ok(true)
+    }
+
+    fn apply_auto_assign(&mut self, silent: bool, cx: &mut Context<Self>) {
+        match self.save_default_roles(silent) {
+            Ok(false) => return,
+            Ok(true) => {}
+            Err(err) => {
+                self.show_error(
+                    ui_fmt!("onboarding.providers.settings_save_failed", err = err),
+                    cx,
+                );
+                return;
+            }
         }
         cx.emit(super::OnboardingEvent::Changed(SettingsChange::Models));
         cx.notify();
@@ -399,91 +409,4 @@ impl OnboardingView {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use mumo_core::byok::{ProviderTarget, types::ProviderKind};
-
-    fn make_model(provider: &str, id: &str, translation_only: bool) -> Model {
-        Model {
-            reference: format!("{provider}:{id}"),
-            name: id.to_owned(),
-            provider_name: provider.to_owned(),
-            kind: ProviderKind::ManagedLocal,
-            raw_model_id: id.to_owned(),
-            target: ProviderTarget {
-                provider_id: provider.to_owned(),
-                kind: ProviderKind::ManagedLocal,
-                base_url: String::new(),
-                model: id.to_owned(),
-                auth_mode: Default::default(),
-                auth_header_name: None,
-                auth_header_prefix: None,
-                custom_headers: Vec::new(),
-                query_params: Vec::new(),
-                translation_only,
-            },
-            local_profile: None,
-            supports_image: false,
-            supports_pdf: false,
-        }
-    }
-
-    #[test]
-    fn translation_only_model_is_never_assigned_to_talk_or_learn() {
-        let models = vec![make_model("mumo-local", "plamo-3-translate-0.8b", true)];
-        let existing = Map::new();
-        let assigned = compute_role_assignments(&models, &existing);
-
-        assert_eq!(
-            assigned.get("translate").and_then(|v| v.as_deref()),
-            Some("mumo-local:plamo-3-translate-0.8b")
-        );
-        assert_eq!(assigned.get("talk").and_then(|v| v.as_deref()), None);
-        assert_eq!(assigned.get("learn").and_then(|v| v.as_deref()), None);
-    }
-
-    #[test]
-    fn preserves_existing_manual_selections_when_not_overwriting() {
-        let models = vec![
-            make_model("gemini", "gemini-2.5-flash", false),
-            make_model("chatgpt-oauth", "gpt-5.4", false),
-        ];
-        let mut existing = Map::new();
-        existing.insert("translate".into(), json!("chatgpt-oauth:gpt-5.4"));
-        existing.insert("talk".into(), json!("chatgpt-oauth:gpt-5.4"));
-
-        let assigned = compute_role_assignments(&models, &existing);
-        assert_eq!(
-            assigned.get("translate").and_then(|v| v.as_deref()),
-            Some("chatgpt-oauth:gpt-5.4")
-        );
-        assert_eq!(
-            assigned.get("talk").and_then(|v| v.as_deref()),
-            Some("chatgpt-oauth:gpt-5.4")
-        );
-        assert_eq!(
-            assigned.get("learn").and_then(|v| v.as_deref()),
-            Some("gemini:gemini-2.5-flash")
-        );
-    }
-
-    #[test]
-    fn strips_invalid_translation_only_pin_from_talk_and_learn() {
-        let models = vec![make_model("mumo-local", "plamo-3-translate-0.8b", true)];
-        let mut existing = Map::new();
-        existing.insert(
-            "translate".into(),
-            json!("mumo-local:plamo-3-translate-0.8b"),
-        );
-        existing.insert("talk".into(), json!("mumo-local:plamo-3-translate-0.8b"));
-        existing.insert("learn".into(), json!("mumo-local:plamo-3-translate-0.8b"));
-
-        let assigned = compute_role_assignments(&models, &existing);
-        assert_eq!(
-            assigned.get("translate").and_then(|v| v.as_deref()),
-            Some("mumo-local:plamo-3-translate-0.8b")
-        );
-        assert_eq!(assigned.get("talk").and_then(|v| v.as_deref()), None);
-        assert_eq!(assigned.get("learn").and_then(|v| v.as_deref()), None);
-    }
-}
+mod tests;

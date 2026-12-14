@@ -7,7 +7,7 @@ use mumo_core::{
     byok::{
         ProviderTarget, is_plamo_ollama_model, managed_local,
         models::reconcile_saved_model_modalities,
-        types::{FetchModelsInput, ProviderKind},
+        types::{FetchModelsInput, FetchModelsResult, ProviderKind},
     },
     harness::types::{
         Approach, ConversationTurnInput, DetailLevel, GlossaryEntryInput, LanguageSpecInput,
@@ -149,6 +149,56 @@ pub fn fetch_models_input(provider: &ProviderFile) -> Option<FetchModelsInput> {
     map.insert("baseUrl".into(), Value::String(provider.base_url.clone()));
     copy_transport_fields(&provider.extra, &mut map);
     serde_json::from_value(Value::Object(map)).ok()
+}
+
+/// Keep the provider's order and metadata without losing manual opt-ins on matching IDs.
+pub(crate) fn merge_discovered_models(
+    saved: &[Value],
+    fetched: Result<FetchModelsResult, String>,
+) -> Result<Vec<Value>, String> {
+    let fetched = fetched?;
+    let mut positions = HashMap::new();
+    let mut merged = Vec::with_capacity(fetched.models.len());
+    for model in &fetched.models {
+        let id = model.id.trim();
+        if !id.is_empty()
+            && let std::collections::hash_map::Entry::Vacant(slot) = positions.entry(id)
+        {
+            slot.insert(merged.len());
+            merged.push(serde_json::to_value(model).map_err(|err| err.to_string())?);
+        }
+    }
+
+    // A manual entry does not prove discovery succeeded. Leave the saved catalog intact.
+    if merged.is_empty() {
+        return Err(if saved.is_empty() {
+            ui_text!("settings.models.models_page.model")
+        } else {
+            ui_text!("settings.providers.refresh_provider.empty_unchanged")
+        }
+        .to_owned());
+    }
+
+    for manual in saved.iter().filter(|model| model["manual"] == true) {
+        let Some(id) = manual["id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let Some(&index) = positions.get(id) else {
+            positions.insert(id, merged.len());
+            merged.push(manual.clone());
+            continue;
+        };
+        if let (Some(fresh), Some(saved)) = (merged[index].as_object_mut(), manual.as_object()) {
+            for (key, value) in saved {
+                fresh.entry(key).or_insert_with(|| value.clone());
+            }
+        }
+    }
+    Ok(merged)
 }
 
 /// Reclassify a provider's stored models without losing provider-advertised modalities.
@@ -603,161 +653,4 @@ pub fn reply_text(reply: &Value) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use mumo_core::byok::types::AuthMode;
-    use serde_json::json;
-    use std::fs;
-    use std::path::PathBuf;
-
-    #[test]
-    fn conversation_history_preserves_message_order_and_only_active_quizzes() {
-        let messages: Vec<ChatMessage> = serde_json::from_value(json!([
-            {"role":"user", "id":"1", "mode":"talk", "text":"hello"},
-            {"role":"assistant","id":"2","mode":"learn","reply":{"type":"quiz","kind":"fill","prompt":"old","answers":["a"],"explain":"","superseded":true}},
-            {"role":"assistant","id":"3","mode":"learn","reply":{"type":"quiz","kind":"fill","prompt":"current","answers":["b"],"explain":""}},
-            {"role":"assistant","id":"4","mode":"talk","reply":{"type":"answer","markdown":"next"}}
-        ])).unwrap();
-        let history = conversation_history(&messages);
-        assert_eq!(history.len(), 3);
-        assert_eq!(history[0].text, "hello");
-        assert!(history[1].text.contains("current"));
-        assert_eq!(history[2].text, "next");
-    }
-
-    fn temp_paths(suffix: &str) -> (PathBuf, AppPaths) {
-        let root =
-            std::env::temp_dir().join(format!("mumo-turn-config-{suffix}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let paths = AppPaths::new(root.join("config"), root.join("local"));
-        (root, paths)
-    }
-
-    #[test]
-    fn local_model_label_strips_dirs_and_gguf() {
-        assert_eq!(
-            local_model_label("gguf/plamo-3-translate-2b-Q4_K_M.GGUF"),
-            "plamo-3-translate-2b-Q4_K_M"
-        );
-        assert_eq!(local_model_label("nested\\model.gguf"), "model");
-        assert_eq!(local_model_label("plain-name"), "plain-name");
-    }
-
-    #[test]
-    fn merged_provider_ids_includes_disk_providers_missing_from_settings() {
-        let (root, paths) = temp_paths("merge");
-        let store = ProviderStore::new(&paths);
-        let openai = ProviderFile::new(
-            "openai".into(),
-            "OpenAI".into(),
-            "openai".into(),
-            "https://api.openai.com/v1".into(),
-        );
-        let ollama = ProviderFile::new(
-            "ollama".into(),
-            "Ollama".into(),
-            "ollama".into(),
-            "http://localhost:11434".into(),
-        );
-        store.save(&openai).expect("save openai");
-        store.save(&ollama).expect("save ollama");
-
-        let mut settings = SettingsFile::default();
-        settings
-            .extra
-            .insert("providerIds".into(), json!(["openai"]));
-        let merged = merged_provider_ids(&store, &settings);
-        assert_eq!(merged, vec!["openai".to_string(), "ollama".to_string()]);
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn fetch_models_input_tolerates_null_optional_fields() {
-        let mut provider = ProviderFile::new(
-            "lmstudio".into(),
-            "LM Studio".into(),
-            "openai_compat".into(),
-            "http://localhost:1234/v1".into(),
-        );
-        provider.extra.insert("authMode".into(), Value::Null);
-        provider.extra.insert("authHeaderName".into(), Value::Null);
-        provider
-            .extra
-            .insert("authHeaderPrefix".into(), Value::Null);
-        provider.extra.insert("customHeaders".into(), Value::Null);
-        provider.extra.insert("queryParams".into(), Value::Null);
-
-        let input =
-            fetch_models_input(&provider).expect("fetch_models_input must ignore null fields");
-        assert_eq!(input.provider_id, "lmstudio");
-        assert_eq!(input.kind, ProviderKind::OpenaiCompat);
-        assert_eq!(input.auth_mode, AuthMode::Default);
-        assert!(input.custom_headers.is_empty());
-        assert!(input.query_params.is_empty());
-    }
-
-    #[test]
-    fn load_models_reclassifies_legacy_manual_and_plamo_ollama_models() {
-        let (root, paths) = temp_paths("reclassify");
-        let store = ProviderStore::new(&paths);
-
-        let mut ollama = ProviderFile::new(
-            "ollama".into(),
-            "Ollama".into(),
-            "ollama".into(),
-            "http://localhost:11434".into(),
-        );
-        ollama.models = vec![
-            json!({ "id": "mitmul/plamo-2-translate:latest", "name": "PLaMo 2" }),
-            json!({ "id": "qwen3:8b", "name": "Qwen 3 8B" }),
-            json!({ "id": "custom-local", "name": "Custom Local", "manual": true }),
-        ];
-        ollama
-            .extra
-            .insert("enabledModelIds".into(), json!(["qwen3:8b"]));
-        ollama.extra.insert("authMode".into(), Value::Null);
-        store.save(&ollama).expect("save ollama");
-
-        let mut openai = ProviderFile::new(
-            "openai".into(),
-            "OpenAI".into(),
-            "openai".into(),
-            "https://api.openai.com/v1".into(),
-        );
-        openai.models = vec![json!({ "id": "gpt-4o-mini", "name": "GPT-4o mini" })];
-        store.save(&openai).expect("save openai");
-
-        let mut settings = SettingsFile::default();
-        settings
-            .extra
-            .insert("providerIds".into(), json!(["openai"]));
-        let models = load_models(&paths, &settings);
-
-        let refs: Vec<_> = models.iter().map(|m| m.reference.as_str()).collect();
-        assert!(
-            refs.contains(&"openai:gpt-4o-mini"),
-            "legacy OpenAI model should be reclassified from catalog: {refs:?}"
-        );
-        assert!(
-            refs.contains(&"ollama:mitmul/plamo-2-translate:latest"),
-            "Ollama PLaMo should classify as catalog translation-only: {refs:?}"
-        );
-        assert!(
-            refs.contains(&"ollama:qwen3:8b"),
-            "enabled unverified Ollama model should load: {refs:?}"
-        );
-        assert!(
-            refs.contains(&"ollama:custom-local"),
-            "manual Ollama model should load: {refs:?}"
-        );
-
-        let plamo = models
-            .iter()
-            .find(|m| m.reference == "ollama:mitmul/plamo-2-translate:latest")
-            .expect("plamo");
-        assert!(plamo.target.translation_only);
-        assert!(!plamo.usable_in(Mode::Talk));
-        assert!(plamo.usable_in(Mode::Translate));
-        let _ = fs::remove_dir_all(root);
-    }
-}
+mod tests;

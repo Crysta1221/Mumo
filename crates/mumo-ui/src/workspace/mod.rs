@@ -658,26 +658,12 @@ impl Workspace {
                 let Some(input) = turn_config::fetch_models_input(&provider) else {
                     continue;
                 };
-                let Ok(fetched) = byok_fetch_models(input).await else {
+                let Ok(merged) = turn_config::merge_discovered_models(
+                    &provider.models,
+                    byok_fetch_models(input).await,
+                ) else {
                     continue;
                 };
-                let manual: Vec<Value> = provider
-                    .models
-                    .iter()
-                    .filter(|m| m["manual"] == true)
-                    .cloned()
-                    .collect();
-                let mut merged: Vec<Value> = fetched
-                    .models
-                    .into_iter()
-                    .filter_map(|m| serde_json::to_value(m).ok())
-                    .collect();
-                for m in manual {
-                    let mid = m["id"].as_str().unwrap_or("");
-                    if !merged.iter().any(|x| x["id"].as_str() == Some(mid)) {
-                        merged.push(m);
-                    }
-                }
                 if store
                     .replace_models_if_unchanged(&provider, merged)
                     .unwrap_or(false)

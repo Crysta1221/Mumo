@@ -54,6 +54,8 @@
   "local_models_subpage.label": "Checking…",
   "local_models_subpage.label_2": "Verifying",
   "local_models_subpage.label_3": "Downloading",
+  "local_models_subpage.list_error": "Could not load local models: {error}",
+  "local_models_subpage.list_unavailable": "Models unavailable. Select to try again.",
   "local_models_subpage.memory_note": "Running locally requires sufficient free RAM and may not work on all PCs.",
   "local_models_subpage.model": "Find Models",
   "local_models_subpage.model_add": "Add local model",
@@ -162,6 +164,7 @@
   "providers_page.provider_edit": "Edit connection",
   "refresh_provider.connection_auth_error": "Could not read connection or authentication settings.",
   "refresh_provider.connection_model": "Connected ({count} models fetched)",
+  "refresh_provider.empty_unchanged": "The provider returned no models. Your saved list was kept.",
   "refresh_provider.model_update_done": "Updated model list ({count} models)",
   "remove_local_model.model_delete_done": "Deleted local model",
   "remove_manual_model.delete_done": "Deleted \"{model_id}\"",
@@ -170,6 +173,7 @@
   "save_provider_editor.duplicate_name": "This display name is already in use. Please enter another name.",
   "save_provider_editor.save_error": "Could not save: {err}",
   "start_local_download.add_done": "Added \"{label}\"",
+  "start_local_download.assignment_failed": "Added “{label}”, but could not save the model assignment: {error}",
   "start_local_download.done": "Download cancelled",
   "test_provider_editor.url_input_required": "Please enter a base URL"
 }

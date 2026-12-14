@@ -10,14 +10,11 @@ pub(crate) use pages::providers::{
     OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, api_key_guide, format_byok_error,
     has_chatgpt_oauth_provider, mark_chatgpt_welcome, render_chatgpt_welcome,
     render_api_key_guide, render_chatgpt_sign_in_button,
-    render_chatgpt_usage_banner, require_models, requires_api_key,
+    render_chatgpt_usage_banner, requires_api_key,
 };
-pub(crate) use pages::providers::local_models::{
-    LocalDownloadProgress, LocalPickerCallbacks, RECOMMENDED_LOCAL_MODELS, preferred_variant_file,
-    render_download_progress, render_repository_picker,
-};
+use crate::components::local_models;
 pub(crate) use pages::snapshot::snapshot_download_details;
-use pages::{about, appearance, providers, providers::local_models, snapshot, speech};
+use pages::{about, appearance, providers, snapshot, speech};
 pub use section::SettingsSection;
 
 use std::{
@@ -358,7 +355,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dismiss_confirmation();
+        self.dismiss_confirmation(cx);
         self.search_item = None;
         #[cfg(windows)]
         self.shortcut_recording.take();
@@ -440,15 +437,16 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn dismiss_confirmation(&mut self) -> bool {
+    fn dismiss_confirmation(&mut self, cx: &mut Context<Self>) -> bool {
         if self.local_models_open
             && let Some(state) = &mut self.local_models
-            && state.deleting.is_some()
         {
-            if !state.inspecting && state.downloading.is_none() {
-                state.deleting = None;
+            if state.dismiss(cx) {
+                return true;
             }
-            return true;
+            if state.deleting.take().is_some() {
+                return true;
+            }
         }
         match self.active {
             SettingsSection::Providers => self.dismiss_provider_confirmation(),
@@ -489,7 +487,7 @@ impl SettingsView {
         if composing {
             return;
         }
-        if self.dialog_prompt.take().is_some() || self.dismiss_confirmation() {
+        if self.dialog_prompt.take().is_some() || self.dismiss_confirmation(cx) {
             cx.notify();
         } else if self.local_models_open {
             self.close_local_models(window, cx);
