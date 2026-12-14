@@ -1,0 +1,48 @@
+name: 不具合の報告
+description: Mumo が期待どおりに動かなかったときに使います。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ログや画像を添える前に、API キー、認証トークン、個人情報、非公開の原文や訳文を取り除いてください。
+  - type: input
+    id: version
+    attributes:
+      label: Mumo のバージョン
+    validations:
+      required: true
+  - type: input
+    id: commit_id
+    attributes:
+      label: コミット ID
+      description: 不具合が起きたビルドのコミット ID を記入してください。
+      placeholder: "例：a1b2c3d"
+  - type: input
+    id: os
+    attributes:
+      label: OS とバージョン
+      description: 例：Windows 11 24H2
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      description: どの画面で何をしたか、順番に書いてください。
+      placeholder: "1. 設定を開く\n2. …"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した結果
+      description: どのような動作を期待しましたか？
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 実際の結果
+      description: エラーが表示された場合は、その文言も添えてください。
+    validations:
+      required: true

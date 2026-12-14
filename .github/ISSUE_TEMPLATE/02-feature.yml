@@ -1,0 +1,26 @@
+name: 機能の提案
+description: 新しい機能や既存の操作の改善を提案します。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ログや画像を添える前に、API キー、認証トークン、個人情報、非公開の原文や訳文を取り除いてください。
+  - type: textarea
+    id: context
+    attributes:
+      label: 利用場面
+      description: どんな作業をしているときに困りましたか？
+    validations:
+      required: true
+  - type: textarea
+    id: request
+    attributes:
+      label: 希望する動作
+      description: どの画面で何ができると助かりますか？
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 現在の対処方法
+      description: すでに試した方法があれば教えてください。

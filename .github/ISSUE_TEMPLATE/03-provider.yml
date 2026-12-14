@@ -1,0 +1,32 @@
+name: AI プロバイダーの追加
+description: 新しい接続先を提案します。実装に取りかかる前に Issue を作成してください。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ログや画像を添える前に、API キー、認証トークン、個人情報、非公開の原文や訳文を取り除いてください。
+  - type: input
+    id: provider
+    attributes:
+      label: サービス名
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: 公式の API 仕様の URL
+      description: 認証方法や対応する API が分かるページを指定してください。
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: 追加したい理由
+      description: どんな場面で使いたいですか？ 専用の選択肢が必要な場合は、その理由も教えてください。
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: 既存の接続設定で試したこと
+      description: OpenAI 互換や Anthropic 互換で試した場合は、接続テスト、モデル一覧の取得、翻訳のどこまで進んだかを書いてください。

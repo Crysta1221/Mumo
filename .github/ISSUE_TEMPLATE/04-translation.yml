@@ -1,0 +1,32 @@
+name: 画面の翻訳の修正
+description: ボタンや設定項目など、Mumo の画面に表示される文言の修正を提案します。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ログや画像を添える前に、API キー、認証トークン、個人情報、非公開の原文や訳文を取り除いてください。
+  - type: input
+    id: language
+    attributes:
+      label: 表示言語
+    validations:
+      required: true
+  - type: input
+    id: screen
+    attributes:
+      label: 画面と操作
+      description: 例：設定 → プロバイダーで接続先を削除した直後の通知
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: 現在の文言
+      description: 画面に表示された文言を記入してください。
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: 修正案
+      description: より自然な表現や、意味が伝わりにくい理由を教えてください。
