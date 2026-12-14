@@ -53,6 +53,22 @@ fn engine_items(connections: &[SavedTtsConnection]) -> Vec<PopoverItem> {
     items
 }
 
+fn speech_picker(
+    id: (&'static str, usize),
+    list: &Entity<ListPopoverList>,
+    busy: bool,
+    button: gpui_kit::base::Button,
+) -> AnyElement {
+    // The popover handles clicks independently of the button inside it.
+    if busy {
+        return button.disabled(true).into_any_element();
+    }
+    list_popover(id, list, Anchor::TopLeft, move |_, _, _| {
+        button.into_any_element()
+    })
+    .into_any_element()
+}
+
 impl SettingsView {
     pub(in crate::settings) fn speech_page(
         &mut self,
@@ -87,6 +103,11 @@ impl SettingsView {
         let connections = speech_ctrl.read(cx).connections(settings);
         let engine_options = engine_items(&connections);
         let mut engine_labels = Vec::with_capacity(lang_codes.len());
+
+        let preview = lang_codes
+            .iter()
+            .find(|code| speech_ctrl.read(cx).is_busy(&format!("test-{code}")));
+        let preview_route = preview.and_then(|code| routes.get(code));
 
         // Ensure per-row state and populate ListPopover items cleanly.
         let (preset_items, voice_lists) = {
@@ -150,6 +171,13 @@ impl SettingsView {
 
             for (code, (voice_items, selected_voice)) in lang_codes.iter().zip(voice_lists) {
                 st.ensure_language_widgets(code, settings, window, cx);
+                let busy = preview == Some(code);
+                for input in [st.manual_voice_inputs.get(code), st.sample_inputs.get(code)]
+                    .into_iter()
+                    .flatten()
+                {
+                    input.update(cx, |state, cx| state.set_disabled(busy, cx));
+                }
                 let route = routes.get(code);
                 let active_conn =
                     route.and_then(|r| connections.iter().find(|c| c.id == r.connection_id));
@@ -199,7 +227,6 @@ impl SettingsView {
 
         let ctrl_read = speech_ctrl.read(cx);
         let st = self.speech_state.as_ref().expect("speech state");
-
         // 1. Speed section
         let speed_card = group_surface(&p).child(
             group_row(&p, false)
@@ -216,6 +243,7 @@ impl SettingsView {
                         self.scheme,
                     )
                     .size(SelectSize::Sm)
+                    .disabled(preview.is_some())
                     .width(112.)
                     .anchor(Anchor::TopRight)
                     .accessibility_label(ui_text!("settings.speech.speech_rate"))
@@ -275,6 +303,7 @@ impl SettingsView {
                 .collect::<Vec<_>>()
                 .join(" · ");
                 let edit_conn = conn.clone();
+                let testing = preview_route.is_some_and(|route| route.connection_id == conn.id);
 
                 conn_card = conn_card.child(
                     group_row(&p, index > 0)
@@ -292,6 +321,7 @@ impl SettingsView {
                                     ButtonSize::IconSm,
                                     &p,
                                 )
+                                .disabled(testing)
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| {
                                         this.open_speech_editor(
@@ -361,7 +391,7 @@ impl SettingsView {
 
             let slot_id = format!("test-{code}");
             let status = ctrl_read.status(&slot_id);
-            let busy = status.is_some_and(SpeechPlaybackState::is_busy);
+            let busy = preview == Some(code);
 
             let effective_os_voices: &[Voice] = match &st.os_voices {
                 OsVoicesStatus::Loaded(voices) => voices.as_slice(),
@@ -405,25 +435,22 @@ impl SettingsView {
                     "settings.speech.speech_page.accessible_name",
                     lang_name = lang_name
                 );
-                choices = choices.child(voice_select_slot().child(list_popover(
+                let button = mumo_button(
+                    ("speech-engine-btn", index),
+                    ButtonVariant::Outline,
+                    ButtonSize::Sm,
+                    &p,
+                )
+                .w_full()
+                .justify_between()
+                .accessibility_label(accessible)
+                .child(div().min_w_0().truncate().child(label))
+                .child(icon(I::CaretDown, 12.));
+                choices = choices.child(voice_select_slot().child(speech_picker(
                     ("speech-engine", index),
                     list,
-                    Anchor::TopLeft,
-                    move |_open, _, _| {
-                        mumo_button(
-                            ("speech-engine-btn", index),
-                            ButtonVariant::Outline,
-                            ButtonSize::Sm,
-                            &p,
-                        )
-                        .w_full()
-                        .justify_between()
-                        .disabled(busy)
-                        .accessibility_label(accessible)
-                        .child(div().min_w_0().truncate().child(label))
-                        .child(icon(I::CaretDown, 12.))
-                        .into_any_element()
-                    },
+                    busy,
+                    button,
                 )));
             }
 
@@ -472,6 +499,7 @@ impl SettingsView {
                                 ButtonSize::Xs,
                                 &p,
                             )
+                            .disabled(busy)
                             .child(ui_text!("settings.speech.speech_page.os_voice_retry"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.refresh_os_voices(true, cx);
@@ -523,6 +551,7 @@ impl SettingsView {
                         let code_voice = code.clone();
                         mumo_select(("speech-os-voice", index), options, selected, &p, scheme)
                             .size(SelectSize::Sm)
+                            .disabled(busy)
                             .w_full(true)
                             .accessibility_label(ui_fmt!(
                                 "settings.speech.speech_page.voice_3",
@@ -548,32 +577,26 @@ impl SettingsView {
                     .voices_for_connection(conn)
                     .is_some_and(|voices| !voices_for_lang(voices, code).is_empty())
                 {
-                    choices = choices.child(
-                        list_popover(
-                            ("speech-voice-pop", index),
-                            voice_list,
-                            Anchor::TopLeft,
-                            move |_open, _, _| {
-                                mumo_button(
-                                    SharedString::from(format!("speech-voice-btn-{index}")),
-                                    ButtonVariant::Outline,
-                                    ButtonSize::Sm,
-                                    &p,
-                                )
-                                .w_full()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .child(SharedString::from(voice_label.clone())),
-                                )
-                                .child(icon(I::CaretDown, 12.))
-                                .into_any_element()
-                            },
-                        )
-                        .into_any_element(),
-                    );
+                    let button = mumo_button(
+                        ("speech-voice-btn", index),
+                        ButtonVariant::Outline,
+                        ButtonSize::Sm,
+                        &p,
+                    )
+                    .w_full()
+                    .justify_between()
+                    .accessibility_label(ui_fmt!(
+                        "settings.speech.speech_page.voice_3",
+                        lang_name = lang_name
+                    ))
+                    .child(div().min_w_0().truncate().child(voice_label))
+                    .child(icon(I::CaretDown, 12.));
+                    choices = choices.child(speech_picker(
+                        ("speech-voice-pop", index),
+                        voice_list,
+                        busy,
+                        button,
+                    ));
                 }
             }
 
@@ -635,6 +658,7 @@ impl SettingsView {
                             .accessibility_label(ui_text!(
                                 "settings.speech.speech_page.language_delete"
                             ))
+                            .disabled(busy)
                             .child(icon(I::Trash, 16.))
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
@@ -674,7 +698,7 @@ impl SettingsView {
                             } else {
                                 ui_text!("settings.speech.speech_page.voice_5")
                             })
-                            .disabled(loading)
+                            .disabled(busy || loading)
                             .on_click(move |_, _, cx| {
                                 ctrl_fetch
                                     .update(cx, |c, cx| c.fetch_voices(conn_fetch.clone(), cx));
