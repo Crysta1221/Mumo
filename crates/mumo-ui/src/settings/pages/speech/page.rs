@@ -30,12 +30,12 @@ fn preset_added(preset: &SpeechPreset, connections: &[SavedTtsConnection]) -> bo
     })
 }
 
-fn engine_items(connections: &[SavedTtsConnection]) -> Vec<PopoverItem> {
+fn engine_items(connections: &[SavedTtsConnection], code: &str) -> Vec<PopoverItem> {
     let mut items = vec![PopoverItem::new(
         "__os__",
         ui_text!("settings.speech.speech_page.voice"),
     )];
-    for conn in connections {
+    for conn in connections.iter().filter(|c| c.supports_language(code)) {
         if conn.gemini_models.is_empty() {
             items.push(PopoverItem::new(&conn.id, &conn.name));
         } else {
@@ -83,7 +83,7 @@ impl SettingsView {
 
         let p = self.palette;
         let scheme = self.scheme;
-        let routes = load_routes(settings);
+        let mut routes = load_routes(settings);
         let os_voices_map = load_os_voices(settings);
         let extra_langs = load_extra_languages(settings);
 
@@ -100,8 +100,18 @@ impl SettingsView {
                 .into_any_element();
         };
 
-        let connections = speech_ctrl.read(cx).connections(settings);
-        let engine_options = engine_items(&connections);
+        let mut connections = speech_ctrl.read(cx).connections(settings);
+        connections.sort_by_cached_key(|c| c.name.to_lowercase());
+        for conn in &mut connections {
+            conn.gemini_models
+                .sort_by_cached_key(|(_, name)| name.to_lowercase());
+        }
+        routes.retain(|code, route| {
+            connections
+                .iter()
+                .find(|c| c.id == route.connection_id)
+                .is_none_or(|c| c.supports_language(code))
+        });
         let mut engine_labels = Vec::with_capacity(lang_codes.len());
 
         let preview = lang_codes
@@ -114,6 +124,7 @@ impl SettingsView {
             let ctrl_ref = speech_ctrl.read(cx);
             let mut preset_items = Vec::new();
             for group_id in ["api", "windows"] {
+                let start = preset_items.len();
                 let group_label = if group_id == "api" {
                     ui_text!("settings.speech.speech_page.api_connection")
                 } else {
@@ -129,6 +140,7 @@ impl SettingsView {
                         );
                     }
                 }
+                preset_items[start..].sort_by_cached_key(|item| item.label.to_lowercase());
             }
             let mut voice_lists = Vec::with_capacity(lang_codes.len());
             for code in &lang_codes {
@@ -153,7 +165,7 @@ impl SettingsView {
                 .update(cx, |list, cx| list.sync(preset_items, None, None, p, cx));
 
             let used_set: HashSet<&str> = lang_codes.iter().map(String::as_str).collect();
-            let add_lang_items: Vec<PopoverItem> = LANGUAGES
+            let mut add_lang_items: Vec<PopoverItem> = LANGUAGES
                 .iter()
                 .filter(|lang| !used_set.contains(lang.code))
                 .map(|lang| {
@@ -166,6 +178,7 @@ impl SettingsView {
                     }
                 })
                 .collect();
+            add_lang_items.sort_by_cached_key(|item| item.label.to_lowercase());
             st.add_lang_list
                 .update(cx, |list, cx| list.sync(add_lang_items, None, None, p, cx));
 
@@ -190,6 +203,7 @@ impl SettingsView {
                     (Some(conn), _) => conn.id.clone(),
                     _ => "__os__".into(),
                 };
+                let engine_options = engine_items(&connections, code);
                 let label = engine_options
                     .iter()
                     .find(|item| item.id == selected)
@@ -198,7 +212,7 @@ impl SettingsView {
                     .clone();
                 let list = &st.row_engine_lists[code];
                 list.update(cx, |list, cx| {
-                    list.sync(engine_options.clone(), Some(selected), None, p, cx)
+                    list.sync(engine_options, Some(selected), None, p, cx)
                 });
                 engine_labels.push(label);
                 if let Some(v_list) = st.row_voice_lists.get(code) {
@@ -801,6 +815,20 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aniwaffle_is_only_offered_for_japanese_and_english() {
+        let conn = SavedTtsConnection::from_json(&serde_json::json!({
+            "id":"aw", "kind":"aniwaffle", "name":"Aniwaffle"
+        }))
+        .unwrap();
+        for code in ["ja", "en", "ja-JP", "EN-US"] {
+            assert!(conn.supports_language(code));
+        }
+        for code in ["ko", "zh-CN", "fr", ""] {
+            assert!(!conn.supports_language(code));
+        }
+    }
 
     #[test]
     fn presets_match_the_connection_without_hiding_other_voicevox_servers() {

@@ -79,10 +79,12 @@ fn find_lang_by_code(code: &str) -> Option<&'static mumo_core::language::Languag
 }
 
 fn voices_for_lang<'a>(voices: &'a [Voice], code: &str) -> Vec<&'a Voice> {
-    voices
+    let mut matches: Vec<_> = voices
         .iter()
         .filter(|voice| crate::speech_controller::voice_matches(voice, code))
-        .collect()
+        .collect();
+    matches.sort_by_cached_key(|voice| voice.label.to_lowercase());
+    matches
 }
 
 fn validate_url(raw: &str, address_kind: &str) -> bool {

@@ -120,6 +120,13 @@ pub struct SavedTtsConnection {
 }
 
 impl SavedTtsConnection {
+    pub(crate) fn supports_language(&self, code: &str) -> bool {
+        let primary = code.split(['-', '_']).next().unwrap_or_default();
+        self.kind != "aniwaffle"
+            || primary.eq_ignore_ascii_case("ja")
+            || primary.eq_ignore_ascii_case("en")
+    }
+
     pub fn built_in_voices(&self) -> Option<&'static [Voice]> {
         static GEMINI: std::sync::LazyLock<Vec<Voice>> =
             std::sync::LazyLock::new(mumo_core::tts::gemini_voices);
@@ -446,6 +453,9 @@ impl SpeechController {
         let Some(meta) = self.engine_meta(&conn.kind) else {
             return false;
         };
+        if !conn.supports_language(code) {
+            return false;
+        }
         if !meta.needs_voice_selection() {
             return true;
         }
