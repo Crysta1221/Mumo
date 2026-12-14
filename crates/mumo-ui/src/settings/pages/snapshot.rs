@@ -324,3 +324,75 @@ pub(crate) fn snapshot_download_details(pack_id: &str) -> (&'static str, String,
     let size = estimated_download_size(pack_id);
     (intro, format!("• {label}（{size}）"), license_url)
 }
+
+fn ocr_pack(
+    id: &str,
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+) {
+    match id {
+        "base" => (
+            ui_text!("settings.snapshot.snapshot_page.model_3"),
+            ui_text!("settings.snapshot.ocr_pack.base"),
+            "",
+            None,
+        ),
+        models::INPAINT_PACK_ID => (
+            ui_text!("settings.snapshot.ocr_pack.inpaint_title"),
+            ui_text!("settings.snapshot.ocr_pack.inpaint_hint"),
+            "",
+            None,
+        ),
+        "korean" => (
+            ui_text!("settings.snapshot.ocr_pack.korean"),
+            ui_text!("settings.snapshot.ocr_pack.hangul"),
+            "",
+            Some("kr"),
+        ),
+        "cyrillic" => (
+            ui_text!("settings.snapshot.ocr_pack_label.label"),
+            ui_text!("settings.snapshot.ocr_pack.cyrillic"),
+            "Ж",
+            None,
+        ),
+        "arabic" => (
+            ui_text!("settings.snapshot.ocr_pack_label.label_2"),
+            ui_text!("settings.snapshot.ocr_pack.arabic"),
+            "ع",
+            None,
+        ),
+        "th" => (
+            ui_text!("settings.snapshot.ocr_pack_label.label_3"),
+            ui_text!("settings.snapshot.ocr_pack.thai"),
+            "",
+            Some("th"),
+        ),
+        "devanagari" => (
+            ui_text!("settings.snapshot.ocr_pack_label.label_4"),
+            ui_text!("settings.snapshot.ocr_pack.devanagari"),
+            "अ",
+            None,
+        ),
+        "ta" => (
+            ui_text!("settings.snapshot.ocr_pack_label.label_5"),
+            ui_text!("settings.snapshot.ocr_pack.tamil"),
+            "த",
+            None,
+        ),
+        "te" => (
+            ui_text!("settings.snapshot.ocr_pack_label.label_6"),
+            ui_text!("settings.snapshot.ocr_pack.telugu"),
+            "త",
+            None,
+        ),
+        _ => (
+            ui_text!("settings.snapshot.ocr_pack_label.language"),
+            "",
+            "",
+            None,
+        ),
+    }
+}
