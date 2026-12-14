@@ -12,6 +12,7 @@ pub mod motion;
 mod onboarding;
 mod preferences;
 mod settings;
+mod snapshot_download;
 pub mod speech_controller;
 pub mod theme_sync;
 mod titlebar;

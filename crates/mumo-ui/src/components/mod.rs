@@ -16,6 +16,7 @@ pub mod rotating_text;
 mod scroll_area;
 pub mod segmented;
 pub mod select;
+pub(crate) mod snapshot_download;
 pub mod switch;
 pub mod toast;
 pub mod tooltip;
