@@ -751,7 +751,6 @@ fn speak_button(
             ui_text!("settings.speech.speech_page.voice_none_for_lang").into()
         }
         Some(SpeechPlaybackState::Error(msg)) => msg.clone(),
-        Some(SpeechPlaybackState::Sent) => ui_text!("messages.speak_button.send_done").into(),
         Some(SpeechPlaybackState::Loading | SpeechPlaybackState::Playing) => {
             ui_text!("common.stop_speech").into()
         }

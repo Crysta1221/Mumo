@@ -20,7 +20,6 @@
   "quiz_ready": "出題しました",
   "render.page": "{completed} / {total}ページ",
   "reply_message.label": "練習問題",
-  "speak_button.send_done": "棒読みちゃんに送信しました",
   "thinking": "考え中",
   "translation_failed": "翻訳に失敗しました",
   "user_message.label": "学習・{kind}",

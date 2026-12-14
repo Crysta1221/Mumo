@@ -18,7 +18,6 @@ use tokio::{runtime::Handle as TokioHandle, sync::mpsc};
 pub enum SpeechPlaybackState {
     Loading,
     Playing,
-    Sent,
     Error(String),
 }
 
@@ -46,14 +45,10 @@ pub struct SpeechPreset {
 pub struct SpeechEngineMeta {
     pub kind: String,
     pub label: String,
-    pub group: String,
     pub voice_mode: String,
     pub address: Option<String>,
     pub api_key_required: Option<bool>,
     pub api_key_missing_message: Option<String>,
-    pub executable: bool,
-    pub editor_controls: bool,
-    pub sends_only: bool,
     pub always_show_label: bool,
     pub hint: Option<String>,
     pub presets: Vec<SpeechPreset>,
@@ -85,16 +80,12 @@ impl SpeechEngineMeta {
         Some(Self {
             kind,
             label: value["label"].as_str().unwrap_or("").to_owned(),
-            group: value["group"].as_str().unwrap_or("api").to_owned(),
             voice_mode: value["voice"].as_str().unwrap_or("list").to_owned(),
             address: value["address"].as_str().map(str::to_owned),
             api_key_required: api_key.and_then(|k| k["required"].as_bool()),
             api_key_missing_message: api_key
                 .and_then(|k| k["missingMessage"].as_str())
                 .map(str::to_owned),
-            executable: value["executable"].as_bool().unwrap_or(false),
-            editor_controls: value["editorControls"].as_bool().unwrap_or(false),
-            sends_only: value["sendsOnly"].as_bool().unwrap_or(false),
             always_show_label: value["alwaysShowLabel"].as_bool().unwrap_or(false),
             hint: value["hint"].as_str().map(str::to_owned),
             presets,
@@ -268,7 +259,6 @@ impl SavedTtsConnection {
             kind,
             url: self.url.clone(),
             model: self.model.clone(),
-            executable: self.executable.clone(),
         })
     }
 }
@@ -526,7 +516,6 @@ impl SpeechController {
             kind: Engine::System,
             url: None,
             model: None,
-            executable: None,
         };
         cx.spawn(async move |weak: gpui_kit::WeakEntity<Self>, cx| {
             let result = runtime
@@ -686,7 +675,6 @@ impl SpeechController {
                     kind: Engine::System,
                     url: None,
                     model: None,
-                    executable: None,
                 },
                 chosen,
                 None,
@@ -762,26 +750,11 @@ impl SpeechController {
                             return false;
                         }
                         match event {
-                            InternalEvent::Native(native) => {
-                                let label = serde_json::to_value(native)
-                                    .ok()
-                                    .and_then(|v| v["state"].as_str().map(str::to_owned))
-                                    .unwrap_or_default();
-                                match label.as_str() {
-                                    "playing" => {
-                                        this.current = Some(SpeechStatus {
-                                            slot_id: slot_id.clone(),
-                                            state: SpeechPlaybackState::Playing,
-                                        });
-                                    }
-                                    "sent" => {
-                                        this.current = Some(SpeechStatus {
-                                            slot_id: slot_id.clone(),
-                                            state: SpeechPlaybackState::Sent,
-                                        });
-                                    }
-                                    _ => {}
-                                }
+                            InternalEvent::Native(PlaybackEvent::Playing) => {
+                                this.current = Some(SpeechStatus {
+                                    slot_id: slot_id.clone(),
+                                    state: SpeechPlaybackState::Playing,
+                                });
                                 cx.emit(SpeechEvent::Updated);
                                 cx.notify();
                                 true
@@ -798,7 +771,7 @@ impl SpeechController {
                             InternalEvent::Done => {
                                 if !matches!(
                                     this.current.as_ref().map(|s| &s.state),
-                                    Some(SpeechPlaybackState::Sent | SpeechPlaybackState::Error(_))
+                                    Some(SpeechPlaybackState::Error(_))
                                 ) {
                                     this.current = None;
                                 }
@@ -902,6 +875,17 @@ fn os_voice_never_falls_back_to_a_different_language() {
 
 #[allow(dead_code)]
 fn _entity_check(_: &Entity<SpeechController>) {}
+
+#[test]
+fn retired_connections_round_trip_without_becoming_playable() {
+    let data = json!({
+        "id": "legacy", "name": "Custom", "kind": "voicepeak",
+        "executable": "legacy.exe"
+    });
+    let connection = SavedTtsConnection::from_json(&data).unwrap();
+    assert_eq!(connection.to_json(), data);
+    assert!(connection.into_connection().is_none());
+}
 
 #[test]
 fn gemini_route_survives_rename_and_manual_connections_never_inherit_keys() {

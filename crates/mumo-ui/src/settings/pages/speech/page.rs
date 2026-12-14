@@ -123,25 +123,17 @@ impl SettingsView {
         let (preset_items, voice_lists) = {
             let ctrl_ref = speech_ctrl.read(cx);
             let mut preset_items = Vec::new();
-            for group_id in ["api", "windows"] {
-                let start = preset_items.len();
-                let group_label = if group_id == "api" {
-                    ui_text!("settings.speech.speech_page.api_connection")
-                } else {
-                    ui_text!("settings.speech.speech_page.windows_app_voice")
-                };
-                for engine in ctrl_ref.engines().iter().filter(|e| e.group == group_id) {
-                    for preset in &engine.presets {
-                        if preset_added(preset, &connections) {
-                            continue;
-                        }
-                        preset_items.push(
-                            PopoverItem::new(&preset.name, &preset.name).with_group(group_label),
-                        );
+            let group_label = ui_text!("settings.speech.speech_page.api_connection");
+            for engine in ctrl_ref.engines() {
+                for preset in &engine.presets {
+                    if preset_added(preset, &connections) {
+                        continue;
                     }
+                    preset_items
+                        .push(PopoverItem::new(&preset.name, &preset.name).with_group(group_label));
                 }
-                preset_items[start..].sort_by_cached_key(|item| item.label.to_lowercase());
             }
+            preset_items.sort_by_cached_key(|item| item.label.to_lowercase());
             let mut voice_lists = Vec::with_capacity(lang_codes.len());
             for code in &lang_codes {
                 let mut voice_items = Vec::new();
@@ -404,7 +396,7 @@ impl SettingsView {
             let engine_controls = active_meta.is_some_and(|m| !m.needs_voice_selection());
 
             let slot_id = format!("test-{code}");
-            let status = ctrl_read.status(&slot_id);
+
             let busy = preview == Some(code);
 
             let effective_os_voices: &[Voice] = match &st.os_voices {
@@ -752,15 +744,6 @@ impl SettingsView {
             {
                 controls_col = controls_col.child(input_shell(&p, Input::new(sample_input)));
             }
-            if let Some(SpeechPlaybackState::Sent) = status {
-                controls_col = controls_col.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(rgb(p.muted_foreground.rgb()))
-                        .child(ui_text!("settings.speech.speech_page.app_send_done")),
-                );
-            }
-
             let left_col = div()
                 .flex()
                 .items_center()

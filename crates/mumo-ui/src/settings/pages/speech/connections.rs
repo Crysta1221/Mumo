@@ -83,11 +83,8 @@ impl SettingsView {
             .speech
             .as_ref()
             .and_then(|s| s.read(cx).engine_meta(&conn.kind).cloned());
-        let needs_exec = meta.as_ref().is_some_and(|m| m.executable);
         let has_auth = meta.as_ref().is_some_and(|m| m.api_key_required.is_some());
-        let kind_str = conn.kind.clone();
         let conn_id = conn.id.clone();
-        let executable = conn.executable.clone().unwrap_or_default();
 
         self.speech_state.as_mut().expect("speech state").editor = Some(SpeechConnectionEditor {
             initial: conn,
@@ -96,41 +93,12 @@ impl SettingsView {
             url_input,
             model_input,
             key_input,
-            executable,
-            detected_path: None,
-            detect_done: !needs_exec,
             key_saved: false,
             forget_key: false,
             confirm_delete: false,
             saving: false,
             scroll: ScrollHandle::new(),
         });
-
-        if needs_exec
-            && let Ok(parsed_kind) = serde_json::from_value::<tts::Engine>(Value::String(kind_str))
-        {
-            let task = self
-                .runtime
-                .spawn(async move { tts_detect_executable(parsed_kind).await });
-            cx.spawn(async move |weak, cx| {
-                let detected = task
-                    .await
-                    .ok()
-                    .and_then(|res| res.ok())
-                    .flatten()
-                    .map(|p| p.to_string_lossy().into_owned());
-                let _ = weak.update(cx, |this, cx| {
-                    if let Some(st) = &mut this.speech_state
-                        && let Some(editor) = &mut st.editor
-                    {
-                        editor.detected_path = detected;
-                        editor.detect_done = true;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        }
 
         if existing && has_auth {
             let task = self.runtime.spawn_blocking(move || tts_has_key(conn_id));
@@ -148,65 +116,6 @@ impl SettingsView {
             .detach();
         }
         cx.notify();
-    }
-
-    pub(in crate::settings) fn pick_speech_executable(&mut self, cx: &mut Context<Self>) {
-        let Some(st) = &self.speech_state else {
-            return;
-        };
-        let Some(editor) = &st.editor else {
-            return;
-        };
-        if editor.saving {
-            return;
-        }
-        let kind_str = editor.initial.kind.clone();
-        let Ok(kind) = serde_json::from_value::<tts::Engine>(Value::String(kind_str)) else {
-            return;
-        };
-        if let Some(st) = &mut self.speech_state
-            && let Some(ed) = &mut st.editor
-        {
-            ed.saving = true;
-            ed.set_inputs_disabled(true, cx);
-        }
-        cx.notify();
-        let task = self.runtime.spawn_blocking(move || {
-            let file = rfd::FileDialog::new()
-                .add_filter(
-                    ui_text!("settings.speech.pick_speech_executable.file"),
-                    &["exe"],
-                )
-                .pick_file()?;
-            Some(tts_validate_executable(kind, file).map(|p| p.to_string_lossy().into_owned()))
-        });
-        cx.spawn(async move |weak, cx| {
-            let outcome = task.await.ok().flatten();
-            let _ = weak.update(cx, |this, cx| {
-                if let Some(st) = &mut this.speech_state
-                    && let Some(editor) = &mut st.editor
-                {
-                    editor.saving = false;
-                    editor.set_inputs_disabled(false, cx);
-                    if let Some(outcome) = outcome {
-                        match outcome {
-                            Ok(path) => {
-                                let same_as_detected =
-                                    editor.detected_path.as_deref().is_some_and(|d| d == path);
-                                editor.executable = if same_as_detected {
-                                    String::new()
-                                } else {
-                                    path
-                                };
-                            }
-                            Err(err) => this.error(err, cx),
-                        }
-                    }
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     pub(in crate::settings) fn save_speech_editor(
@@ -236,8 +145,6 @@ impl SettingsView {
             clean_key,
             key_saved,
             forget_key,
-            executable,
-            detected,
         ) = {
             let Some(st) = &self.speech_state else { return };
             let Some(ed) = &st.editor else { return };
@@ -257,8 +164,6 @@ impl SettingsView {
                 ed.key_input.read(cx).value().trim().to_owned(),
                 ed.key_saved,
                 ed.forget_key,
-                ed.executable.trim().to_owned(),
-                ed.detected_path.clone(),
             )
         };
 
@@ -287,7 +192,6 @@ impl SettingsView {
             && !validate_url(&clean_url, address)
         {
             let msg = match address {
-                "tcp" => ui_text!("settings.speech.save_speech_editor.input_required"),
                 "local-http" => ui_text!("settings.speech.save_speech_editor.http_input_required"),
                 _ => ui_text!("settings.speech.save_speech_editor.http_url_input_required"),
             };
@@ -317,17 +221,6 @@ impl SettingsView {
             );
             return;
         }
-        if meta.executable && executable.is_empty() && detected.is_none() {
-            set_err(
-                self,
-                ui_text!("settings.speech.save_speech_editor.file_select_required"),
-                None,
-                window,
-                cx,
-            );
-            return;
-        }
-
         let address_changed =
             existing && meta.address.is_some() && initial.url.as_deref().unwrap_or("") != clean_url;
         let has_auth = meta.api_key_required.is_some();
@@ -340,7 +233,7 @@ impl SettingsView {
             kind: initial.kind.clone(),
             url: meta.address.as_ref().map(|_| clean_url),
             model: has_auth.then_some(clean_model),
-            executable: (meta.executable && !executable.is_empty()).then_some(executable),
+            executable: None,
         };
 
         let should_write_key = has_auth && (!clean_key.is_empty() || forget_key || address_changed);
@@ -491,10 +384,8 @@ impl SettingsView {
         let meta = speech_ctrl.read(cx).engine_meta(&ed.initial.kind);
         let hint = meta.and_then(|m| m.hint.as_deref());
         let address_kind = meta.and_then(|m| m.address.as_deref());
-        let uses_exec = meta.is_some_and(|m| m.executable);
         let has_auth = meta.is_some_and(|m| m.api_key_required.is_some());
-        let path_missing = uses_exec && ed.executable.is_empty() && ed.detected_path.is_none();
-        let busy = ed.saving || (uses_exec && !ed.detect_done);
+        let busy = ed.saving;
 
         let mut body: Vec<AnyElement> = vec![
             div()
@@ -520,98 +411,17 @@ impl SettingsView {
             );
         }
 
-        if let Some(addr) = address_kind {
+        if address_kind.is_some() {
             body.push(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(6.))
                     .child(field_label(
-                        if addr == "tcp" {
-                            ui_text!("settings.speech.speech_editor_subpage.label")
-                        } else {
-                            ui_text!("settings.speech.speech_editor_subpage.url")
-                        },
+                        ui_text!("settings.speech.speech_editor_subpage.url"),
                         &p,
                     ))
                     .child(input_shell(&p, Input::new(&ed.url_input)))
-                    .into_any_element(),
-            );
-        }
-
-        if uses_exec {
-            let shown_path = if !ed.executable.is_empty() {
-                ed.executable.clone()
-            } else {
-                ed.detected_path.clone().unwrap_or_default()
-            };
-            let exec_status = if !ed.detect_done {
-                ui_text!("settings.speech.speech_editor_subpage.label_2")
-            } else if shown_path.is_empty() {
-                ui_text!("settings.speech.speech_editor_subpage.file_select_error")
-            } else if ed.executable.is_empty() {
-                ui_text!("settings.speech.speech_editor_subpage.label_3")
-            } else {
-                ui_text!("settings.speech.speech_editor_subpage.select_file")
-            };
-            body.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(field_label(
-                        ui_text!("settings.speech.speech_editor_subpage.file"),
-                        &p,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(rgb(p.input.rgb()))
-                                    .bg(rgb(p.muted.rgb()))
-                                    .px(px(12.))
-                                    .py(px(8.))
-                                    .text_size(px(13.))
-                                    .truncate()
-                                    .child(SharedString::from(if shown_path.is_empty() {
-                                        ui_text!("settings.speech.speech_editor_subpage.settings")
-                                            .to_owned()
-                                    } else {
-                                        shown_path
-                                    })),
-                            )
-                            .child(with_tooltip(
-                                mumo_button(
-                                    "speech-pick-exe",
-                                    ButtonVariant::Outline,
-                                    ButtonSize::Icon,
-                                    &p,
-                                )
-                                .disabled(busy)
-                                .child(icon(I::FolderOpen, 17.))
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.pick_speech_executable(cx);
-                                    },
-                                )),
-                                "speech-pick-exe-tip",
-                                ui_text!("settings.speech.speech_editor_subpage.file_select"),
-                                &p,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(p.muted_foreground.rgb()))
-                            .child(exec_status),
-                    )
                     .into_any_element(),
             );
         }
@@ -750,7 +560,7 @@ impl SettingsView {
                     ButtonSize::Default,
                     &p,
                 )
-                .disabled(busy || path_missing)
+                .disabled(busy)
                 .child(if ed.saving {
                     ui_text!("settings.speech.speech_editor_subpage.label_4")
                 } else {

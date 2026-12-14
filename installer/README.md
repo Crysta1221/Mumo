@@ -1,7 +1,7 @@
 # Mumo Setup for Windows
 
 The x64 Windows installer uses WixSharp, WiX 4 Burn and a WPF bootstrapper.
-The compressed MSI contains `mumo.exe` and `tts/mumo-tts-com-x86.exe`.
+The compressed MSI contains `mumo.exe`.
 The setup program runs as the current user and needs a writable local folder.
 It registers Mumo in the user's Start menu and Installed apps. It leaves user
 settings, credentials and history alone.
@@ -15,7 +15,6 @@ Use the x64 MSVC Rust toolchain, a .NET SDK with Windows desktop support and
 WiX 4.0.6. On a clean build machine, run these commands once.
 
 ```powershell
-rustup target add i686-pc-windows-msvc
 dotnet tool install --global wix --version 4.0.6
 wix extension add -g WixToolset.UI.wixext/4.0.6
 wix extension add -g WixToolset.Bal.wixext/4.0.6
@@ -24,7 +23,7 @@ wix extension add -g WixToolset.Netfx.wixext/4.0.6
 
 Run `cargo xtask package` at the repository root. If `cargo dev` has the debug
 xtask executable open, run `cargo run --locked --release -p xtask -- package`.
-Both paths build the app and speech worker, restore the locked NuGet packages,
+Both paths build the app, restore the locked NuGet packages,
 and produce `installer/output/Mumo_<version>_x64-setup.exe` along with its
 SHA-256 checksum file `installer/output/Mumo_<version>_x64-setup.exe.sha256`.
 Only distribute the bundle and checksum file. The MSI in `intermediate` is a

@@ -14,10 +14,7 @@ use gpui_kit::{
 use mumo_core::{
     language::{LANGUAGES, find_language},
     storage::SettingsFile,
-    tts::{
-        self, Connection, Engine, Voice, tts_detect_executable, tts_has_key, tts_list_voices,
-        tts_store_key, tts_validate_executable,
-    },
+    tts::{Connection, Engine, Voice, tts_has_key, tts_list_voices, tts_store_key},
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -29,8 +26,8 @@ use crate::{
         SelectSize, list_popover, mumo_button, mumo_icon_button, mumo_select, with_tooltip,
     },
     speech_controller::{
-        SavedTtsConnection, SavedTtsRoute, SpeechController, SpeechPlaybackState, SpeechPreset,
-        load_connections, load_extra_languages, load_os_voices, load_routes,
+        SavedTtsConnection, SavedTtsRoute, SpeechController, SpeechPreset, load_connections,
+        load_extra_languages, load_os_voices, load_routes,
     },
 };
 
@@ -97,22 +94,15 @@ fn validate_url(raw: &str, address_kind: &str) -> bool {
 struct ParsedAddr {
     scheme: String,
     host: String,
-    has_port: bool,
-    empty_path: bool,
-    has_auth_or_query: bool,
 }
 
 impl ParsedAddr {
     fn validate(&self, address_kind: &str) -> bool {
-        if self.has_auth_or_query {
-            return false;
-        }
         let is_local = matches!(
             self.host.as_str(),
             "127.0.0.1" | "localhost" | "::1" | "[::1]"
         );
         match address_kind {
-            "tcp" => self.scheme == "tcp" && is_local && self.has_port && self.empty_path,
             "local-http" => self.scheme == "http" && is_local,
             _ => self.scheme == "https" || (self.scheme == "http" && is_local),
         }
@@ -127,26 +117,30 @@ fn tts_parse_url(raw: &str) -> Result<ParsedAddr, ()> {
     }
     let authority_end = rest.find('/').unwrap_or(rest.len());
     let authority = &rest[..authority_end];
-    let path = &rest[authority_end..];
+
     if authority.contains('@') || authority.is_empty() {
         return Err(());
     }
-    let (host, has_port) = if authority.starts_with('[') {
+    let host = if authority.starts_with('[') {
         let close = authority.find(']').ok_or(())?;
         let host = &authority[..=close];
         let after = &authority[close + 1..];
-        let has_port = after
-            .strip_prefix(':')
-            .is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
-        (host.to_ascii_lowercase(), has_port)
+        if !after.is_empty()
+            && !after
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        {
+            return Err(());
+        }
+        host.to_ascii_lowercase()
     } else if let Some((h, p)) = authority.rsplit_once(':') {
         let has_port = !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
         if !has_port {
             return Err(());
         }
-        (h.to_ascii_lowercase(), true)
+        h.to_ascii_lowercase()
     } else {
-        (authority.to_ascii_lowercase(), false)
+        authority.to_ascii_lowercase()
     };
     if host.is_empty() {
         return Err(());
@@ -154,9 +148,6 @@ fn tts_parse_url(raw: &str) -> Result<ParsedAddr, ()> {
     Ok(ParsedAddr {
         scheme: scheme.to_ascii_lowercase(),
         host,
-        has_port,
-        empty_path: path.is_empty() || path == "/",
-        has_auth_or_query: false,
     })
 }
 
@@ -167,9 +158,6 @@ pub(in crate::settings) struct SpeechConnectionEditor {
     pub(in crate::settings) url_input: Entity<InputState>,
     pub(in crate::settings) model_input: Entity<InputState>,
     pub(in crate::settings) key_input: Entity<InputState>,
-    pub(in crate::settings) executable: String,
-    pub(in crate::settings) detected_path: Option<String>,
-    pub(in crate::settings) detect_done: bool,
     pub(in crate::settings) key_saved: bool,
     pub(in crate::settings) forget_key: bool,
     pub(in crate::settings) confirm_delete: bool,
@@ -536,7 +524,6 @@ impl SettingsView {
             kind: Engine::System,
             url: None,
             model: None,
-            executable: None,
         };
         let task = self
             .runtime

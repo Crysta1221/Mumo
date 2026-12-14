@@ -37,13 +37,11 @@ whatlang = "0.18"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(windows)'.dependencies]
-mumo-tts-com = { path = "../mumo-tts-com" }
 rodio = { version = "0.23", default-features = false, features = ["playback", "hound"] }
 rten = "0.28"
 rten-tensor = "0.28"
 windows-numerics = "0.3"
 windows = { workspace = true, features = [
-    "Foundation_Collections",
     "Media_Core",
     "Media_SpeechSynthesis",
     "Storage_Streams",
@@ -53,21 +51,17 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
-    "Win32_Media_Speech",
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_System_Com",
-    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_System_WinRT",
     "Win32_UI_Accessibility",
-    "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

@@ -4345,7 +4345,6 @@ dependencies = [
  "keyring",
  "krilla",
  "lopdf",
- "mumo-tts-com",
  "open",
  "percent-encoding",
  "pulldown-cmark",
@@ -4371,15 +4370,6 @@ dependencies = [
  "windows 0.62.2",
  "windows-numerics 0.3.1",
  "zip",
-]
-
-[[package]]
-name = "mumo-tts-com"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "windows 0.62.2",
 ]
 
 [[package]]

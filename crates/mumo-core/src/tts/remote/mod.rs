@@ -1,8 +1,5 @@
-mod bouyomi;
 mod gemini;
 mod http;
-
-pub(super) use bouyomi::send_bouyomi;
 
 #[cfg(any(windows, test))]
 use reqwest::Url;
@@ -11,18 +8,17 @@ use serde_json::Value;
 #[cfg(any(windows, test))]
 use serde_json::json;
 
-use crate::tts::engine::Engine;
 #[cfg(any(windows, test))]
 use crate::tts::Request;
+use crate::tts::engine::Engine;
 use crate::tts::{Connection, Voice};
 
-use bouyomi::{bouyomi_address, connect_bouyomi};
 use gemini::GEMINI_VOICES;
 #[cfg(any(windows, test))]
 use gemini::{GEMINI_ENDPOINT, gemini_audio, gemini_request};
-use http::{JSON_LIMIT, LIST_TIMEOUT, bearer, client, endpoint, response_json};
 #[cfg(any(windows, test))]
 use http::{AUDIO_LIMIT, SYNTH_TIMEOUT, bounded, checked};
+use http::{JSON_LIMIT, LIST_TIMEOUT, bearer, client, endpoint, response_json};
 
 #[derive(Deserialize)]
 struct VoxSpeaker {
@@ -109,11 +105,6 @@ pub(super) async fn list_voices(
 ) -> Result<Vec<Voice>, String> {
     match connection.kind {
         Engine::Gemini => Ok(gemini_voices()),
-        Engine::Bouyomi => {
-            let address = bouyomi_address(connection)?;
-            let _ = connect_bouyomi(&address).await?;
-            Ok(Vec::new())
-        }
         Engine::Voicevox | Engine::Coeiroink => {
             let coeiroink = connection.kind == Engine::Coeiroink;
             let parts: &[&str] = if coeiroink {
@@ -211,7 +202,6 @@ pub(super) async fn synthesize(
 
 #[cfg(test)]
 mod tests {
-    use super::bouyomi::bouyomi_packet;
     use super::*;
     use crate::test_http::{Response, serve};
 
@@ -222,7 +212,6 @@ mod tests {
             kind,
             url: url.map(str::to_owned),
             model: None,
-            executable: None,
         }
     }
 
@@ -386,21 +375,5 @@ mod tests {
         ]});
         assert_eq!(gemini_audio(&payload).unwrap(), b"b");
         assert!(gemini_audio(&json!({"steps": []})).is_err());
-    }
-
-    #[test]
-    fn bouyomi_packet_uses_little_endian_byte_length() {
-        let text = "こんにちは";
-        let packet = bouyomi_packet(text, 1.2);
-        assert_eq!(&packet[..11], &[1, 0, 120, 0, 255, 255, 255, 255, 0, 0, 0]);
-        assert_eq!(&packet[11..15], &(text.len() as u32).to_le_bytes());
-        assert_eq!(&packet[15..], text.as_bytes());
-        assert!(
-            bouyomi_address(&connection(
-                Engine::Bouyomi,
-                Some("tcp://example.test:50001")
-            ))
-            .is_err()
-        );
     }
 }

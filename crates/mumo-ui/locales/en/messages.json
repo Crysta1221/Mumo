@@ -20,7 +20,6 @@
   "quiz_ready": "Quiz ready",
   "render.page": "{completed} / {total} pages",
   "reply_message.label": "Exercise",
-  "speak_button.send_done": "Sent to Bouyomi-chan",
   "thinking": "Thinking",
   "translation_failed": "Translation failed",
   "user_message.label": "Learn · {kind}",

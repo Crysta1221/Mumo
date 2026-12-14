@@ -53,17 +53,12 @@ internal static class Program
                 WorkingDirectory = "INSTALLDIR"
             });
 
-        var worker = Path.Combine(Path.GetDirectoryName(options.AppExecutable)!, "tts", "mumo-tts-com-x86.exe");
-        if (!System.IO.File.Exists(worker))
-            throw new FileNotFoundException("Missing the x86 speech worker.", worker);
-
         var product = new Project("Mumo",
             // Setup checks the running app itself. Never ask Restart Manager
             // to close applications or restart them during an unattended update.
             new Property("MSIRESTARTMANAGERCONTROL", "Disable"),
             new Dir(new Id("INSTALLDIR"), @"%LocalAppDataFolder%\Programs\Mumo",
-                appFile,
-                new Dir("tts", new WixSharp.File(new Id("SpeechWorker"), worker))))
+                appFile))
         {
             GUID = ProductGuid,
             // A major-upgrade MSI needs a new ProductCode for every build,
@@ -179,10 +174,9 @@ internal static class Program
         {
             var key = file.Parent!.Element(ns + "RegistryKey")!;
             var value = key.Element(ns + "RegistryValue")!;
-            var main = (string?)file.Attribute("Id") == "MumoExecutable";
             key.SetAttributeValue("Key", InstallFolderResolver.Key);
-            value.SetAttributeValue("Name", main ? "InstallFolder" : "SpeechWorker");
-            value.SetAttributeValue("Value", main ? "[INSTALLDIR]" : "[#SpeechWorker]");
+            value.SetAttributeValue("Name", "InstallFolder");
+            value.SetAttributeValue("Value", "[INSTALLDIR]");
         }
     }
 

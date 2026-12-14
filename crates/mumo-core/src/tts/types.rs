@@ -10,8 +10,6 @@ pub struct Connection {
     pub kind: Engine,
     pub url: Option<String>,
     pub model: Option<String>,
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub executable: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -38,7 +36,6 @@ pub struct Voice {
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum PlaybackEvent {
     Playing,
-    Sent,
 }
 
 pub fn voice_language_rank(requested: &str, candidate: &str) -> Option<u8> {
