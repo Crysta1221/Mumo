@@ -151,10 +151,7 @@ impl Workspace {
                 self.show_chat_error(ui_text!("workspace.attachment.blocked.learn_mode"), cx);
             }
             AttachmentBlockReason::UnsupportedImage => {
-                self.show_chat_error(
-                    ui_text!("workspace.attachment.blocked.unsupported_image"),
-                    cx,
-                );
+                self.show_error(ui_text!("workspace.attachment.blocked.unsupported_image"), cx);
             }
             AttachmentBlockReason::UnsupportedPdf => {
                 self.show_chat_error(ui_text!("workspace.attachment.blocked.unsupported_pdf"), cx);
