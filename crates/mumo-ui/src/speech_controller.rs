@@ -388,6 +388,8 @@ impl SpeechController {
 
     pub fn connections(&self, settings: &SettingsFile) -> Vec<SavedTtsConnection> {
         let mut connections = load_connections(settings);
+        // Filter only the active view. Saving another connection must preserve legacy entries.
+        connections.retain(|conn| self.engine_meta(&conn.kind).is_some());
         for conn in &mut connections {
             if conn.kind == "gemini" {
                 conn.add_catalog_models();

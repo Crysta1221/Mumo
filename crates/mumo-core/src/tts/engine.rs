@@ -337,9 +337,12 @@ impl Engine {
     }
 }
 
-/// Every engine with what the screens need, in the order the list offers them.
+/// Keep legacy connection IDs readable, but offer only HTTP engines for external speech.
 pub(super) fn all_info() -> Vec<EngineInfo> {
-    ALL.into_iter().map(Engine::info).collect()
+    ALL.into_iter()
+        .filter(|engine| engine.family() == Family::Http)
+        .map(Engine::info)
+        .collect()
 }
 
 #[cfg(test)]
@@ -356,12 +359,19 @@ mod tests {
     }
 
     #[test]
-    fn every_engine_is_listed_once_with_a_preset() {
+    fn only_http_engines_are_offered_with_presets() {
         let infos = all_info();
         let mut kinds: Vec<_> = infos.iter().map(|info| info.kind.as_str()).collect();
         kinds.sort_unstable();
         kinds.dedup();
         assert_eq!(kinds.len(), infos.len());
+        assert_eq!(kinds, ["coeiroink", "gemini", "speech_api", "voicevox"]);
+        assert!(
+            infos
+                .iter()
+                .flat_map(|info| &info.presets)
+                .any(|preset| preset.model == Some("irodori-tts"))
+        );
         assert!(
             infos
                 .iter()
