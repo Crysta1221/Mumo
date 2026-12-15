@@ -102,6 +102,10 @@ fn main() -> anyhow::Result<()> {
                             .detach();
                         }
                         #[cfg(windows)]
+                        if let Err(error) = shell::single_instance::install_wake(handle, cx) {
+                            eprintln!("Could not receive single-instance wake messages: {error:#}");
+                        }
+                        #[cfg(windows)]
                         if let Err(error) = shell::tray::install(handle, view.clone(), cx) {
                             eprintln!("Could not create the system tray icon: {error:#}");
                         }

@@ -3,13 +3,9 @@ use gpui_kit::{AnyWindowHandle, App, Entity, Global, QuitMode};
 use mumo_ui::Workspace;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{
-    IsIconic, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow, WM_NCDESTROY,
-};
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
 
-use super::{hwnd_bridge::hwnd, single_instance};
+use super::hwnd_bridge::{hwnd, show_and_focus};
 
 struct SystemTray {
     _icon: TrayIcon,
@@ -37,16 +33,7 @@ pub(crate) fn install(
         .with_icon(Icon::from_resource(1, Some((16, 16)))?)
         .build()?;
     handle.update(cx, |_, window, cx| {
-        let native = hwnd(window).context("the Mumo window has no HWND")?;
-        let wake = single_instance::wake_message();
-        if wake != 0 {
-            // This only touches the HWND. The wake can arrive while GPUI is inside another update.
-            let installed =
-                unsafe { SetWindowSubclass(native, Some(wake_subclass), 1, wake as usize) };
-            if !installed.as_bool() {
-                anyhow::bail!("could not install the single-instance wake handler");
-            }
-        }
+        hwnd(window).context("the Mumo window has no HWND")?;
         window.on_window_should_close(cx, move |window, cx| {
             if view.read(cx).minimize_to_tray() {
                 if let Some(native) = hwnd(window) {
@@ -96,7 +83,7 @@ pub(crate) fn install(
                 TrayAction::Show => {
                     let _ = handle.update(cx, |_, window, _| {
                         if let Some(native) = hwnd(window) {
-                            show(native);
+                            show_and_focus(native);
                         }
                     });
                 }
@@ -109,36 +96,4 @@ pub(crate) fn install(
     })
     .detach();
     Ok(())
-}
-
-fn show(native: HWND) {
-    unsafe {
-        let command = if IsIconic(native).as_bool() {
-            SW_RESTORE
-        } else {
-            SW_SHOW
-        };
-        let _ = ShowWindow(native, command);
-        let _ = SetForegroundWindow(native);
-    }
-}
-
-unsafe extern "system" fn wake_subclass(
-    native: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    id: usize,
-    wake_message: usize,
-) -> LRESULT {
-    if message as usize == wake_message {
-        show(native);
-        return LRESULT(0);
-    }
-    if message == WM_NCDESTROY {
-        unsafe {
-            let _ = RemoveWindowSubclass(native, Some(wake_subclass), id);
-        }
-    }
-    unsafe { DefSubclassProc(native, message, wparam, lparam) }
 }
