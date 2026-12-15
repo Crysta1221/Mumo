@@ -7,8 +7,7 @@
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Once};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Once};
 
 #[cfg(windows)]
 use rayon::prelude::*;
@@ -17,12 +16,16 @@ use rten::{Model, RunOptions, ThreadPool};
 #[cfg(windows)]
 use rten_tensor::NdTensor;
 
+use super::idle_cache::{IdleCache, MODEL_IDLE_TIMEOUT};
 use super::models::{BaseOcrPaths, base_paths_in, installed_pack_paths_in};
 #[cfg(windows)]
 use super::patch;
 use super::patch::{FontFamily, Glyphs, TextAlign};
 
-const IDLE_UNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+mod paragraphs;
+pub(crate) use paragraphs::paragraphs;
+#[cfg(windows)]
+use paragraphs::reading_order;
 
 #[cfg(windows)]
 const MAX_DET_SIDE: usize = 1600;
@@ -50,7 +53,6 @@ const OTHER_SCORE: f32 = 0.8;
 const PICTURE_TEXT_SCORE: f32 = 0.8;
 #[cfg_attr(not(windows), allow(dead_code))]
 const ROOMY_SCORE: f32 = 0.97;
-const ROW_GAP: i32 = 8;
 const OCR_CANCELLED: &str = "翻訳をキャンセルしました。";
 
 fn check_cancelled(cancel: &tokio::sync::watch::Receiver<bool>) -> Result<(), String> {
@@ -525,8 +527,11 @@ impl OcrEngine {
             .saturating_sub(margin)
             .max(y);
         let bottom = ((ink.y + ink.h + PAD as i32).max(0) as usize + margin).min(y + bh);
-        let (text, score, words) =
-            self.recognize(img, (x, top, bw, bottom.saturating_sub(top)), cancel)?;
+        let RecognizedText {
+            text,
+            confidence: score,
+            words,
+        } = self.recognize(img, (x, top, bw, bottom.saturating_sub(top)), cancel)?;
         if text.trim().is_empty() || ink.picture && score < PICTURE_TEXT_SCORE {
             return Ok(None);
         }
@@ -575,15 +580,15 @@ impl OcrEngine {
         img: &BgraPadded<'_>,
         rect: (usize, usize, usize, usize),
         cancel: &tokio::sync::watch::Receiver<bool>,
-    ) -> Result<(String, f32, Words), String> {
+    ) -> Result<RecognizedText, String> {
         check_cancelled(cancel)?;
         let (x, y, bw, bh) = rect;
         if bw == 0 || bh == 0 {
-            return Ok((String::new(), 0.0, Vec::new()));
+            return Ok(RecognizedText::empty());
         }
-        let (mut text, mut score, mut words) = self.read_with(&self.rec, &self.chars, img, rect)?;
+        let mut primary = self.read_with(&self.rec, &self.chars, img, rect)?;
         let accented = |c: char| ('\u{C0}'..='\u{24F}').contains(&c) && c.is_alphabetic();
-        if score < ROOMY_SCORE && text.chars().any(accented) {
+        if primary.confidence < ROOMY_SCORE && primary.text.chars().any(accented) {
             check_cancelled(cancel)?;
             let room = bh / 6;
             let roomy = (
@@ -592,41 +597,45 @@ impl OcrEngine {
                 bw,
                 (bh + room * 2).min(img.h - y.saturating_sub(room)),
             );
-            let (again, again_score, again_words) =
-                self.read_with(&self.rec, &self.chars, img, roomy)?;
-            if again_score > score {
-                (text, score, words) = (again, again_score, again_words);
+            let again = self.read_with(&self.rec, &self.chars, img, roomy)?;
+            if again.confidence > primary.confidence {
+                primary = again;
             }
         }
-        let too_short = text.chars().count() * bh * 2 < bw;
-        if (score < SURE_SCORE || too_short) && !self.others.is_empty() {
+        let too_short = primary.text.chars().count() * bh * 2 < bw;
+        if (primary.confidence < SURE_SCORE || too_short) && !self.others.is_empty() {
             let first = self.last.load(Ordering::Relaxed);
-            let (mut best, mut best_score) = (None, if too_short { 0.0 } else { score });
+            let (mut best, mut best_score) =
+                (None, if too_short { 0.0 } else { primary.confidence });
             for i in (0..self.others.len()).map(|i| (i + first) % self.others.len()) {
                 check_cancelled(cancel)?;
                 let (script, model, chars) = &self.others[i];
-                let (other, other_score, _) = self.read_with(model, chars, img, rect)?;
-                if other_score > best_score && script.wrote(&other, other_score) {
+                let other = self.read_with(model, chars, img, rect)?;
+                if other.confidence > best_score && script.wrote(&other.text, other.confidence) {
                     let ordered = if script.right_to_left {
-                        logical_order(&other)
+                        logical_order(&other.text)
                     } else {
-                        other
+                        other.text
                     };
-                    (best, best_score) = (Some((i, ordered)), other_score);
-                    if other_score >= SURE_SCORE {
+                    (best, best_score) = (Some((i, ordered)), other.confidence);
+                    if other.confidence >= SURE_SCORE {
                         break;
                     }
                 }
             }
             if let Some((i, other)) = best {
                 self.last.store(i, Ordering::Relaxed);
-                return Ok((other, best_score, Vec::new()));
+                return Ok(RecognizedText {
+                    text: other,
+                    confidence: best_score,
+                    words: Vec::new(),
+                });
             }
         }
-        Ok(if score < TEXT_SCORE {
-            (String::new(), 0.0, Vec::new())
+        Ok(if primary.confidence < TEXT_SCORE {
+            RecognizedText::empty()
         } else {
-            (text, score, words)
+            primary
         })
     }
 
@@ -636,7 +645,7 @@ impl OcrEngine {
         chars: &[String],
         img: &BgraPadded<'_>,
         rect: (usize, usize, usize, usize),
-    ) -> Result<(String, f32, Words), String> {
+    ) -> Result<RecognizedText, String> {
         let (_, _, bw, bh) = rect;
         let width = (bw * REC_HEIGHT).div_ceil(bh).clamp(1, REC_MAX_WIDTH);
         let stride = width.max(REC_MIN_WIDTH);
@@ -655,16 +664,17 @@ impl OcrEngine {
                 chars.len()
             ));
         }
-        let (text, score, words) = ctc_decode(&probs, shape[2], chars);
+        let decoded = ctc_decode(&probs, shape[2], chars);
         let to_box = stride as f32 / width as f32;
-        Ok((
-            text,
-            score,
-            words
+        Ok(RecognizedText {
+            text: decoded.text,
+            confidence: decoded.confidence,
+            words: decoded
+                .words
                 .into_iter()
                 .map(|(a, b, n)| (a * to_box, b * to_box, n))
                 .collect(),
-        ))
+        })
     }
 }
 
@@ -702,96 +712,6 @@ impl OcrEngine {
     }
 }
 
-struct IdleSlot<T> {
-    value: Option<Arc<T>>,
-    last_used: Instant,
-    watcher_running: bool,
-}
-
-struct IdleCache<T: Send + Sync + 'static> {
-    slot: Arc<Mutex<IdleSlot<T>>>,
-    idle_timeout: Duration,
-}
-
-impl<T: Send + Sync + 'static> IdleCache<T> {
-    fn new(idle_timeout: Duration) -> Self {
-        Self {
-            slot: Arc::new(Mutex::new(IdleSlot {
-                value: None,
-                last_used: Instant::now(),
-                watcher_running: false,
-            })),
-            idle_timeout,
-        }
-    }
-
-    #[cfg(test)]
-    fn is_loaded(&self) -> bool {
-        self.slot.lock().expect("ocr runtime lock").value.is_some()
-    }
-
-    fn unload(&self) {
-        self.slot.lock().expect("ocr runtime lock").value = None;
-    }
-
-    fn get_or_load(
-        &self,
-        matches: impl Fn(&T) -> bool,
-        load: impl FnOnce() -> Result<T, String>,
-    ) -> Result<Arc<T>, String> {
-        let mut guard = self.slot.lock().expect("ocr runtime lock");
-        if let Some(existing) = guard.value.as_ref().filter(|v| matches(v)).cloned() {
-            guard.last_used = Instant::now();
-            self.ensure_watcher(&mut guard);
-            return Ok(existing);
-        }
-        let loaded = Arc::new(load()?);
-        guard.value = Some(loaded.clone());
-        guard.last_used = Instant::now();
-        self.ensure_watcher(&mut guard);
-        Ok(loaded)
-    }
-
-    fn touch(&self) {
-        let mut guard = self.slot.lock().expect("ocr runtime lock");
-        if guard.value.is_some() {
-            guard.last_used = Instant::now();
-            self.ensure_watcher(&mut guard);
-        }
-    }
-
-    fn ensure_watcher(&self, guard: &mut IdleSlot<T>) {
-        if guard.watcher_running {
-            return;
-        }
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        guard.watcher_running = true;
-        let slot = self.slot.clone();
-        let idle_timeout = self.idle_timeout;
-        handle.spawn(async move {
-            loop {
-                let wait = {
-                    let mut guard = slot.lock().expect("ocr runtime lock");
-                    if guard.value.is_none() {
-                        guard.watcher_running = false;
-                        return;
-                    }
-                    let elapsed = guard.last_used.elapsed();
-                    if elapsed >= idle_timeout {
-                        guard.value = None;
-                        guard.watcher_running = false;
-                        return;
-                    }
-                    idle_timeout - elapsed
-                };
-                tokio::time::sleep(wait).await;
-            }
-        });
-    }
-}
-
 /// Lazy-loading OCR runtime with 60-second idle auto-unload and explicit unload support.
 pub(crate) struct OcrRuntime {
     cache: IdleCache<OcrEngine>,
@@ -799,32 +719,15 @@ pub(crate) struct OcrRuntime {
 
 impl Default for OcrRuntime {
     fn default() -> Self {
-        Self::with_idle_timeout(IDLE_UNLOAD_TIMEOUT)
+        Self {
+            cache: IdleCache::new(MODEL_IDLE_TIMEOUT),
+        }
     }
 }
 
 impl OcrRuntime {
-    pub(crate) fn with_idle_timeout(idle_timeout: Duration) -> Self {
-        Self {
-            cache: IdleCache::new(idle_timeout),
-        }
-    }
-
-    #[allow(dead_code)]
     pub(crate) fn is_loaded(&self) -> bool {
-        #[cfg(test)]
-        {
-            self.cache.is_loaded()
-        }
-        #[cfg(not(test))]
-        {
-            self.cache
-                .slot
-                .lock()
-                .expect("ocr runtime lock")
-                .value
-                .is_some()
-        }
+        self.cache.is_loaded()
     }
 
     /// Immediately drops loaded ONNX models to reclaim memory (e.g. before removing model files
@@ -834,9 +737,7 @@ impl OcrRuntime {
     }
 
     pub(crate) fn warm_in(&self, root: &Path) {
-        if self.load_engine(root, None).is_ok() {
-            self.cache.touch();
-        }
+        let _ = self.load_engine(root, None);
     }
 
     fn load_engine(
@@ -881,7 +782,7 @@ impl OcrRuntime {
         let engine = self.load_engine(ocr_root, Some(cancel))?;
         check_cancelled(cancel)?;
         let lines = engine.read(bgra, w, h, cancel)?;
-        self.cache.touch();
+        self.cache.touch(&engine);
         Ok(lines)
     }
 }
@@ -971,7 +872,26 @@ pub(crate) fn logical_order(text: &str) -> String {
 type Words = Vec<(f32, f32, usize)>;
 
 #[cfg(any(windows, test))]
-fn ctc_decode(probs: &[f32], classes: usize, chars: &[impl AsRef<str>]) -> (String, f32, Words) {
+struct RecognizedText {
+    text: String,
+    confidence: f32,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    words: Words,
+}
+
+#[cfg(any(windows, test))]
+impl RecognizedText {
+    fn empty() -> Self {
+        Self {
+            text: String::new(),
+            confidence: 0.0,
+            words: Vec::new(),
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn ctc_decode(probs: &[f32], classes: usize, chars: &[impl AsRef<str>]) -> RecognizedText {
     let (mut text, mut sum, mut n, mut prev) = (String::new(), 0f32, 0f32, 0);
     let steps = (probs.len() / classes.max(1)).max(1) as f32;
     let (mut words, mut word): (Words, Option<(f32, f32, usize)>) = (Vec::new(), None);
@@ -996,9 +916,13 @@ fn ctc_decode(probs: &[f32], classes: usize, chars: &[impl AsRef<str>]) -> (Stri
     }
     words.extend(word);
     if n == 0.0 {
-        (String::new(), 0.0, Vec::new())
+        RecognizedText::empty()
     } else {
-        (text.trim().to_string(), sum / n, words)
+        RecognizedText {
+            text: text.trim().to_string(),
+            confidence: sum / n,
+            words,
+        }
     }
 }
 
@@ -1041,348 +965,11 @@ fn without_icon(text: String, icon: bool) -> String {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-fn reading_order(lines: &mut [Line]) {
-    lines.sort_by_key(|l| (l.glyphs.y, l.glyphs.x));
-    for i in 1..lines.len() {
-        let mut j = i;
-        while j > 0
-            && same_row(&lines[j - 1].glyphs, &lines[j].glyphs)
-            && lines[j].glyphs.x < lines[j - 1].glyphs.x
-        {
-            lines.swap(j - 1, j);
-            j -= 1;
-        }
-    }
-}
-
-fn same_row(a: &Glyphs, b: &Glyphs) -> bool {
-    let overlap = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
-    overlap * 2 > a.h.min(b.h)
-}
-
-fn font_size(ink_h: i32, text: &str) -> f32 {
-    let effective_h = if ink_h >= 12 {
-        ink_h as f32 - 1.0
-    } else {
-        ink_h as f32
-    };
-    let has_cjk = text.chars().any(is_cjk);
-    let has_latin = text
-        .chars()
-        .any(|c| c.is_ascii_alphabetic() || c.is_ascii_digit());
-    if has_cjk && !has_latin {
-        let has_kanji_or_punct = text
-            .chars()
-            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || "（）「」『』【】".contains(c));
-        let ratio = if has_kanji_or_punct { 0.88 } else { 0.82 };
-        return (effective_h / ratio).clamp(8.0, 200.0);
-    }
-    let has = |set: &str| text.chars().any(|c| set.contains(c));
-    let tall = has("bdfhiklt!?'\"()/")
-        || text
-            .chars()
-            .any(|c| c.is_uppercase() || c.is_ascii_digit() || !c.is_ascii());
-    let deep = if has("gjpqyQ()/")
-        || (text.chars().any(|c| ('\u{C0}'..='\u{24F}').contains(&c)) && has("çÇğĞşŞţŢýÿ"))
-    {
-        0.21
-    } else if has(",;") {
-        0.12
-    } else {
-        0.0
-    };
-    let cap = if has_cjk {
-        0.86
-    } else if tall {
-        0.72
-    } else {
-        0.52
-    };
-    (effective_h / (cap + deep)).clamp(8.0, 200.0)
-}
-
-fn infer_align(edges: &[(i32, i32)], line_h: i32) -> TextAlign {
-    if edges.len() < 2 {
-        return TextAlign::Left;
-    }
-    let spread = |vals: Vec<i32>| -> i32 {
-        vals.iter().copied().max().unwrap_or(0) - vals.iter().copied().min().unwrap_or(0)
-    };
-    let left_spread = spread(edges.iter().map(|&(l, _)| l).collect());
-    let center_spread = spread(edges.iter().map(|&(l, r)| (l + r) / 2).collect());
-    let right_spread = spread(edges.iter().map(|&(_, r)| r).collect());
-    let tol = (line_h / 2).max(3);
-    if center_spread <= tol && center_spread * 2 < left_spread {
-        TextAlign::Center
-    } else if right_spread <= tol && right_spread * 2 < left_spread {
-        TextAlign::Right
-    } else {
-        TextAlign::Left
-    }
-}
-
-/// Groups wrapped OCR lines into paragraphs and unifies font size, weight, family, slant,
-/// and horizontal alignment across row/column labels.
-pub(crate) fn paragraphs(lines: &[Line]) -> Vec<Block> {
-    const COLUMNS: usize = 8;
-    struct BlockAcc<'a> {
-        last: &'a Line,
-        em_sum: f32,
-        weights: Vec<u16>,
-        italic_count: usize,
-        serif_count: usize,
-        mono_count: usize,
-        edges: Vec<(i32, i32)>,
-        avg_line_h: i32,
-    }
-    let mut out: Vec<Block> = Vec::new();
-    let mut ends: Vec<BlockAcc<'_>> = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let (g, em) = (&line.glyphs, font_size(line.glyphs.letters, &line.text));
-        let around = |a: &Line| {
-            let (a, near) = (
-                &a.glyphs,
-                &lines[i.saturating_sub(3)..(i + 3).min(lines.len())],
-            );
-            let column = |n: &Glyphs| {
-                (a.x - n.x).abs() <= a.h * 3 || (a.x * 2 + a.w - n.x * 2 - n.w).abs() <= a.h * 2
-            };
-            near.iter()
-                .map(|n| &n.glyphs)
-                .filter(|n| (a.h - n.h).abs() * 3 <= a.h.max(n.h) && column(n))
-                .map(|n| n.x + n.w)
-                .max()
-                .unwrap_or(0)
-        };
-        let found = (out.len().saturating_sub(COLUMNS)..out.len())
-            .rev()
-            .find(|&k| {
-                continues(
-                    ends[k].last,
-                    line,
-                    out[k].glyphs.x + out[k].glyphs.w,
-                    around(ends[k].last),
-                )
-            });
-        match found {
-            Some(k) => {
-                let block = &mut out[k];
-                let hyphen =
-                    block.text.ends_with('-') && line.text.starts_with(|c: char| c.is_lowercase());
-                if hyphen {
-                    block.text.pop();
-                } else if !(block.text.ends_with(is_cjk) && line.text.starts_with(is_cjk)) {
-                    block.text.push(' ');
-                }
-                block.text.push_str(&line.text);
-                let b = &mut block.glyphs;
-                b.picture |= g.picture;
-                let (right, bottom) = ((b.x + b.w).max(g.x + g.w), (b.y + b.h).max(g.y + g.h));
-                (b.x, b.y) = (b.x.min(g.x), b.y.min(g.y));
-                (b.w, b.h) = (right - b.x, bottom - b.y);
-                block.lines += 1;
-                block.line_spacing = Some((g.y - b.y) as f32 / (block.lines - 1) as f32);
-                let acc = &mut ends[k];
-                acc.last = line;
-                acc.em_sum += em;
-                acc.weights.push(g.weight());
-                acc.italic_count += usize::from(g.italic);
-                acc.serif_count += usize::from(g.family == FontFamily::Serif);
-                acc.mono_count += usize::from(g.family == FontFamily::Mono);
-                // A trimmed icon makes this line's horizontal edges unreliable.
-                if !g.icon {
-                    acc.edges.push((g.x, g.x + g.w));
-                }
-                let mut ws = acc.weights.clone();
-                ws.sort_unstable();
-                block.em = acc.em_sum / block.lines as f32;
-                block.weight = ws[ws.len() / 2];
-                block.italic = acc.italic_count * 2 > block.lines as usize;
-                block.family = if acc.mono_count * 2 > block.lines as usize {
-                    FontFamily::Mono
-                } else if acc.serif_count * 2 > block.lines as usize {
-                    FontFamily::Serif
-                } else {
-                    FontFamily::Sans
-                };
-                block.align = infer_align(&acc.edges, acc.avg_line_h.max(g.h));
-            }
-            None => {
-                let weight = g.weight();
-                out.push(Block {
-                    glyphs: *g,
-                    lines: 1,
-                    line_spacing: None,
-                    em,
-                    weight,
-                    family: g.family,
-                    italic: g.italic,
-                    align: TextAlign::Left,
-                    text: line.text.clone(),
-                });
-                ends.push(BlockAcc {
-                    last: line,
-                    em_sum: em,
-                    weights: vec![weight],
-                    italic_count: usize::from(g.italic),
-                    serif_count: usize::from(g.family == FontFamily::Serif),
-                    mono_count: usize::from(g.family == FontFamily::Mono),
-                    edges: (!g.icon).then_some((g.x, g.x + g.w)).into_iter().collect(),
-                    avg_line_h: g.h,
-                });
-            }
-        }
-    }
-    match_rows(&mut out);
-    match_columns(&mut out);
-    out
-}
-
-fn match_rows(blocks: &mut [Block]) {
-    let alike = |a: &Block, b: &Block| {
-        let (ga, gb) = (&a.glyphs, &b.glyphs);
-        let h = ga.h.max(gb.h);
-        let aligned = (ga.y - gb.y).abs() * 4 <= h && (ga.y + ga.h - gb.y - gb.h).abs() * 3 <= h;
-        let gap = (ga.x.max(gb.x) - (ga.x + ga.w).min(gb.x + gb.w)).max(0);
-        let colours = ga.same_style(gb)
-            || (ga.picture && gb.picture)
-            || ((ga.picture || gb.picture) && ga.same_fg(gb));
-        a.lines == 1 && b.lines == 1 && aligned && colours && gap <= h * ROW_GAP
-    };
-    for members in groups(blocks, alike).into_iter().filter(|m| m.len() > 1) {
-        let mut ems: Vec<f32> = members.iter().map(|&i| blocks[i].em).collect();
-        ems.sort_by(f32::total_cmp);
-        let middle = ems[ems.len() / 2];
-        let mut weights: Vec<u16> = members.iter().map(|&i| blocks[i].weight).collect();
-        weights.sort_unstable();
-        let mid_weight = weights[weights.len() / 2];
-        let bolds = members.iter().filter(|&&i| blocks[i].weight >= 700).count() * 2;
-        let all = members.len();
-        for i in members {
-            if blocks[i].em.max(middle) <= blocks[i].em.min(middle) * 2.0 {
-                blocks[i].em = middle;
-                if bolds != all {
-                    blocks[i].weight = mid_weight;
-                }
-            }
-        }
-    }
-}
-
-fn match_columns(blocks: &mut [Block]) {
-    const NEAR_PERCENT: f32 = 0.15;
-    let alike = |a: &Block, b: &Block| {
-        let (ga, gb) = (&a.glyphs, &b.glyphs);
-        let h = ga.h.max(gb.h);
-        let aligned =
-            (ga.x - gb.x).abs() * 2 <= h || (ga.x * 2 + ga.w - gb.x * 2 - gb.w).abs() <= h;
-        let gap = (ga.y.max(gb.y) - (ga.y + ga.h).min(gb.y + gb.h)).max(0);
-        let colours = ga.same_style(gb) || ((ga.picture || gb.picture) && ga.same_fg(gb));
-        a.lines == 1
-            && b.lines == 1
-            && (a.weight >= 700) == (b.weight >= 700)
-            && aligned
-            && colours
-            && gap <= h * ROW_GAP
-    };
-    for members in groups(blocks, alike).into_iter().filter(|m| m.len() > 1) {
-        let edges: Vec<(i32, i32)> = members
-            .iter()
-            .map(|&i| (blocks[i].glyphs.x, blocks[i].glyphs.x + blocks[i].glyphs.w))
-            .collect();
-        let line_h = members
-            .iter()
-            .map(|&i| blocks[i].glyphs.h)
-            .max()
-            .unwrap_or(12);
-        let col_align = infer_align(&edges, line_h);
-        if col_align != TextAlign::Left {
-            for &i in &members {
-                blocks[i].align = col_align;
-            }
-        }
-        if members.len() > 2 {
-            let mut ems: Vec<f32> = members.iter().map(|&i| blocks[i].em).collect();
-            ems.sort_by(f32::total_cmp);
-            let middle = ems[ems.len() / 2];
-            for i in members {
-                if (blocks[i].em - middle).abs() <= middle * NEAR_PERCENT {
-                    blocks[i].em = middle;
-                }
-            }
-        }
-    }
-}
-
-fn groups(blocks: &[Block], alike: impl Fn(&Block, &Block) -> bool) -> Vec<Vec<usize>> {
-    let mut group: Vec<usize> = (0..blocks.len()).collect();
-    for i in 0..blocks.len() {
-        for j in i + 1..blocks.len() {
-            if group[i] != group[j] && alike(&blocks[i], &blocks[j]) {
-                let (keep, gone) = (group[i], group[j]);
-                group
-                    .iter_mut()
-                    .filter(|g| **g == gone)
-                    .for_each(|g| *g = keep);
-            }
-        }
-    }
-    (0..blocks.len())
-        .map(|name| (0..blocks.len()).filter(|&i| group[i] == name).collect())
-        .filter(|m: &Vec<usize>| !m.is_empty())
-        .collect()
-}
-
 pub(super) fn is_cjk(c: char) -> bool {
     matches!(
         c,
         '\u{3000}'..='\u{30FF}' | '\u{4E00}'..='\u{9FFF}' | '\u{FF00}'..='\u{FFEF}'
     )
-}
-
-fn continues(line_a: &Line, line_b: &Line, para_right: i32, around_right: i32) -> bool {
-    let (a, b) = (&line_a.glyphs, &line_b.glyphs);
-    let h = a.h.max(b.h);
-    let gap = b.y - (a.y + a.h);
-    let (em_a, em_b) = (
-        font_size(a.letters, &line_a.text),
-        font_size(b.letters, &line_b.text),
-    );
-    let similar_height = (a.h - b.h).abs() * 3 <= h || (em_a - em_b).abs() * 3.0 <= em_a.max(em_b);
-    let same_column = (a.x + a.w).min(b.x + b.w) > a.x.max(b.x);
-    let lined_up = (a.x - b.x).abs() <= h * 3
-        || (a.x * 2 + a.w - b.x * 2 - b.w).abs() <= h * 2
-        || (a.x + a.w - b.x - b.w).abs() <= h;
-    let alike = a.same_style(b) || ((a.picture || b.picture) && a.same_fg(b));
-    let filled = a.w * 2 >= b.w;
-    if same_row(a, b)
-        || gap * 10 > h * 11
-        || !similar_height
-        || !same_column
-        || !lined_up
-        || !alike
-        || !filled
-    {
-        return false;
-    }
-    let first_word = line_b.text.split(' ').next().unwrap_or("").chars().count() + 1;
-    let word_w = b.w * first_word as i32 / line_b.text.chars().count().max(1) as i32;
-    let wrapped = a.x + a.w + word_w > para_right.max(around_right).max(b.x + b.w);
-    if line_b.text.starts_with(|c: char| c.is_lowercase()) {
-        return wrapped
-            && !line_a
-                .text
-                .trim_end()
-                .ends_with(['.', '!', '?', '。', '！', '？']);
-    }
-    if line_a.text.ends_with(is_cjk) && line_b.text.starts_with(is_cjk) {
-        return a.x + a.w + h > para_right.max(b.x + b.w);
-    }
-    if line_a.text.split(' ').count() < 4 {
-        return false;
-    }
-    wrapped
 }
 
 #[cfg(test)]

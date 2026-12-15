@@ -3,34 +3,45 @@
 //! When `%APPDATA%\Mumo\ocr\inpaint.onnx` (a LaMa / AOT-GAN style model taking
 //! `[1, 3, H, W]` RGB + `[1, 1, H, W]` mask -> `[1, 3, H, W]` RGB) is installed,
 //! Stage 1 renders immediately with fast pixel/pill fallback and Stage 2 upgrades
-//! `Backdrop` in the background. When absent or idle for 60 s, 0 bytes stay resident.
+//! `Backdrop` in the background. The model is released when idle.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::path::Path;
+#[cfg(windows)]
+use std::{path::PathBuf, sync::Arc};
 
 #[cfg(windows)]
 use rten::{Model, RunOptions, ThreadPool};
 #[cfg(windows)]
 use rten_tensor::{AsView, Layout, NdTensor};
 
+#[cfg(windows)]
+use super::idle_cache::{IdleCache, MODEL_IDLE_TIMEOUT};
+#[cfg(windows)]
 use super::patch::{Backdrop, Patch};
 
 pub(crate) const INPAINT_MODEL_FILE: &str = "inpaint.onnx";
-const IDLE_UNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(windows)]
 const MODEL_SIDE: usize = 512;
 
-#[derive(Default)]
 pub(crate) struct InpaintRuntime {
     #[cfg(windows)]
-    loaded: Mutex<Option<LoadedInpaint>>,
+    cache: IdleCache<LoadedInpaint>,
 }
 
 #[cfg(windows)]
 struct LoadedInpaint {
     path: PathBuf,
-    model: Arc<Model>,
-    last_used: Instant,
+    model: Model,
+    pool: Arc<ThreadPool>,
+}
+
+impl Default for InpaintRuntime {
+    fn default() -> Self {
+        Self {
+            #[cfg(windows)]
+            cache: IdleCache::new(MODEL_IDLE_TIMEOUT),
+        }
+    }
 }
 
 impl InpaintRuntime {
@@ -41,46 +52,35 @@ impl InpaintRuntime {
 
     pub(crate) fn unload(&self) {
         #[cfg(windows)]
-        if let Ok(mut guard) = self.loaded.lock() {
-            *guard = None;
-        }
-    }
-
-    pub(crate) fn unload_if_idle(&self) {
-        #[cfg(windows)]
-        if let Ok(mut guard) = self.loaded.lock()
-            && let Some(state) = guard.as_ref()
-            && state.last_used.elapsed() >= IDLE_UNLOAD_TIMEOUT
-        {
-            *guard = None;
-        }
+        self.cache.unload();
     }
 
     #[cfg(windows)]
-    fn load(&self, ocr_dir: &Path) -> Option<Arc<Model>> {
+    pub(crate) fn unload_if_idle(&self) {
+        self.cache.unload_if_idle();
+    }
+
+    #[cfg(windows)]
+    fn load(&self, ocr_dir: &Path) -> Option<Arc<LoadedInpaint>> {
         let path = ocr_dir.join(INPAINT_MODEL_FILE);
-        if !path.is_file() {
-            return None;
-        }
-        {
-            let mut guard = self.loaded.lock().ok()?;
-            if let Some(state) = guard.as_mut()
-                && state.path == path
-            {
-                state.last_used = Instant::now();
-                return Some(state.model.clone());
+        super::models::with_ocr_fs_lock(|| {
+            if !path.is_file() {
+                return None;
             }
-        }
-        let model = super::models::with_ocr_fs_lock(|| Model::load_file(&path).ok())?;
-        let model = Arc::new(model);
-        if let Ok(mut guard) = self.loaded.lock() {
-            *guard = Some(LoadedInpaint {
-                path,
-                model: model.clone(),
-                last_used: Instant::now(),
-            });
-        }
-        Some(model)
+            self.cache
+                .get_or_load(
+                    |cached| cached.path == path,
+                    || {
+                        let model = Model::load_file(&path).map_err(|_| ())?;
+                        Ok::<_, ()>(LoadedInpaint {
+                            path: path.clone(),
+                            model,
+                            pool: Arc::new(ThreadPool::with_num_threads(2)),
+                        })
+                    },
+                )
+                .ok()
+        })
     }
 
     /// Runs ONNX inpainting on a single picture patch and returns an upgraded premultiplied BGRA `Backdrop`.
@@ -97,7 +97,11 @@ impl InpaintRuntime {
         if *cancel.borrow() || patch.w <= 0 || patch.h <= 0 || patch.backdrop.is_none() {
             return None;
         }
-        let model = self.load(ocr_dir)?;
+        let loaded = self.load(ocr_dir)?;
+        if *cancel.borrow() {
+            return None;
+        }
+        let model = &loaded.model;
         let (rx, ry, rw, rh) = padded_crop(patch, frame_w, frame_h);
         if rw <= 0 || rh <= 0 {
             return None;
@@ -111,9 +115,10 @@ impl InpaintRuntime {
         let fg_r = (patch.fg & 0xFF) as i32;
         let fg_g = ((patch.fg >> 8) & 0xFF) as i32;
         let fg_b = ((patch.fg >> 16) & 0xFF) as i32;
-        let src_bounds = patch
-            .source_bounds
-            .unwrap_or([patch.x, patch.y, patch.x + patch.w, patch.y + patch.h]);
+        let src_bounds =
+            patch
+                .source_bounds
+                .unwrap_or([patch.x, patch.y, patch.x + patch.w, patch.y + patch.h]);
 
         for my in 0..MODEL_SIDE {
             let sy = ry + ((my as f32 + 0.5) * rh as f32 / MODEL_SIDE as f32) as i32;
@@ -160,8 +165,7 @@ impl InpaintRuntime {
         let img_tensor = NdTensor::from_data([1, 3, MODEL_SIDE, MODEL_SIDE], rgb);
         let mask_tensor = NdTensor::from_data([1, 1, MODEL_SIDE, MODEL_SIDE], dilated);
 
-        let pool = Arc::new(ThreadPool::with_num_threads(2));
-        let opts = RunOptions::default().with_thread_pool(Some(pool));
+        let opts = RunOptions::default().with_thread_pool(Some(loaded.pool.clone()));
         let outputs = model
             .run(
                 vec![
@@ -172,6 +176,7 @@ impl InpaintRuntime {
                 Some(opts),
             )
             .ok()?;
+        self.cache.touch(&loaded);
         let out: NdTensor<f32, 4> = outputs.into_iter().next()?.try_into().ok()?;
         if out.shape() != [1, 3, MODEL_SIDE, MODEL_SIDE] {
             return None;

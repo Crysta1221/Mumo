@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::byok::ProviderTarget;
-use crate::harness::capture::GlossaryEntryInput;
+use crate::harness::capture::{CaptureBlockRole, GlossaryEntryInput};
 
 use super::patch::Patch;
 
@@ -33,18 +33,6 @@ fn default_source_lang_name() -> String {
 
 fn default_target_lang_name() -> String {
     "日本語".to_string()
-}
-
-/// Language pair update dispatched from the HUD language selector.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SnapshotLanguageSelection {
-    pub source_lang_name: String,
-    pub source_lang: Option<String>,
-    pub source_lang_code: Option<String>,
-    pub target_lang_name: String,
-    pub target_lang: String,
-    pub target_lang_code: String,
 }
 
 /// Configuration payload pushed from the main window whenever Snapshot settings or models change.
@@ -123,24 +111,33 @@ pub(crate) struct WindowAnchor {
     pub dpi: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct TranslationCacheKey {
-    pub model_key: String,
-    pub source_lang: String,
-    pub target_lang: String,
-    pub style_instruction: String,
-    pub glossary_hash: u64,
-    pub source_text: String,
+/// An opaque version of a model connection. Cache keys never retain headers or credentials.
+#[derive(Clone)]
+pub(super) struct VersionedTarget {
+    pub(super) target: ProviderTarget,
+    pub(super) generation: u64,
 }
 
-impl TranslationCacheKey {
-    pub(crate) fn new(
-        target: &ProviderTarget,
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(super) struct TranslationCacheContext {
+    target_generation: u64,
+    source_lang: Option<String>,
+    source_lang_code: Option<String>,
+    target_lang: String,
+    target_lang_code: String,
+    style_instruction: Option<String>,
+    glossary_hash: u64,
+}
+
+impl TranslationCacheContext {
+    pub(super) fn new(
+        target_generation: u64,
         source_lang: Option<&str>,
+        source_lang_code: Option<&str>,
         target_lang: &str,
+        target_lang_code: &str,
         style_instruction: Option<&str>,
         glossary: &[GlossaryEntryInput],
-        source_text: &str,
     ) -> Self {
         let mut hasher = DefaultHasher::new();
         for entry in glossary {
@@ -149,22 +146,42 @@ impl TranslationCacheKey {
             entry.note.hash(&mut hasher);
         }
         Self {
-            model_key: format!(
-                "{}:{}:{}",
-                target.provider_id, target.model, target.translation_only
-            ),
-            source_lang: source_lang.unwrap_or("").trim().to_string(),
-            target_lang: target_lang.trim().to_string(),
-            style_instruction: style_instruction.unwrap_or("").trim().to_string(),
+            target_generation,
+            source_lang: source_lang.map(str::to_owned),
+            source_lang_code: source_lang_code.map(str::to_owned),
+            target_lang: target_lang.to_owned(),
+            target_lang_code: target_lang_code.to_owned(),
+            style_instruction: style_instruction.map(str::to_owned),
             glossary_hash: hasher.finish(),
-            source_text: source_text.to_string(),
+        }
+    }
+
+    pub(super) fn key(
+        self: &Arc<Self>,
+        source_text: &str,
+        role: Option<CaptureBlockRole>,
+        max_chars: Option<usize>,
+    ) -> TranslationCacheKey {
+        TranslationCacheKey {
+            context: self.clone(),
+            source_text: source_text.to_owned(),
+            role,
+            max_chars,
         }
     }
 }
 
-/// Bounded FIFO/LRU-style cache of translated blocks (capped at `MAX_CACHE_ENTRIES`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct TranslationCacheKey {
+    context: Arc<TranslationCacheContext>,
+    source_text: String,
+    role: Option<CaptureBlockRole>,
+    max_chars: Option<usize>,
+}
+
+/// Bounded first-in, first-out cache of translated blocks.
 #[derive(Debug)]
-pub(crate) struct TranslationCache {
+pub(super) struct TranslationCache {
     limit: usize,
     order: VecDeque<TranslationCacheKey>,
     entries: HashMap<TranslationCacheKey, String>,
@@ -185,11 +202,11 @@ impl TranslationCache {
         }
     }
 
-    pub(crate) fn get(&self, key: &TranslationCacheKey) -> Option<&str> {
+    pub(super) fn get(&self, key: &TranslationCacheKey) -> Option<&str> {
         self.entries.get(key).map(String::as_str)
     }
 
-    pub(crate) fn insert(&mut self, key: TranslationCacheKey, value: String) {
+    pub(super) fn insert(&mut self, key: TranslationCacheKey, value: String) {
         if let Some(existing) = self.entries.get_mut(&key) {
             *existing = value;
             return;
@@ -214,8 +231,9 @@ impl TranslationCache {
 pub(crate) struct SnapshotStateInner {
     pub enabled: bool,
     pub inpaint_enabled: bool,
-    pub target: Option<ProviderTarget>,
-    pub targets_by_ref: HashMap<String, ProviderTarget>,
+    pub(super) target: Option<VersionedTarget>,
+    targets_by_ref: HashMap<String, VersionedTarget>,
+    target_generation: u64,
     pub active_model_ref: Option<String>,
     pub available_models: Vec<SnapshotModelOption>,
     pub source_lang_name: String,
@@ -233,14 +251,14 @@ pub(crate) struct SnapshotStateInner {
     pub selecting: bool,
     pub region: Option<Region>,
     pub anchor: Option<WindowAnchor>,
-    pub patches: Vec<Patch>,
+    pub(super) translations: Vec<Option<String>>,
     pub recognized: Option<(Region, Arc<[Patch]>)>,
     pub peeking: bool,
     pub translating: bool,
     pub cancel_tx: Option<watch::Sender<bool>>,
     pub error: Option<SnapshotHudError>,
     pub hud_expanded: bool,
-    pub cache: TranslationCache,
+    pub(super) cache: TranslationCache,
 }
 
 impl Default for SnapshotStateInner {
@@ -250,6 +268,7 @@ impl Default for SnapshotStateInner {
             inpaint_enabled: false,
             target: None,
             targets_by_ref: HashMap::new(),
+            target_generation: 0,
             active_model_ref: None,
             available_models: Vec::new(),
             source_lang_name: default_source_lang_name(),
@@ -266,7 +285,7 @@ impl Default for SnapshotStateInner {
             selecting: false,
             region: None,
             anchor: None,
-            patches: Vec::new(),
+            translations: Vec::new(),
             recognized: None,
             peeking: false,
             translating: false,
@@ -278,7 +297,141 @@ impl Default for SnapshotStateInner {
     }
 }
 
+fn translation_text(entry: &Option<String>) -> Option<&str> {
+    entry
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
 impl SnapshotStateInner {
+    pub(super) fn sync_targets(
+        &mut self,
+        target: Option<ProviderTarget>,
+        active_model_ref: Option<String>,
+        targets_by_ref: HashMap<String, ProviderTarget>,
+    ) -> bool {
+        let mut previous = std::mem::take(&mut self.targets_by_ref);
+        self.targets_by_ref = targets_by_ref
+            .into_iter()
+            .map(|(reference, target)| {
+                let target = previous
+                    .remove(&reference)
+                    .filter(|previous| previous.target == target)
+                    .unwrap_or_else(|| self.version_target(target));
+                (reference, target)
+            })
+            .collect();
+
+        let selected = target.map(|target| {
+            let preferred = active_model_ref
+                .as_ref()
+                .and_then(|reference| self.targets_by_ref.get(reference));
+            if let Some(known) = preferred
+                && known.target == target
+            {
+                return known.clone();
+            }
+            // A standalone target may not be in the picker.
+            if self.active_model_ref == active_model_ref
+                && let Some(old) = &self.target
+                && old.target == target
+            {
+                return old.clone();
+            }
+            self.version_target(target)
+        });
+        let version = |t: &Option<VersionedTarget>| t.as_ref().map(|t| t.generation);
+        let changed = version(&self.target) != version(&selected);
+        self.target = selected;
+        self.active_model_ref = active_model_ref;
+        changed
+    }
+
+    pub(super) fn select_target(&mut self, model_ref: &str) -> Result<bool, String> {
+        let target = self
+            .targets_by_ref
+            .get(model_ref)
+            .ok_or("選択したモデルが見つかりません。")?;
+        if self.active_model_ref.as_deref() == Some(model_ref)
+            && self.target.as_ref().map(|target| target.generation) == Some(target.generation)
+        {
+            return Ok(false);
+        }
+        self.target = Some(target.clone());
+        self.active_model_ref = Some(model_ref.to_owned());
+        Ok(true)
+    }
+
+    fn version_target(&mut self, target: ProviderTarget) -> VersionedTarget {
+        self.target_generation = self.target_generation.wrapping_add(1);
+        VersionedTarget {
+            target,
+            generation: self.target_generation,
+        }
+    }
+
+    pub(super) fn is_translation_current(
+        &self,
+        session_id: u64,
+        cancel: &watch::Receiver<bool>,
+    ) -> bool {
+        self.session_id == session_id && !*cancel.borrow()
+    }
+
+    /// Backdrop upgrades and translations share the recognition order, not screen coordinates.
+    #[cfg(any(windows, test))]
+    pub(super) fn apply_backdrops(
+        &mut self,
+        upgraded: Vec<(usize, Arc<super::patch::Backdrop>)>,
+    ) -> bool {
+        let Some((_, recognized)) = &mut self.recognized else {
+            return false;
+        };
+        let recognized = Arc::make_mut(recognized);
+        let mut visible = false;
+        for (index, backdrop) in upgraded {
+            if let Some(patch) = recognized.get_mut(index) {
+                patch.backdrop = Some(backdrop);
+                visible |= self
+                    .translations
+                    .get(index)
+                    .and_then(translation_text)
+                    .is_some();
+            }
+        }
+        visible
+    }
+
+    pub(super) fn overlay_patches(&self) -> Vec<Patch> {
+        let Some((_, recognized)) = &self.recognized else {
+            return Vec::new();
+        };
+        recognized
+            .iter()
+            .zip(&self.translations)
+            .filter_map(|(patch, translation)| {
+                let text = translation_text(translation)?;
+                let mut patch = patch.clone();
+                patch.text = text.to_owned();
+                Some(patch)
+            })
+            .collect()
+    }
+
+    pub(super) fn has_translation(&self) -> bool {
+        self.translations
+            .iter()
+            .any(|entry| translation_text(entry).is_some())
+    }
+
+    pub(super) fn missing_translations(&self) -> usize {
+        self.translations
+            .iter()
+            .filter(|entry| translation_text(entry).is_none())
+            .count()
+    }
+
     pub(crate) fn cancel_translation(&mut self) {
         if let Some(tx) = self.cancel_tx.take() {
             let _ = tx.send(true);
@@ -287,10 +440,9 @@ impl SnapshotStateInner {
     }
 
     pub(crate) fn translated_text(&self) -> String {
-        self.patches
+        self.translations
             .iter()
-            .map(|p| p.text.trim())
-            .filter(|t| !t.is_empty())
+            .filter_map(translation_text)
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -302,7 +454,7 @@ impl SnapshotStateInner {
             has_region: self.region.is_some(),
             translating: self.translating,
             peeking: self.peeking,
-            has_translation: !self.patches.is_empty() && !translated_text.is_empty(),
+            has_translation: !translated_text.is_empty(),
             translated_text,
             active_model_ref: self.active_model_ref.clone(),
             available_models: self.available_models.clone(),
@@ -320,7 +472,7 @@ impl SnapshotStateInner {
         self.selecting = false;
         self.region = None;
         self.anchor = None;
-        self.patches.clear();
+        self.translations.clear();
         self.recognized = None;
         self.peeking = false;
         self.error = None;

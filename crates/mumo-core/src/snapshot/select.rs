@@ -22,18 +22,18 @@ mod imp {
         DEFAULT_PITCH, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint,
         FW_SEMIBOLD, FillRect, GetDC, GetMonitorInfoW, GetStockObject,
         GetTextExtentPoint32W, HFONT, IntersectRect, InvalidateRect,
-        MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromRect,
+        MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
         OUT_DEFAULT_PRECIS, PAINTSTRUCT, PtInRect, ReleaseDC, ScreenToClient,
         SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, VK_LBUTTON, VK_RBUTTON,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetSystemMetrics,
-        GetWindow, GetWindowLongW, HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, IDC_CROSS,
+        GetWindow, GetWindowLongW, HTTRANSPARENT, IDC_ARROW, IDC_CROSS,
         IsWindowVisible, IsZoomed, KillTimer, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
         RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN,
         SM_YVIRTUALSCREEN, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
@@ -47,6 +47,7 @@ mod imp {
     use windows::core::{PCWSTR, w};
 
     use super::super::state::{Region, WindowAnchor};
+    use super::super::win32::{below_hud, dpi_at_rect as dpi_at_region};
     use super::preview::{Frame, Preview};
 
     const SELECT_CLASS: PCWSTR = w!("MumoSnapshotSelect");
@@ -269,19 +270,6 @@ mod imp {
         }
     }
 
-    fn dpi_at_region(r: &RECT) -> i32 {
-        let center = POINT {
-            x: (r.left + r.right) / 2,
-            y: (r.top + r.bottom) / 2,
-        };
-        let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
-        unsafe {
-            let mon = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
-            let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-        }
-        dpi_x.max(96) as i32
-    }
-
     fn draw_preview(frame: Frame) {
         SELECT.with(|ui| {
             let mut ui = ui.borrow_mut();
@@ -384,15 +372,6 @@ mod imp {
             };
             let _ = SetWindowPos(badge, after, bx, by, badge_w, badge_h, flags);
             let _ = InvalidateRect(Some(badge), None, false);
-        }
-    }
-
-    fn below_hud() -> HWND {
-        let hud = HWND(super::super::hud_hwnd() as *mut c_void);
-        if !hud.is_invalid() && unsafe { IsWindowVisible(hud).as_bool() } {
-            hud
-        } else {
-            HWND_TOPMOST
         }
     }
 

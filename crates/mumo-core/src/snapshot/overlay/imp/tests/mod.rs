@@ -1,7 +1,7 @@
 use super::*;
 use windows::Win32::Graphics::Gdi::{COLOR_HIGHLIGHT, GetSysColor};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SendMessageW,
+    GetSystemMetrics, IsWindowVisible, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SendMessageW,
 };
 
 #[test]

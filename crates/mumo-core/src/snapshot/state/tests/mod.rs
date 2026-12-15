@@ -12,20 +12,103 @@ fn dummy_target(model: &str) -> ProviderTarget {
     .unwrap()
 }
 
+fn cache_context(generation: u64) -> Arc<TranslationCacheContext> {
+    Arc::new(TranslationCacheContext::new(
+        generation,
+        Some("English"),
+        Some("en"),
+        "Japanese",
+        "ja",
+        None,
+        &[],
+    ))
+}
+
 #[test]
 fn translation_cache_evicts_oldest_above_limit() {
     let mut cache = TranslationCache::with_limit(MAX_CACHE_ENTRIES);
-    let target = dummy_target("gpt-5-mini");
+    let context = cache_context(1);
     for i in 0..(MAX_CACHE_ENTRIES + 10) {
-        let key =
-            TranslationCacheKey::new(&target, Some("en"), "ja", None, &[], &format!("line-{i}"));
+        let key = context.key(&format!("line-{i}"), None, None);
         cache.insert(key, format!("訳-{i}"));
     }
     assert_eq!(cache.len(), MAX_CACHE_ENTRIES);
-    let evicted = TranslationCacheKey::new(&target, Some("en"), "ja", None, &[], "line-0");
-    let kept = TranslationCacheKey::new(&target, Some("en"), "ja", None, &[], "line-10");
+    let evicted = context.key("line-0", None, None);
+    let kept = context.key("line-10", None, None);
     assert!(cache.get(&evicted).is_none());
     assert_eq!(cache.get(&kept), Some("訳-10"));
+}
+
+#[test]
+fn changing_an_unselected_connection_does_not_reuse_its_old_translation() {
+    let mut state = SnapshotStateInner::default();
+    let mut a = dummy_target("model-a");
+    let b = dummy_target("model-b");
+    let a_ref = "p1:model-a";
+    let b_ref = "p1:model-b";
+    let targets = |a: &ProviderTarget, b: &ProviderTarget| {
+        HashMap::from([(a_ref.to_owned(), a.clone()), (b_ref.to_owned(), b.clone())])
+    };
+
+    assert!(state.sync_targets(Some(a.clone()), Some(a_ref.into()), targets(&a, &b)));
+    let a_before = state.target.as_ref().unwrap().generation;
+    state.cache.insert(
+        cache_context(a_before).key("Save", None, None),
+        "旧A".into(),
+    );
+    assert!(state.select_target(b_ref).unwrap());
+    let b_before = state.target.as_ref().unwrap().generation;
+    state
+        .cache
+        .insert(cache_context(b_before).key("Save", None, None), "B".into());
+
+    a.base_url = "https://example.invalid/v1".into();
+    assert!(!state.sync_targets(Some(b.clone()), Some(b_ref.into()), targets(&a, &b)));
+    assert_eq!(state.target.as_ref().unwrap().generation, b_before);
+    assert!(state.select_target(a_ref).unwrap());
+    let a_after = state.target.as_ref().unwrap().generation;
+    assert_ne!(a_after, a_before);
+    assert!(
+        state
+            .cache
+            .get(&cache_context(a_after).key("Save", None, None))
+            .is_none()
+    );
+
+    assert!(state.select_target(b_ref).unwrap());
+    let b_after = state.target.as_ref().unwrap().generation;
+    assert_eq!(
+        state
+            .cache
+            .get(&cache_context(b_after).key("Save", None, None)),
+        Some("B")
+    );
+}
+
+#[test]
+fn languages_style_and_glossary_are_all_part_of_the_cache_context() {
+    let term = GlossaryEntryInput {
+        source: "Table".into(),
+        target: "表".into(),
+        note: None,
+    };
+    let make_key = |source_code, target_code, style, terms: &[GlossaryEntryInput]| {
+        Arc::new(TranslationCacheContext::new(
+            1,
+            Some("English"),
+            source_code,
+            "Chinese",
+            target_code,
+            style,
+            terms,
+        ))
+        .key("Table", Some(CaptureBlockRole::Label), Some(10))
+    };
+    let original = make_key(Some("en"), "zh", None, &[]);
+    assert_ne!(original, make_key(None, "zh", None, &[]));
+    assert_ne!(original, make_key(Some("en"), "zh-tw", None, &[]));
+    assert_ne!(original, make_key(Some("en"), "zh", Some("Formal"), &[]));
+    assert_ne!(original, make_key(Some("en"), "zh", None, &[term]));
 }
 
 #[test]

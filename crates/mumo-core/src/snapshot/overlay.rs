@@ -15,17 +15,16 @@ mod imp {
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, BeginPaint, CombineRgn, CreateRectRgn,
-        CreateSolidBrush, DeleteObject, EndPaint, GdiFlush, MONITOR_DEFAULTTONEAREST,
-        MonitorFromRect, PAINTSTRUCT, PtInRect, RGN_DIFF, ScreenToClient, SetWindowRgn, UpdateWindow,
+        CreateSolidBrush, DeleteObject, EndPaint, GdiFlush,
+        PAINTSTRUCT, PtInRect, RGN_DIFF, ScreenToClient, SetWindowRgn, UpdateWindow,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetCapture, GetKeyState, ReleaseCapture, SetCapture, VK_A, VK_C, VK_CONTROL,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST,
-        IDC_IBEAM, IsWindowVisible, LWA_ALPHA, LoadCursorW, RegisterClassExW, SW_HIDE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, HTCLIENT, HTTRANSPARENT,
+        IDC_IBEAM, LWA_ALPHA, LoadCursorW, RegisterClassExW, SW_HIDE,
         SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
         SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowPos, SetWindowTextW,
         ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WM_CANCELMODE,
@@ -38,6 +37,7 @@ mod imp {
     use super::super::patch::{self, Patch};
     use super::super::state::Region;
     use super::super::surface::DibSurface;
+    use super::super::win32::{below_hud, dpi_at_region, wide_z};
     use super::selection::{Selection, TextPosition};
     use super::shaping::DWriteRenderer;
 
@@ -148,17 +148,6 @@ mod imp {
         }
     }
 
-    fn below_hud() -> HWND {
-        let toolbar = HWND(super::super::hud_hwnd() as *mut c_void);
-        unsafe {
-            if !toolbar.is_invalid() && IsWindowVisible(toolbar).as_bool() {
-                toolbar
-            } else {
-                HWND_TOPMOST
-            }
-        }
-    }
-
     /// Places the frame around `frame_region` or hides it while selecting or minimized.
     fn apply_frame() {
         let (raw, region, shown) = OVERLAY.with(|ui| {
@@ -222,10 +211,6 @@ mod imp {
         apply_frame();
     }
 
-    fn wide_z(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
     unsafe fn ensure_window() -> Option<HWND> {
         let existing = OVERLAY.with(|ui| ui.borrow().hwnd);
         if existing != 0 {
@@ -266,21 +251,6 @@ mod imp {
             OVERLAY_HWND.store(raw, Ordering::Relaxed);
             Some(hwnd)
         }
-    }
-
-    fn dpi_at_region(region: Region) -> i32 {
-        let rect = RECT {
-            left: region.x,
-            top: region.y,
-            right: region.x + region.w.max(1),
-            bottom: region.y + region.h.max(1),
-        };
-        let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
-        unsafe {
-            let mon = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
-            let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-        }
-        dpi_x.max(96) as i32
     }
 
     fn patch_rect(patch: &Patch) -> RECT {
