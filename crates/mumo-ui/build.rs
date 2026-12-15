@@ -101,6 +101,21 @@ fn build_ui_text(out: &Path) {
         let mut translated = BTreeMap::new();
         read_catalog(&dir, "", &mut translated);
         let mut merged = base_messages.clone();
+        let mut missing_count = 0usize;
+        for key in base_messages.keys() {
+            if !translated.contains_key(key) {
+                missing_count += 1;
+                if missing_count <= 10 {
+                    println!("cargo:warning=missing UI translation key {key:?} in locale {id:?}");
+                }
+            }
+        }
+        if missing_count > 10 {
+            println!(
+                "cargo:warning=... and {} more missing UI translation keys in locale {id:?}",
+                missing_count - 10
+            );
+        }
         for (key, value) in translated {
             let slot = merged
                 .get_mut(&key)
@@ -139,6 +154,58 @@ fn build_ui_text(out: &Path) {
         generated.push_str("    ],\n");
     }
     generated.push_str("];\n\n");
+
+    generated.push_str("pub const KEYS: &[&str; KEY_COUNT] = &[\n");
+    for key in &keys {
+        writeln!(generated, "    {key:?},").unwrap();
+    }
+    generated.push_str("];\n\n");
+
+    generated.push_str(
+        r#"pub const fn resolve_key(key: &str) -> usize {
+    let key_bytes = key.as_bytes();
+    let mut lo = 0usize;
+    let mut hi = KEYS.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let mid_bytes = KEYS[mid].as_bytes();
+        let min_len = if key_bytes.len() < mid_bytes.len() {
+            key_bytes.len()
+        } else {
+            mid_bytes.len()
+        };
+        let mut i = 0usize;
+        let mut cmp = 0i8;
+        while i < min_len {
+            if key_bytes[i] < mid_bytes[i] {
+                cmp = -1;
+                break;
+            } else if key_bytes[i] > mid_bytes[i] {
+                cmp = 1;
+                break;
+            }
+            i += 1;
+        }
+        if cmp == 0 {
+            if key_bytes.len() < mid_bytes.len() {
+                cmp = -1;
+            } else if key_bytes.len() > mid_bytes.len() {
+                cmp = 1;
+            }
+        }
+        if cmp == 0 {
+            return mid;
+        } else if cmp < 0 {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    panic!("unknown UI translation key")
+}
+
+"#,
+    );
 
     generated.push_str("#[macro_export]\nmacro_rules! ui_key {\n");
     for (index, key) in keys.iter().enumerate() {

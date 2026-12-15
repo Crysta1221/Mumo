@@ -10,18 +10,20 @@ include!(concat!(env!("OUT_DIR"), "/ui_text.rs"));
 
 #[macro_export]
 macro_rules! ui_fmt {
-    ($key:tt, $($name:ident = $val:expr),+ $(,)?) => {
+    ($key:expr, $($name:ident = $val:expr),+ $(,)?) => {{
+        const IDX: usize = $crate::i18n::resolve_key($key);
         $crate::i18n::format_named(
-            ui_text!($key),
+            $crate::i18n::lookup(IDX),
             &[$((stringify!($name), &$val as &dyn ::std::fmt::Display)),+],
         )
-    };
-    ($key:tt, $($val:expr),+ $(,)?) => {
+    }};
+    ($key:expr, $($val:expr),+ $(,)?) => {{
+        const IDX: usize = $crate::i18n::resolve_key($key);
         $crate::i18n::format_positional(
-            ui_text!($key),
+            $crate::i18n::lookup(IDX),
             &[$(&$val as &dyn ::std::fmt::Display),+],
         )
-    };
+    }};
 }
 
 static ACTIVE_LOCALE: AtomicUsize = AtomicUsize::new(DEFAULT_LOCALE_INDEX);
