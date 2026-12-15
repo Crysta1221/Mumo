@@ -18,9 +18,9 @@ use std::{io::Write, path::Path};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    DocumentPage, DocumentReply, PdfDocument,
+    DocumentPage, DocumentReply, DocumentTypography, PdfDocument,
     extract::PageIr,
-    fonts::FontCache,
+    fonts::FontSet,
     layout::fit_bounds,
     redact::{self, Pass, Selection},
     typeset,
@@ -41,7 +41,6 @@ impl PdfDocument {
         ensure!(!cancel.is_cancelled(), "PDFの書き出しを中止しました。");
         progress(0, total);
         let mut output = Document::load_mem(&self.original)?;
-        let mut fonts = FontCache;
         let mut edited = false;
         for ((idx, page), (number, page_id)) in
             reply.pages.iter().enumerate().zip(output.get_pages())
@@ -53,7 +52,6 @@ impl PdfDocument {
                 &self.analysis[idx],
                 page,
                 &reply.target,
-                &mut fonts,
                 cancel,
             )?;
             progress(idx + 1, total);
@@ -86,7 +84,6 @@ pub(super) fn apply_translation(
     ir: &PageIr,
     page: &DocumentPage,
     language: &str,
-    fonts: &mut FontCache,
     cancel: &CancellationToken,
 ) -> Result<bool> {
     if !has_translation(page) {
@@ -98,6 +95,7 @@ pub(super) fn apply_translation(
         .ok_or_else(|| anyhow!("PDFのページサイズが無効です。"))?;
     let mut target = overlay.start_page_with(settings);
     let mut surface = target.surface();
+    let default_style = DocumentTypography::default();
     for (i, block) in page
         .blocks
         .iter()
@@ -135,13 +133,13 @@ pub(super) fn apply_translation(
             }
         }
         ensure!(found, "{number}ページの原文の位置を照合できませんでした。");
-        let fonts = fonts.select(
+        let fonts = FontSet::select(
             &block.translation,
             language,
-            &block.typography.clone().unwrap_or_default(),
+            block.typography.as_ref().unwrap_or(&default_style),
         )?;
-        let placement = typeset::fit(block, fit_bounds(ir, &page.blocks, i), &fonts, language)?;
         let measurer = fonts.measurer();
+        let placement = typeset::fit(block, fit_bounds(ir, &page.blocks, i), &measurer, language)?;
         let r = placement.bounds;
         let mut clip = PathBuilder::new();
         clip.push_rect(
@@ -200,7 +198,7 @@ fn merge(doc: &mut Document, page: ObjectId, ir: &PageIr, bytes: &[u8]) -> Resul
     );
     let id = overlay.get_pages()[&1];
     let resources = redact::page_resources(&overlay, id)?;
-    let stream = overlay.get_page_content_with_limit(id, 128 * 1024 * 1024)?;
+    let stream = overlay.get_page_content_with_limit(id, redact::CONTENT_LIMIT)?;
     let form = overlay.add_object(Stream::new(
         dictionary! {
             "Type"=>"XObject","Subtype"=>"Form","FormType"=>1,

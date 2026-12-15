@@ -173,17 +173,6 @@ impl PdfDocument {
         })
     }
 
-    pub fn render_translated_page(
-        &self,
-        page: usize,
-        width: u32,
-        layout: &DocumentPage,
-        target: &str,
-        cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<PageBitmap> {
-        self.prepare_translated_page(page, layout, target, cancel)?
-            .render(width)
-    }
     pub fn render_background(&self, page: usize, width: u32) -> Result<PageBitmap> {
         let data = self
             .analysis

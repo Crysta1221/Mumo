@@ -1,12 +1,11 @@
 use anyhow::{Result, anyhow, ensure};
 use hayro::hayro_syntax::Pdf;
 use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
-use std::{collections::HashSet, sync::Arc};
+use std::{borrow::Cow, collections::HashSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    DocumentPage, PageBitmap, PdfDocument, RenderPool, export, extract, fonts::FontCache, parse,
-    redact, render,
+    DocumentPage, PageBitmap, PdfDocument, RenderPool, export, extract, parse, redact, render,
 };
 
 enum PreviewKind {
@@ -82,40 +81,9 @@ impl PdfDocument {
         let page_id = *pages
             .get(index)
             .ok_or_else(|| anyhow!("ページが見つかりません。"))?;
-        let compact = isolate_page(&doc, page_id, cancel).ok();
-        ensure!(!cancel.is_cancelled(), "プレビューを中止しました。");
-        let isolated = compact.is_some();
-        let page_index = if isolated { 0 } else { index };
-        let mut output = compact.unwrap_or(doc);
-        let mut marked = output.clone();
-        redact::process_page(&mut marked, page_id, &mut redact::Pass::Mark)?;
-        ensure!(!cancel.is_cancelled(), "プレビューを中止しました。");
-        let mut marked_bytes = Vec::new();
-        marked.save_to(&mut marked_bytes)?;
-        let marked_pdf = parse(Arc::new(marked_bytes))?;
-        let marked_page = marked_pdf
-            .pages()
-            .get(page_index)
-            .ok_or_else(|| anyhow!("ページが見つかりません。"))?;
-        let ir = extract::read(marked_page)?;
-        ensure!(!cancel.is_cancelled(), "プレビューを中止しました。");
-        export::apply_translation(
-            &mut output,
-            (index as u32 + 1, page_id),
-            &ir,
-            layout,
-            target,
-            &mut FontCache,
-            cancel,
-        )?;
-        ensure!(!cancel.is_cancelled(), "プレビューを中止しました。");
-        output.prune_objects();
-        if isolated {
-            output.renumber_objects();
-        }
-        let mut out_bytes = Vec::new();
-        output.save_to(&mut out_bytes)?;
-        render(&parse(Arc::new(out_bytes))?, page_index, width)
+        let page = PreviewPage::new(Cow::Owned(doc), page_id, index, cancel)?;
+        let ir = page.analyze(cancel)?;
+        page.translated(&ir, layout, target, cancel)?.render(width)
     }
 
     pub fn prepare_translated_page(
@@ -152,32 +120,82 @@ impl PdfDocument {
             .pages
             .get(index)
             .ok_or_else(|| anyhow!("ページが見つかりません。"))?;
-        let compact = isolate_page(&source.document, page, cancel).ok();
+        PreviewPage::new(Cow::Borrowed(&source.document), page, index, cancel)?
+            .translated(ir, layout, target, cancel)
+    }
+}
+
+/// Prefer a single-page graph, but preserve the full document when the catalog
+/// contains state that cannot be copied safely to an isolated page.
+struct PreviewPage {
+    document: Document,
+    id: ObjectId,
+    number: u32,
+    render_index: usize,
+    isolated: bool,
+}
+
+impl PreviewPage {
+    fn new(
+        source: Cow<'_, Document>,
+        id: ObjectId,
+        index: usize,
+        cancel: &CancellationToken,
+    ) -> Result<Self> {
+        let compact = isolate_page(&source, id, cancel).ok();
         ensure!(!cancel.is_cancelled(), "プレビューを中止しました。");
         let isolated = compact.is_some();
-        let render_index = if isolated { 0 } else { index };
-        let mut output = compact.unwrap_or_else(|| source.document.clone());
+        Ok(Self {
+            document: compact.unwrap_or_else(|| source.into_owned()),
+            id,
+            number: index as u32 + 1,
+            render_index: if isolated { 0 } else { index },
+            isolated,
+        })
+    }
+
+    fn analyze(&self, cancel: &CancellationToken) -> Result<extract::PageIr> {
+        let mut marked = self.document.clone();
+        redact::process_page(&mut marked, self.id, &mut redact::Pass::Mark)?;
+        ensure!(!cancel.is_cancelled(), "プレビューを中止しました。");
+        let mut bytes = Vec::new();
+        marked.save_to(&mut bytes)?;
+        let pdf = parse(Arc::new(bytes))?;
+        let page = pdf
+            .pages()
+            .get(self.render_index)
+            .ok_or_else(|| anyhow!("ページが見つかりません。"))?;
+        extract::read(page)
+    }
+
+    fn translated(
+        mut self,
+        ir: &extract::PageIr,
+        layout: &DocumentPage,
+        target: &str,
+        cancel: &CancellationToken,
+    ) -> Result<PagePreview> {
+        ensure!(!cancel.is_cancelled(), "プレビューを中止しました。");
         export::apply_translation(
-            &mut output,
-            (index as u32 + 1, page),
+            &mut self.document,
+            (self.number, self.id),
             ir,
             layout,
             target,
-            &mut FontCache,
             cancel,
         )?;
         ensure!(!cancel.is_cancelled(), "プレビューを中止しました。");
-        output.prune_objects();
-        if isolated {
-            output.renumber_objects();
+        self.document.prune_objects();
+        if self.isolated {
+            self.document.renumber_objects();
         }
         let mut bytes = Vec::new();
-        output.save_to(&mut bytes)?;
+        self.document.save_to(&mut bytes)?;
         let byte_len = bytes.len();
         Ok(PagePreview {
             kind: PreviewKind::Translated {
                 pdf: Arc::new(parse(Arc::new(bytes))?),
-                index: render_index,
+                index: self.render_index,
             },
             byte_len,
         })

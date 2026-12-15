@@ -1,38 +1,42 @@
-use super::{DocumentBlock, DocumentRect, fonts::FontSet};
+use super::{
+    DocumentBlock, DocumentRect,
+    fonts::{FontMeasurer, grapheme_segmenter},
+};
 use anyhow::{Result, anyhow};
-use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
+use icu_segmenter::{LineSegmenter, LineSegmenterBorrowed};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
-pub(super) struct Placement {
+fn line_segmenter() -> &'static LineSegmenterBorrowed<'static> {
+    static SEGMENTER: OnceLock<LineSegmenterBorrowed<'static>> = OnceLock::new();
+    SEGMENTER.get_or_init(|| LineSegmenter::new_auto(Default::default()))
+}
+
+pub(super) struct Placement<'a> {
     pub bounds: DocumentRect,
     pub size: f32,
     pub leading: f32,
     pub baseline: f32,
     pub horizontal: f32,
-    pub lines: Vec<String>,
+    pub lines: Vec<&'a str>,
 }
 
-pub(super) fn fit(
-    block: &DocumentBlock,
+pub(super) fn fit<'a>(
+    block: &'a DocumentBlock,
     expanded: DocumentRect,
-    fonts: &FontSet,
+    measurer: &FontMeasurer<'_>,
     lang: &str,
-) -> Result<Placement> {
+) -> Result<Placement<'a>> {
     let cjk = lang.starts_with("ja") || lang.starts_with("zh") || lang.starts_with("ko");
     let steps: &[f32] = if cjk {
         &[1.22, 1.14, 1.06, 1.0]
     } else {
         &[1.13, 1.06, 1.0]
     };
-    let measurer = fonts.measurer();
-    let line_segmenter = LineSegmenter::new_auto(Default::default());
-    let grapheme_segmenter = GraphemeClusterSegmenter::new();
-    let mut widths: HashMap<String, f32> = HashMap::new();
-    let mut measure = |s: &str| {
-        *widths
-            .entry(s.to_string())
-            .or_insert_with(|| measurer.width(s))
-    };
+    let line_segmenter = line_segmenter();
+    let grapheme_segmenter = grapheme_segmenter();
+    let mut widths = HashMap::new();
+    let mut measure = |s: &'a str| *widths.entry(s).or_insert_with(|| measurer.width(s));
     let mut try_fit = |bounds: DocumentRect, size: f32, ratio: f32, horizontal: f32| {
         let limit = bounds.width / (size * horizontal);
         let leading = size * ratio;
@@ -42,11 +46,13 @@ pub(super) fn fit(
             let mut start = 0;
             let mut prev = 0;
             for end in line_segmenter.segment_str(text).skip(1) {
-                if measure(text[start..end].trim()) > limit && prev > start {
-                    lines.push(text[start..prev].trim().to_string());
+                let mut width = measure(text[start..end].trim());
+                if width > limit && prev > start {
+                    lines.push(text[start..prev].trim());
                     start = prev;
+                    width = measure(text[start..end].trim());
                 }
-                if measure(text[start..end].trim()) > limit {
+                if width > limit {
                     let piece = &text[start..end];
                     let origin = start;
                     let mut prior = start;
@@ -56,7 +62,7 @@ pub(super) fn fit(
                             if prior == start {
                                 return None;
                             }
-                            lines.push(text[start..prior].trim().to_string());
+                            lines.push(text[start..prior].trim());
                             start = prior;
                         }
                         prior = absolute;
@@ -67,7 +73,7 @@ pub(super) fn fit(
                 }
                 prev = end;
             }
-            lines.push(text[start..].trim().to_string());
+            lines.push(text[start..].trim());
         }
         let offset = block
             .baseline

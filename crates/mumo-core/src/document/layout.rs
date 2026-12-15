@@ -1,6 +1,8 @@
 // Layout heuristics adapted from @sakutto/pdf 1.13.0. See layout/SAKUTTO-LICENSE.txt.
 mod text;
 
+use std::ops::Range;
+
 use super::{
     DocumentBlock, DocumentPage, DocumentRect,
     extract::{PageIr, Run},
@@ -17,7 +19,7 @@ struct Line {
 const WORD_GAP: f32 = 0.8;
 const JUSTIFIED_WORD_GAP: f32 = 1.4;
 
-fn page_lines(page: &PageIr, max_gap: f32, gutter: Option<f32>) -> Vec<Line> {
+fn page_lines(page: &PageIr) -> (Vec<Line>, Option<f32>) {
     let mut runs: Vec<_> = page
         .runs
         .iter()
@@ -25,7 +27,7 @@ fn page_lines(page: &PageIr, max_gap: f32, gutter: Option<f32>) -> Vec<Line> {
         .collect();
     runs.sort_by(|a, b| a.baseline.total_cmp(&b.baseline));
 
-    let mut lines = Vec::new();
+    let mut rows = Vec::new();
     let mut row_start = 0;
     while row_start < runs.len() {
         let anchor = runs[row_start];
@@ -37,7 +39,32 @@ fn page_lines(page: &PageIr, max_gap: f32, gutter: Option<f32>) -> Vec<Line> {
         let row_end = row_start + 1 + count;
         let row = &mut runs[row_start..row_end];
         row.sort_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x));
+        rows.push(row_start..row_end);
+        row_start = row_end;
+    }
 
+    // Both passes use the same sorted rows. Narrow gaps reveal the column break;
+    // justified text then reclaims wider spaces without crossing that break.
+    let tight = segment_rows(page, &runs, &rows, WORD_GAP, None);
+    let gutter = column_gutter(&tight, page.width);
+    if rows.len() == runs.len() {
+        return (tight, gutter);
+    }
+    drop(tight);
+    let lines = segment_rows(page, &runs, &rows, JUSTIFIED_WORD_GAP, gutter);
+    (lines, gutter)
+}
+
+fn segment_rows(
+    page: &PageIr,
+    runs: &[&Run],
+    rows: &[Range<usize>],
+    max_gap: f32,
+    gutter: Option<f32>,
+) -> Vec<Line> {
+    let mut lines = Vec::with_capacity(rows.len());
+    for range in rows {
+        let row = &runs[range.clone()];
         let first = lines.len();
         for segment in row.chunk_by(|a, b| same_segment(page, a, b, max_gap, gutter)) {
             lines.push(line_from(segment));
@@ -53,7 +80,6 @@ fn page_lines(page: &PageIr, max_gap: f32, gutter: Option<f32>) -> Vec<Line> {
                 cell.table_cell = true;
             }
         }
-        row_start = row_end;
     }
     lines
 }
@@ -121,9 +147,7 @@ fn line_from(runs: &[&Run]) -> Line {
 }
 
 pub(super) fn blocks(page: &PageIr) -> DocumentPage {
-    // Find the column break using tight segments before reclaiming wide justified spaces.
-    let gutter = column_gutter(&page_lines(page, WORD_GAP, None), page.width);
-    let mut lines = page_lines(page, JUSTIFIED_WORD_GAP, gutter);
+    let (mut lines, gutter) = page_lines(page);
     protect_equation_scripts(&mut lines);
     let mut blocks = Vec::new();
     let reading_order: Vec<_> = lines.iter().collect();

@@ -10,6 +10,8 @@ use super::extract::{Glyph, Run};
 use hayro::hayro_interpret::hayro_cmap::{self, CMap, CMapName};
 use std::sync::Arc;
 
+pub(super) const CONTENT_LIMIT: usize = 128 * 1024 * 1024;
+
 #[derive(Default)]
 pub(super) struct Selection(BTreeMap<usize, Vec<(u32, f32, bool)>>);
 
@@ -116,7 +118,7 @@ pub(super) fn process_page(doc: &mut Document, id: ObjectId, pass: &mut Pass<'_>
         bytes.extend(
             doc.get_object(stream)?
                 .as_stream()?
-                .get_plain_content_with_limit(128 * 1024 * 1024)?,
+                .get_plain_content_with_limit(CONTENT_LIMIT)?,
         );
         bytes.push(b'\n');
     }
@@ -223,7 +225,7 @@ impl Walker<'_, '_> {
                                 !self.ancestors.contains(&id),
                                 "PDFフォームが循環しています。"
                             );
-                            let data = stream.get_plain_content_with_limit(128 * 1024 * 1024)?;
+                            let data = stream.get_plain_content_with_limit(CONTENT_LIMIT)?;
                             let mut child_res = if stream.dict.has(b"Resources") {
                                 resource_dict(self.doc, &stream.dict, b"Resources")?
                             } else {
