@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use zip::ZipArchive;
 
-use super::{Theme, parse_theme, strip_jsonc};
+use super::{Theme, parse::parse_theme_value, strip_jsonc};
 
 const REGISTRY: &str = "https://open-vsx.org";
 const PAGE_SIZE: usize = 18;
@@ -361,7 +361,7 @@ fn read_package(bytes: &[u8], id_prefix: &str, publisher: &str) -> Result<Instal
                 "type": contribution.ui_theme,
                 "colors": colors,
             });
-            let mut theme = parse_theme(&json.to_string(), Some(&path))
+            let mut theme = parse_theme_value(&json, Some(&path))
                 .map_err(anyhow::Error::msg)?
                 .theme;
             theme.id = format!("{id_prefix}{path}");

@@ -18,6 +18,13 @@ pub fn parse_theme(text: &str, file_name: Option<&str>) -> Result<ThemeImport, S
     let text = strip_jsonc(text.trim_start_matches('\u{feff}'));
     let root: Value =
         serde_json::from_str(&text).map_err(|error| format!("JSON として読めません（{error}）"))?;
+    parse_theme_value(&root, file_name)
+}
+
+pub(super) fn parse_theme_value(
+    root: &Value,
+    file_name: Option<&str>,
+) -> Result<ThemeImport, String> {
     let root = root
         .as_object()
         .ok_or("テーマファイルの中身がオブジェクトではありません")?;
