@@ -59,9 +59,10 @@ bundle interactively offers removal. Close Mumo before changing its files.
 WiX 4 consumes `/update` as an install request and `/silent` as quiet mode
 before the bootstrapper receives the command line. Use `/updateonly` to avoid
 a fresh install. Reserve Burn switches for setup, including after `/ARGS`.
-The native app's GitHub release checker still opens the browser. An updater
-that has already obtained a trusted setup executable can invoke it after app
-shutdown as follows.
+The native app includes an in-app updater (`updater.rs`) that checks GitHub
+releases, downloads and verifies the setup executable, and launches it for
+an in-place update. To invoke a trusted setup executable manually after app
+shutdown:
 
 ```powershell
 $setup = '.\installer\output\Mumo_0.1.0_x64-setup.exe'

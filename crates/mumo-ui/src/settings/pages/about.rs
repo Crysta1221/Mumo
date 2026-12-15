@@ -93,7 +93,7 @@ impl SettingsView {
                     Ok(Ok(UpdateCheck::Unavailable)) => {
                         this.about_update = None;
                         this.about = Some(AboutState::Idle);
-                        this.status(ui_text!("settings.about.check_updates.release_error"), cx);
+                        this.status(ui_text!("settings.about.updates.release_missing"), cx);
                     }
                     Ok(Err(error)) => {
                         this.about = Some(AboutState::Idle);
@@ -182,31 +182,50 @@ impl SettingsView {
             self.error(error, cx);
             return;
         }
-        self.status(ui_text!("settings.about.about_page.installing"), cx);
+        self.status(ui_text!("settings.about.updates.installing"), cx);
         cx.quit();
     }
 
     pub(in crate::settings) fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let version = mumo_core::app_info::version();
-        let build = mumo_core::app_info::build_number();
-        let repository = mumo_core::app_info::repository_url();
-        let muted = rgb(p.muted_foreground.rgb());
-        let available = match &self.about {
+
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(24.))
+            .w_full()
+            .child(about_header(version, &p))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap(px(16.))
+                    .child(self.about_update_section(version, cx))
+                    .child(self.about_repository_section(cx)),
+            )
+            .child(about_footer(&p))
+            .into_any_element()
+    }
+
+    fn about_available_update(&self) -> Option<&AvailableUpdate> {
+        match &self.about {
             Some(AboutState::Available(update))
             | Some(AboutState::Downloading { update, .. })
             | Some(AboutState::ReadyToInstall { update, .. }) => Some(update),
             _ => self.about_update.as_ref(),
-        };
-        let checking = matches!(&self.about, Some(AboutState::Checking));
-        let download_progress = match &self.about {
-            Some(AboutState::Downloading {
-                received, total, ..
-            }) => Some((*received, *total)),
-            _ => None,
-        };
-        let description = match &self.about {
-            Some(AboutState::Checking) => ui_text!("settings.about.about_page.update").to_owned(),
+        }
+    }
+
+    fn about_update_description(
+        &self,
+        version: &str,
+        available: Option<&AvailableUpdate>,
+    ) -> String {
+        match &self.about {
+            Some(AboutState::Checking) => ui_text!("settings.about.updates.checking").to_owned(),
             Some(AboutState::Downloading {
                 received, total, ..
             }) => {
@@ -216,36 +235,39 @@ impl SettingsView {
                         .min(100.0) as u32;
                     format!(
                         "{} ({} / {})",
-                        ui_fmt!("settings.about.about_page.downloading_pct",
+                        ui_fmt!(
+                            "settings.about.updates.downloading_pct",
                             percent = percent
                         ),
                         format_bytes(*received),
                         format_bytes(*total),
                     )
                 } else {
-                    ui_text!("settings.about.about_page.downloading").to_owned()
+                    ui_text!("settings.about.updates.downloading").to_owned()
                 }
             }
-            Some(AboutState::ReadyToInstall { update, .. }) => ui_fmt!("settings.about.about_page.version_3",
-                update.version
-            ),
-            Some(AboutState::UpToDate) => ui_fmt!("settings.about.about_page.version",
-                version = version
-            ),
+            Some(AboutState::ReadyToInstall { update, .. }) => {
+                ui_fmt!("settings.about.updates.available", update.version)
+            }
+            Some(AboutState::UpToDate) => {
+                ui_fmt!("settings.about.updates.current_latest", version = version)
+            }
             _ => available.map_or_else(
-                || {
-                    ui_fmt!("settings.about.about_page.version_2",
-                        version = version
-                    )
-                },
-                |update| {
-                    ui_fmt!("settings.about.about_page.version_3",
-                        update.version
-                    )
-                },
+                || ui_fmt!("settings.about.updates.current", version = version),
+                |update| ui_fmt!("settings.about.updates.available", update.version),
             ),
-        };
-        let update_button: AnyElement = match &self.about {
+        }
+    }
+
+    fn about_update_button(
+        &self,
+        available: Option<&AvailableUpdate>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let checking = matches!(&self.about, Some(AboutState::Checking));
+
+        match &self.about {
             Some(AboutState::Downloading { .. }) => mumo_button(
                 "about-downloading",
                 ButtonVariant::Outline,
@@ -254,7 +276,7 @@ impl SettingsView {
             )
             .px(px(16.))
             .disabled(true)
-            .child(ui_text!("settings.about.about_page.downloading"))
+            .child(ui_text!("settings.about.updates.downloading"))
             .into_any_element(),
             Some(AboutState::ReadyToInstall { staged, .. }) => {
                 let staged = staged.clone();
@@ -265,7 +287,7 @@ impl SettingsView {
                     &p,
                 )
                 .px(px(16.))
-                .child(ui_text!("settings.about.about_page.restart_to_update"))
+                .child(ui_text!("settings.about.updates.restart_to_update"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.apply_staged_update(staged.clone(), cx);
                 }))
@@ -282,7 +304,7 @@ impl SettingsView {
                     )
                     .px(px(16.))
                     .child(icon(I::DownloadSimple, 15.))
-                    .child(ui_text!("settings.about.about_page.download_update"))
+                    .child(ui_text!("settings.about.updates.download_update"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.download_and_install_update(update.clone(), cx);
                     }))
@@ -295,7 +317,7 @@ impl SettingsView {
                         &p,
                     )
                     .px(px(16.))
-                    .child(ui_text!("settings.about.about_page.release"))
+                    .child(ui_text!("settings.about.updates.release"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Err(error) = updater::open_release_page(&update) {
                             this.error(error, cx);
@@ -315,8 +337,24 @@ impl SettingsView {
             .child(ui_text!("settings.about.check_updates"))
             .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx)))
             .into_any_element(),
+        }
+    }
+
+    fn about_update_section(&self, version: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let muted = rgb(p.muted_foreground.rgb());
+        let build = mumo_core::app_info::build_number();
+        let available = self.about_available_update();
+        let description = self.about_update_description(version, available);
+        let update_button = self.about_update_button(available, cx);
+        let download_progress = match &self.about {
+            Some(AboutState::Downloading {
+                received, total, ..
+            }) => Some((*received, *total)),
+            _ => None,
         };
-        let update_rows = parts::group_surface(&p)
+
+        parts::group_surface(&p)
             .child(
                 div()
                     .flex()
@@ -335,12 +373,9 @@ impl SettingsView {
                     .when_some(download_progress, |col, (received, total)| {
                         let fraction =
                             (total > 0).then(|| (received as f32 / total as f32).min(1.0));
-                        col.child(
-                            div()
-                                .px(px(16.))
-                                .pb(px(12.))
-                                .child(mumo_progress("about-update-progress", fraction, &p).height(5.)),
-                        )
+                        col.child(div().px(px(16.)).pb(px(12.)).child(
+                            mumo_progress("about-update-progress", fraction, &p).height(5.),
+                        ))
                     }),
             )
             .child(
@@ -349,7 +384,7 @@ impl SettingsView {
                     .gap(px(14.))
                     .child(div().text_color(muted).child(icon(I::GitCommit, 18.)))
                     .child(parts::row_copy(
-                        ui_text!("settings.about.about_page.label"),
+                        ui_text!("settings.about.build_number.label"),
                         None,
                         &p,
                     ))
@@ -364,7 +399,7 @@ impl SettingsView {
                             mumo_icon_button(
                                 "about-copy-version",
                                 I::Copy,
-                                ui_text!("settings.about.about_page.copy"),
+                                ui_text!("settings.about.build_number.copy"),
                                 ButtonSize::IconXs,
                                 &p,
                             )
@@ -374,135 +409,135 @@ impl SettingsView {
                                         build.to_owned(),
                                     ));
                                     this.status(
-                                        ui_text!("settings.about.about_page.copy_done"),
+                                        ui_text!("settings.about.build_number.copied"),
                                         cx,
                                     );
                                 },
                             )),
                             "about-copy-version-tip",
-                            ui_text!("settings.about.about_page.copy"),
+                            ui_text!("settings.about.build_number.copy"),
                             &p,
                         ))
                     }),
-            );
-
-        let repository_row = parts::group_surface(&p).child(
-            Button::new("about-open-repository")
-                .w_full()
-                .min_h(px(64.))
-                .min_w_0()
-                .justify_between()
-                .gap(px(12.))
-                .px(px(14.))
-                .py(px(10.))
-                .rounded(px(15.))
-                .border_2()
-                .border_color(gpui_kit::transparent_black())
-                .cursor_pointer()
-                .hover(move |row| row.bg(hover_bg(&p)))
-                .focus_visible(move |row| row.border_color(rgb(p.ring.rgb())))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(14.))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(muted)
-                                .child(icon(I::GithubLogo, 18.)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .min_w_0()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .text_size(px(14.))
-                                        .line_height(px(20.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child("GitHub"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .line_height(px(16.))
-                                        .text_color(muted)
-                                        .child(ui_text!("settings.about.repository_description")),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(muted)
-                        .child(icon(I::ArrowUpRight, 16.)),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Err(error) = open::that_detached(&repository) {
-                        this.error(error.to_string(), cx);
-                    }
-                })),
-        );
-
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(24.))
-            .w_full()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(2.))
-                    .pt(px(4.))
-                    .pb(px(4.))
-                    .when_some(app_icon_image(), |header, image| {
-                        header.child(img(image).size(px(64.)).mb(px(6.)))
-                    })
-                    .child(
-                        div()
-                            .text_size(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Mumo"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .text_color(muted)
-                            .child(format!("Version {version}")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .gap(px(16.))
-                    .child(update_rows)
-                    .child(repository_row),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .text_size(px(12.))
-                    .text_color(muted)
-                    .child(ui_text!("settings.about.made_with"))
-                    .child(
-                        div()
-                            .text_color(rgb(p.status.bad.color.rgb()))
-                            .child(icon_weighted(I::Heart, 14., PhosphorWeight::Fill)),
-                    )
-                    .child(ui_text!("settings.about.for_translators")),
             )
             .into_any_element()
     }
+
+    fn about_repository_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let muted = rgb(p.muted_foreground.rgb());
+        let repository = mumo_core::app_info::repository_url();
+
+        parts::group_surface(&p)
+            .child(
+                Button::new("about-open-repository")
+                    .w_full()
+                    .min_h(px(64.))
+                    .min_w_0()
+                    .justify_between()
+                    .gap(px(12.))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(15.))
+                    .border_2()
+                    .border_color(gpui_kit::transparent_black())
+                    .cursor_pointer()
+                    .hover(move |row| row.bg(hover_bg(&p)))
+                    .focus_visible(move |row| row.border_color(rgb(p.ring.rgb())))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(14.))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(muted)
+                                    .child(icon(I::GithubLogo, 18.)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w_0()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(14.))
+                                            .line_height(px(20.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child("GitHub"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .line_height(px(16.))
+                                            .text_color(muted)
+                                            .child(ui_text!(
+                                                "settings.about.repository_description"
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(muted)
+                            .child(icon(I::ArrowUpRight, 16.)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(error) = open::that_detached(&repository) {
+                            this.error(error.to_string(), cx);
+                        }
+                    })),
+            )
+            .into_any_element()
+    }
+}
+
+fn about_header(version: &str, p: &ThemePalette) -> AnyElement {
+    let muted = rgb(p.muted_foreground.rgb());
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(2.))
+        .pt(px(4.))
+        .pb(px(4.))
+        .when_some(app_icon_image(), |header, image| {
+            header.child(img(image).size(px(64.)).mb(px(6.)))
+        })
+        .child(
+            div()
+                .text_size(px(20.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Mumo"),
+        )
+        .child(
+            div()
+                .text_size(px(14.))
+                .text_color(muted)
+                .child(format!("Version {version}")),
+        )
+        .into_any_element()
+}
+
+fn about_footer(p: &ThemePalette) -> AnyElement {
+    let muted = rgb(p.muted_foreground.rgb());
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .text_size(px(12.))
+        .text_color(muted)
+        .child(ui_text!("settings.about.made_with"))
+        .child(
+            div()
+                .text_color(rgb(p.status.bad.color.rgb()))
+                .child(icon_weighted(I::Heart, 14., PhosphorWeight::Fill)),
+        )
+        .child(ui_text!("settings.about.for_translators"))
+        .into_any_element()
 }

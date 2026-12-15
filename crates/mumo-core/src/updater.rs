@@ -21,7 +21,7 @@ use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::app_info;
+use crate::{app_info, hex_lower};
 
 const REQUEST_ERROR: &str = "アップデートを確認できませんでした。時間をおいて再試行してください。";
 const DOWNLOAD_ERROR: &str =
@@ -99,9 +99,6 @@ pub trait UpdaterBackend: Send + Sync {
 
     /// Launches the staged installer after this process exits.
     fn apply_and_restart(&self, staged: StagedUpdate) -> BoxFuture<'_, Result<(), String>>;
-
-    /// Stages the update to be applied when this process exits next time.
-    fn apply_on_exit(&self, staged: StagedUpdate) -> Result<(), String>;
 }
 
 #[derive(Deserialize)]
@@ -347,10 +344,6 @@ impl UpdaterBackend for GitHubReleasesBackend {
     fn apply_and_restart(&self, staged: StagedUpdate) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move { launch_staged_installer(&staged.path) })
     }
-
-    fn apply_on_exit(&self, _staged: StagedUpdate) -> Result<(), String> {
-        Err(NO_IN_APP_UPDATE.to_string())
-    }
 }
 
 /// Launches the verified Windows installer after the current Mumo process exits.
@@ -459,15 +452,6 @@ fn parse_sha256_file(contents: &str, expected_filename: &str) -> Option<String> 
 
 fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{b:02x}");
-    }
-    out
 }
 
 fn github_client(https_only: bool, timeout: Option<Duration>) -> Result<Client, String> {
