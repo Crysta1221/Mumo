@@ -92,10 +92,10 @@ impl Command {
             Self::Model => mumo_ui::ui_text!("shell.hud.model_accessible"),
             Self::Languages => mumo_ui::ui_text!("shell.hud.language_accessible"),
             Self::Translate => mumo_ui::ui_text!("common.translate"),
-            Self::Reselect => mumo_ui::ui_text!("shell.render.region"),
+            Self::Reselect => mumo_ui::ui_text!("shell.hud.region"),
             Self::Peek => mumo_ui::ui_text!("shell.hud.toggle_peek"),
             Self::Translation => mumo_ui::ui_text!("shell.hud.show_translation"),
-            Self::Copy => mumo_ui::ui_text!("shell.render.translation_copy"),
+            Self::Copy => mumo_ui::ui_text!("shell.hud.translation_copy"),
             Self::Close => mumo_ui::ui_text!("common.close"),
         }
     }
@@ -240,6 +240,7 @@ impl Render for Hud {
                             Command::Translate,
                             Command::Reselect,
                             Command::Peek,
+                            Command::Translation,
                             Command::Copy,
                             Command::Close,
                         ]
@@ -307,7 +308,10 @@ fn model_icon(model: Option<&SnapshotModelOption>, p: &ThemePalette) -> AnyEleme
             return mono_logo_svg("logos/groq.svg", 16., muted.into()).into_any_element();
         }
         Some("xai") => return mono_logo_svg("logos/xai.svg", 16., muted.into()).into_any_element(),
-        Some("ollama") => return icon(I::HardDrives, 16.).into_any_element(),
+        Some("ollama") => {
+            return mono_logo_svg("logos/ollama.svg", 16., muted.into()).into_any_element();
+        }
+        Some("managed_local") => return icon(I::HardDrives, 16.).into_any_element(),
         _ => {}
     }
     icon(I::Plug, 16.).into_any_element()

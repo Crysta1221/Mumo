@@ -296,7 +296,14 @@ impl Panel {
         };
         if let Some(popup) = hwnd(window)
             && let Err(err) =
-                native::present_popup(popup, bar, anchor, (native::MENU_WIDTH, height), true, true)
+                native::present_popup(
+                    popup,
+                    bar,
+                    anchor,
+                    (native::MENU_WIDTH, height),
+                    native::PopupKind::Menu,
+                    true,
+                )
         {
             eprintln!("Could not resize the capture language picker: {err}");
             self.hide_picker(window, cx);

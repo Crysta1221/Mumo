@@ -417,8 +417,14 @@ impl Hud {
                 (width, height)
             });
             if let Ok(size) = size {
-                match native::present_popup(panel.native, self.native, anchor, size, true, activate)
-                {
+                match native::present_popup(
+                    panel.native,
+                    self.native,
+                    anchor,
+                    size,
+                    native::PopupKind::Menu,
+                    activate,
+                ) {
                     Ok(()) => {
                         if activate {
                             let _ = panel.window.update(cx, |_, window, cx| {
@@ -524,9 +530,14 @@ impl Hud {
         );
         self.hovered = Some(command);
         panel.view.update(cx, |view, cx| view.show_tip(hint, cx));
-        if let Err(error) =
-            native::present_popup(panel.native, self.native, anchor, dimensions, false, false)
-        {
+        if let Err(error) = native::present_popup(
+            panel.native,
+            self.native,
+            anchor,
+            dimensions,
+            native::PopupKind::Tooltip,
+            false,
+        ) {
             self.hovered = None;
             panel.view.update(cx, |view, cx| view.hide(cx));
             eprintln!("Could not show the capture tooltip: {error}");

@@ -32,6 +32,17 @@ pub(super) const MENU_WIDTH: f32 = 256.;
 pub(super) const TRANSLATION_WIDTH: f32 = 380.;
 const ERROR_EXTRA: f32 = 110.;
 pub(super) const COMPACT_WIDTH: Pixels = px(440.);
+const DEFAULT_DPI: f32 = 96.;
+const POPUP_EDGE_INSET_PX: f32 = 4.;
+const MENU_ANCHOR_GAP_PX: f32 = 8.;
+/// The tooltip window has two logical pixels of padding above the pill.
+const TOOLTIP_ANCHOR_GAP_PX: f32 = 2.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PopupKind {
+    Menu,
+    Tooltip,
+}
 
 pub(super) fn options((width, height): (f32, f32)) -> WindowOptions {
     WindowOptions {
@@ -114,7 +125,7 @@ fn monitor_work_area(monitor: HMONITOR) -> Result<(RECT, f32)> {
         GetMonitorInfoW(monitor, &mut info).ok()?;
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
     }
-    Ok((info.rcWork, dpi as f32 / 96.))
+    Ok((info.rcWork, dpi as f32 / DEFAULT_DPI))
 }
 
 fn show_at(hwnd: HWND, bounds: RECT) -> Result<()> {
@@ -136,10 +147,14 @@ unsafe extern "system" fn hit_test(
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
-    _: usize,
+    id: usize,
     _: usize,
 ) -> LRESULT {
     unsafe {
+        if message == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(hwnd, Some(hit_test), id);
+            return DefSubclassProc(hwnd, message, wparam, lparam);
+        }
         // These detached windows own their whole frame. GPUI still receives the
         // resulting WM_SIZE and clips to exactly the same client area as Win32.
         if message == WM_NCCALCSIZE {
@@ -239,7 +254,7 @@ pub(super) fn client_size(hwnd: HWND) -> Option<Size<Pixels>> {
         let mut rect = RECT::default();
         GetClientRect(hwnd, &mut rect).ok()?;
         let dpi = GetDpiForWindow(hwnd);
-        let scale = 96. / dpi as f32;
+        let scale = DEFAULT_DPI / dpi as f32;
         (dpi > 0 && rect.right > 0 && rect.bottom > 0).then(|| {
             size(
                 px(rect.right as f32 * scale),
@@ -291,16 +306,23 @@ pub(super) fn present_bar(hwnd: HWND, region: Option<Region>, error: bool) -> Re
 }
 
 pub(super) fn resize_bar(hwnd: HWND, error: bool, reveal: bool) -> Result<()> {
-    unsafe {
-        let mut bounds = RECT::default();
-        GetWindowRect(hwnd, &mut bounds)?;
-        let dpi = GetDpiForWindow(hwnd);
-        let scale = if dpi == 0 { 1. } else { dpi as f32 / 96. };
-        let height = (bar_height(error) * scale).round() as i32;
-        if reveal {
-            bounds.bottom = bounds.top + height;
-            show_at(hwnd, bounds)
-        } else if height != bounds.bottom - bounds.top {
+    let mut bounds = RECT::default();
+    // SAFETY: `hwnd` is a valid toolbar HWND and `bounds` is a valid out-pointer.
+    unsafe { GetWindowRect(hwnd, &mut bounds)? };
+    // SAFETY: `hwnd` is a valid HWND; `GetDpiForWindow` returns 0 if unavailable.
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    let scale = if dpi == 0 {
+        1.
+    } else {
+        dpi as f32 / DEFAULT_DPI
+    };
+    let height = (bar_height(error) * scale).round() as i32;
+    if reveal {
+        bounds.bottom = bounds.top + height;
+        show_at(hwnd, bounds)
+    } else if height != bounds.bottom - bounds.top {
+        // SAFETY: `hwnd` is a valid HWND; flags preserve position, z-order, and activation.
+        unsafe {
             SetWindowPos(
                 hwnd,
                 None,
@@ -310,9 +332,9 @@ pub(super) fn resize_bar(hwnd: HWND, error: bool, reveal: bool) -> Result<()> {
                 height,
                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
             )
-        } else {
-            Ok(())
         }
+    } else {
+        Ok(())
     }
 }
 
@@ -321,58 +343,67 @@ pub(super) fn present_popup(
     bar: HWND,
     anchor: Bounds<Pixels>,
     (width, height): (f32, f32),
-    menu: bool,
+    kind: PopupKind,
     activate: bool,
 ) -> Result<()> {
-    unsafe {
-        let (work, monitor_scale) =
-            monitor_work_area(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST))?;
-        let dpi = GetDpiForWindow(bar);
-        let scale = if dpi == 0 {
-            monitor_scale
-        } else {
-            dpi as f32 / 96.
-        };
-        let mut origin = POINT::default();
-        ClientToScreen(bar, &mut origin).ok()?;
-        let mut bar_rect = RECT::default();
-        GetWindowRect(bar, &mut bar_rect)?;
-        let physical = |px: f32| (px * scale).round() as i32;
-        let edge = physical(4.);
-        let min_x = (bar_rect.left + edge).max(work.left);
-        let max_x = (bar_rect.right - edge).min(work.right);
-        let width = physical(width).min((max_x - min_x).max(1));
-        let height = physical(height).min(work.bottom - work.top);
-        let ideal_x = if menu {
-            origin.x + physical(f32::from(anchor.left()))
-        } else {
-            origin.x + physical(f32::from(anchor.center().x)) - width / 2
-        };
-        let left = ideal_x.clamp(min_x, (max_x - width).max(min_x));
-        // The tooltip window has two logical pixels of padding above the pill.
-        let offset = if menu { 8. } else { 2. };
-        let below = origin.y + physical(f32::from(anchor.bottom()) + offset);
-        let above = origin.y + physical(f32::from(anchor.top()) - offset) - height;
-        let top = if below + height > work.bottom && above >= work.top {
-            above
-        } else {
-            below.clamp(work.top, work.bottom - height)
-        };
-        popup_interactive(hwnd, menu);
-        show_at(
-            hwnd,
-            RECT {
-                left,
-                top,
-                right: left + width,
-                bottom: top + height,
-            },
-        )?;
-        if activate {
+    // SAFETY: `bar` is a valid toolbar HWND; `MonitorFromWindow` returns the nearest HMONITOR.
+    let monitor = unsafe { MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST) };
+    let (work, monitor_scale) = monitor_work_area(monitor)?;
+    // SAFETY: `bar` is a valid HWND; `GetDpiForWindow` returns 0 if unavailable.
+    let dpi = unsafe { GetDpiForWindow(bar) };
+    let scale = if dpi == 0 {
+        monitor_scale
+    } else {
+        dpi as f32 / DEFAULT_DPI
+    };
+    let mut origin = POINT::default();
+    // SAFETY: `bar` is a valid HWND and `origin` is a valid in/out `POINT`.
+    unsafe { ClientToScreen(bar, &mut origin).ok()? };
+    let mut bar_rect = RECT::default();
+    // SAFETY: `bar` is a valid HWND and `bar_rect` is a valid out-pointer.
+    unsafe { GetWindowRect(bar, &mut bar_rect)? };
+
+    let physical = |px: f32| (px * scale).round() as i32;
+    let edge = physical(POPUP_EDGE_INSET_PX);
+    let min_x = (bar_rect.left + edge).max(work.left);
+    let max_x = (bar_rect.right - edge).min(work.right);
+    let width = physical(width).min((max_x - min_x).max(1));
+    let height = physical(height).min(work.bottom - work.top);
+    let is_menu = kind == PopupKind::Menu;
+    let ideal_x = match kind {
+        PopupKind::Menu => origin.x + physical(f32::from(anchor.left())),
+        PopupKind::Tooltip => origin.x + physical(f32::from(anchor.center().x)) - width / 2,
+    };
+    let left = ideal_x.clamp(min_x, (max_x - width).max(min_x));
+    let offset = match kind {
+        PopupKind::Menu => MENU_ANCHOR_GAP_PX,
+        PopupKind::Tooltip => TOOLTIP_ANCHOR_GAP_PX,
+    };
+    let below = origin.y + physical(f32::from(anchor.bottom()) + offset);
+    let above = origin.y + physical(f32::from(anchor.top()) - offset) - height;
+    let top = if below + height > work.bottom && above >= work.top {
+        above
+    } else {
+        below.clamp(work.top, work.bottom - height)
+    };
+
+    popup_interactive(hwnd, is_menu);
+    show_at(
+        hwnd,
+        RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        },
+    )?;
+    if activate {
+        // SAFETY: `hwnd` is a valid visible popup HWND.
+        unsafe {
             let _ = SetForegroundWindow(hwnd);
         }
-        Ok(())
     }
+    Ok(())
 }
 
 pub(super) fn popup_interactive(hwnd: HWND, interactive: bool) {
