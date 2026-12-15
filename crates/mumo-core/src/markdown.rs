@@ -418,6 +418,9 @@ fn repair_cjk_emphasis(
     source: &str,
     options: Options,
 ) -> (std::borrow::Cow<'_, str>, Option<char>) {
+    if !source.bytes().any(|b| matches!(b, b'*' | b'_')) {
+        return (source.into(), None);
+    }
     static CJK: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]").unwrap());
     static PUNCT: LazyLock<Regex> =
