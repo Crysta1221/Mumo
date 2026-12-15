@@ -1,5 +1,5 @@
-name: AI プロバイダーの追加
-description: 新しい接続先を提案します。実装に取りかかる前に Issue を作成してください。
+name: AI プロバイダー・読み上げエンジンの追加
+description: 新しい接続先、読み上げエンジン、またはプリセットを提案します。実装前に Issue を作成してください。
 body:
   - type: markdown
     attributes:
@@ -8,14 +8,14 @@ body:
   - type: input
     id: provider
     attributes:
-      label: サービス名
+      label: サービス名またはエンジン名
     validations:
       required: true
   - type: input
     id: docs
     attributes:
-      label: 公式の API 仕様の URL
-      description: 認証方法や対応する API が分かるページを指定してください。
+      label: 公式の API 仕様またはドキュメントの URL
+      description: 認証方法、対応する API、またはローカルエンジンの使い方が分かるページを指定してください。
     validations:
       required: true
   - type: textarea
@@ -29,4 +29,4 @@ body:
     id: compatibility
     attributes:
       label: 既存の接続設定で試したこと
-      description: OpenAI 互換や Anthropic 互換で試した場合は、接続テスト、モデル一覧の取得、翻訳のどこまで進んだかを書いてください。
+      description: 既存の互換設定で、接続、モデルやボイスの一覧取得、翻訳や読み上げをどこまで確認したかを書いてください。
