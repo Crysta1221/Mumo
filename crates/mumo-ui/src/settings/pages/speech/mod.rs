@@ -12,9 +12,9 @@ use gpui_kit::{
     px, rgb,
 };
 use mumo_core::{
-    language::{LANGUAGES, find_language},
+    language::LANGUAGES,
     storage::SettingsFile,
-    tts::{Connection, Engine, ModelChoice, Voice, tts_has_key, tts_list_voices, tts_store_key},
+    tts::{Address, Engine, EngineSettings, ModelChoice, Voice, tts_has_key, tts_store_key},
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -26,13 +26,13 @@ use crate::{
         SelectSize, list_popover, mumo_button, mumo_icon_button, mumo_select, with_tooltip,
     },
     speech_controller::{
-        SavedTtsConnection, SavedTtsRoute, SpeechController, SpeechPreset, load_connections,
-        load_extra_languages, load_os_voices, load_routes,
+        OsVoicesStatus, SavedTtsConnection, SavedTtsRoute, SpeechController, SpeechPreset,
+        allows_voice_input, load_connections, load_extra_languages, load_os_voices, load_routes,
     },
 };
 
 use crate::settings::{
-    SettingsChange, SettingsView,
+    SettingsChange, SettingsSection, SettingsView,
     parts::{
         back_button, empty_note, field_label, group_row, group_surface, input_shell, row_copy,
         section_heading, settings_group, settings_subpage,
@@ -84,71 +84,10 @@ fn voices_for_lang<'a>(voices: &'a [Voice], code: &str) -> Vec<&'a Voice> {
     matches
 }
 
-fn validate_url(raw: &str, address_kind: &str) -> bool {
-    let Ok(url) = tts_parse_url(raw) else {
-        return false;
-    };
-    url.validate(address_kind)
-}
-
-struct ParsedAddr {
-    scheme: String,
-    host: String,
-}
-
-impl ParsedAddr {
-    fn validate(&self, address_kind: &str) -> bool {
-        let is_local = matches!(
-            self.host.as_str(),
-            "127.0.0.1" | "localhost" | "::1" | "[::1]"
-        );
-        match address_kind {
-            "local-http" => self.scheme == "http" && is_local,
-            _ => self.scheme == "https" || (self.scheme == "http" && is_local),
-        }
-    }
-}
-
-fn tts_parse_url(raw: &str) -> Result<ParsedAddr, ()> {
-    let trimmed = raw.trim();
-    let (scheme, rest) = trimmed.split_once("://").ok_or(())?;
-    if scheme.is_empty() || rest.is_empty() || trimmed.contains('?') || trimmed.contains('#') {
-        return Err(());
-    }
-    let authority_end = rest.find('/').unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-
-    if authority.contains('@') || authority.is_empty() {
-        return Err(());
-    }
-    let host = if authority.starts_with('[') {
-        let close = authority.find(']').ok_or(())?;
-        let host = &authority[..=close];
-        let after = &authority[close + 1..];
-        if !after.is_empty()
-            && !after
-                .strip_prefix(':')
-                .is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
-        {
-            return Err(());
-        }
-        host.to_ascii_lowercase()
-    } else if let Some((h, p)) = authority.rsplit_once(':') {
-        let has_port = !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
-        if !has_port {
-            return Err(());
-        }
-        h.to_ascii_lowercase()
-    } else {
-        authority.to_ascii_lowercase()
-    };
-    if host.is_empty() {
-        return Err(());
-    }
-    Ok(ParsedAddr {
-        scheme: scheme.to_ascii_lowercase(),
-        host,
-    })
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::settings) enum SpeechDeletion {
+    Connection,
+    Key,
 }
 
 pub(in crate::settings) struct SpeechConnectionEditor {
@@ -159,16 +98,10 @@ pub(in crate::settings) struct SpeechConnectionEditor {
     pub(in crate::settings) model_input: Entity<InputState>,
     pub(in crate::settings) key_input: crate::components::SecretInput,
     pub(in crate::settings) key_saved: bool,
-    pub(in crate::settings) forget_key: bool,
-    pub(in crate::settings) confirm_delete: bool,
+    original_key: Option<String>,
+    pub(in crate::settings) confirm_delete: Option<SpeechDeletion>,
     pub(in crate::settings) saving: bool,
     pub(in crate::settings) scroll: ScrollHandle,
-}
-
-pub(in crate::settings) enum OsVoicesStatus {
-    Loading,
-    Loaded(Vec<Voice>),
-    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,27 +112,15 @@ pub(in crate::settings) enum VoiceAvailability {
     Available,
 }
 
-pub(in crate::settings) fn classify_os_voice_availability(
-    status: &OsVoicesStatus,
-    fallback_system_voices: &[Voice],
-    lang_code: &str,
+fn classify_os_voice_availability(
+    status: OsVoicesStatus,
+    has_matching_voice: bool,
 ) -> VoiceAvailability {
     match status {
-        OsVoicesStatus::Loading => {
-            if !voices_for_lang(fallback_system_voices, lang_code).is_empty() {
-                VoiceAvailability::Available
-            } else {
-                VoiceAvailability::Loading
-            }
-        }
         OsVoicesStatus::Failed => VoiceAvailability::FetchFailed,
-        OsVoicesStatus::Loaded(voices) => {
-            if voices_for_lang(voices, lang_code).is_empty() {
-                VoiceAvailability::NotInstalled
-            } else {
-                VoiceAvailability::Available
-            }
-        }
+        _ if has_matching_voice => VoiceAvailability::Available,
+        OsVoicesStatus::Loading => VoiceAvailability::Loading,
+        OsVoicesStatus::Loaded => VoiceAvailability::NotInstalled,
     }
 }
 
@@ -231,18 +152,18 @@ pub(in crate::settings) struct SpeechState {
     pub(in crate::settings) row_voice_lists: HashMap<String, Entity<ListPopoverList>>,
     pub(in crate::settings) manual_voice_inputs: HashMap<String, Entity<InputState>>,
     pub(in crate::settings) sample_inputs: HashMap<String, Entity<InputState>>,
-    pub(in crate::settings) os_voices: OsVoicesStatus,
     pub(in crate::settings) editor: Option<SpeechConnectionEditor>,
     _subs: Vec<Subscription>,
+    language_subs: HashMap<String, Vec<Subscription>>,
 }
 
 impl SpeechState {
     pub(in crate::settings) fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
         let add_conn_list = cx.new(|cx| {
-            ListPopoverList::new(ui_text!("settings.speech.new.label"), true, window, cx)
+            ListPopoverList::new(ui_text!("settings.speech.fields.engine"), true, window, cx)
         });
         let add_lang_list = cx.new(|cx| {
-            ListPopoverList::new(ui_text!("settings.speech.new.language"), true, window, cx)
+            ListPopoverList::new(ui_text!("settings.speech.fields.language"), true, window, cx)
         });
         let mut subs = Vec::new();
         subs.push(cx.subscribe_in(
@@ -270,10 +191,23 @@ impl SpeechState {
             row_voice_lists: HashMap::new(),
             manual_voice_inputs: HashMap::new(),
             sample_inputs: HashMap::new(),
-            os_voices: OsVoicesStatus::Loading,
             editor: None,
             _subs: subs,
+            language_subs: HashMap::new(),
         }
+    }
+
+    fn retain_languages(&mut self, visible: &HashSet<&str>) {
+        self.row_engine_lists
+            .retain(|id, _| visible.contains(id.as_str()));
+        self.row_voice_lists
+            .retain(|id, _| visible.contains(id.as_str()));
+        self.manual_voice_inputs
+            .retain(|id, _| visible.contains(id.as_str()));
+        self.sample_inputs
+            .retain(|id, _| visible.contains(id.as_str()));
+        self.language_subs
+            .retain(|id, _| visible.contains(id.as_str()));
     }
 
     fn ensure_language_widgets(
@@ -291,15 +225,18 @@ impl SpeechState {
                 list
             });
             let language = code.to_owned();
-            self._subs.push(cx.subscribe_in(
-                &list,
-                window,
-                move |this, _, ev: &ListPopoverSelected, _, cx| {
-                    if let ListPopoverSelected::Item(id) = ev {
-                        this.speech_set_row_engine(&language, id, cx);
-                    }
-                },
-            ));
+            self.language_subs
+                .entry(code.to_owned())
+                .or_default()
+                .push(cx.subscribe_in(
+                    &list,
+                    window,
+                    move |this, _, ev: &ListPopoverSelected, _, cx| {
+                        if let ListPopoverSelected::Item(id) = ev {
+                            this.speech_set_row_engine(&language, id, cx);
+                        }
+                    },
+                ));
             self.row_engine_lists.insert(code.to_owned(), list);
         }
         if !self.row_voice_lists.contains_key(code) {
@@ -320,7 +257,10 @@ impl SpeechState {
                 },
             );
             self.row_voice_lists.insert(code.to_owned(), list);
-            self._subs.push(sub);
+            self.language_subs
+                .entry(code.to_owned())
+                .or_default()
+                .push(sub);
         }
         if manual_route.is_none() {
             self.manual_voice_inputs.remove(code);
@@ -332,7 +272,7 @@ impl SpeechState {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(ui_text!(
-                        "settings.speech.ensure_language_widgets.voice_input"
+                        "settings.speech.fields.voice_id_placeholder"
                     ))
                     .default_value(initial)
             });
@@ -367,38 +307,154 @@ impl SpeechState {
     }
 }
 
+fn selected_route(
+    conn: &SavedTtsConnection,
+    model: Option<&str>,
+    previous: Option<&SavedTtsRoute>,
+) -> Option<SavedTtsRoute> {
+    let valid = match model {
+        Some(id) => conn.models.iter().any(|choice| choice.id == id),
+        None => conn.models.is_empty() || conn.offers_provider_default(),
+    };
+    if !valid {
+        return None;
+    }
+    let mut route = previous
+        .filter(|route| route.connection_id == conn.id)
+        .cloned()
+        .unwrap_or_else(|| SavedTtsRoute {
+            connection_id: conn.id.clone(),
+            ..Default::default()
+        });
+    // A bare row before discovery is not an explicit request to change a saved model.
+    if model.is_some() || !conn.supports_model_discovery() || !conn.models.is_empty() {
+        route.model = model.map(str::to_owned);
+    }
+    Some(route)
+}
+
+fn assigned_connections<'a>(
+    settings: &SettingsFile,
+    connections: &'a [SavedTtsConnection],
+) -> Vec<&'a SavedTtsConnection> {
+    let extra = load_extra_languages(settings);
+    let routes = load_routes(settings);
+    connections
+        .iter()
+        .filter(|conn| {
+            routes.iter().any(|(code, route)| {
+                route.connection_id == conn.id
+                    && (DEFAULT_LANG_CODES.contains(&code.as_str()) || extra.contains(code))
+                    && conn.supports_language(code)
+            })
+        })
+        .collect()
+}
+
+fn catalog_targets<'a>(
+    settings: &SettingsFile,
+    connections: &'a [SavedTtsConnection],
+    only: Option<&str>,
+) -> Vec<(&'a SavedTtsConnection, bool)> {
+    let assigned = assigned_connections(settings, connections);
+    connections
+        .iter()
+        .filter(|conn| only.is_none_or(|id| conn.id == id))
+        .filter_map(|conn| {
+            let with_voices = assigned.contains(&conn);
+            // Load discoverable models even before a language is assigned.
+            (with_voices || conn.supports_model_discovery()).then_some((conn, with_voices))
+        })
+        .collect()
+}
+
 impl SettingsView {
+    pub(in crate::settings) fn refresh_speech_catalogs(
+        &self,
+        only: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(speech) = &self.speech else { return };
+        if !self.opened || self.active != SettingsSection::Speech {
+            return;
+        }
+        let settings = self.store.snapshot();
+        let connections = speech.read(cx).connections(&settings);
+        for (conn, with_voices) in catalog_targets(&settings, &connections, only) {
+            speech.update(cx, |ctrl, cx| ctrl.fetch_catalogs(conn, with_voices, cx));
+        }
+        cx.notify();
+    }
+
+    pub(in crate::settings) fn speech_catalog_updated(
+        &mut self,
+        id: &str,
+        prefetch: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.opened
+            || self.active != SettingsSection::Speech
+            || self
+                .speech_state
+                .as_ref()
+                .is_some_and(|state| state.editor.is_some())
+        {
+            return;
+        }
+        let settings = self.store.snapshot();
+        let Some(speech) = &self.speech else { return };
+        let connections = speech.read(cx).connections(&settings);
+        let Some(conn) = connections.iter().find(|conn| conn.id == id) else {
+            return;
+        };
+        if !prefetch && !assigned_connections(&settings, &connections).contains(&conn) {
+            return;
+        }
+        if !speech.read(cx).is_loading_voices(conn)
+            && let Some(error) = speech.read(cx).catalog_error(conn).map(str::to_owned)
+        {
+            self.error(error, cx);
+        }
+        cx.notify();
+    }
+
     pub(in crate::settings) fn speech_set_row_engine(
         &mut self,
         lang_code: &str,
-        connection_id: &str,
+        selection: &str,
         cx: &mut Context<Self>,
     ) {
-        if let Some(ctrl) = &self.speech {
-            ctrl.update(cx, |c, cx| c.stop_slot(&format!("test-{lang_code}"), cx));
-        }
-        let code = lang_code.to_owned();
-        let (id, model) = connection_id
+        let Some(ctrl) = &self.speech else { return };
+        let settings = self.store.snapshot();
+        let (id, model) = selection
             .split_once(':')
-            .map_or((connection_id, None), |(id, model)| {
-                (id, Some(model.to_owned()))
-            });
-        let chosen = id.to_owned();
+            .map_or((selection, None), |(id, model)| (id, Some(model)));
+        let chosen = if id == "__os__" {
+            None
+        } else {
+            let connections = ctrl.read(cx).connections(&settings);
+            let Some(conn) = connections
+                .iter()
+                .find(|conn| conn.id == id && conn.supports_language(lang_code))
+            else {
+                return;
+            };
+            let Some(route) = selected_route(conn, model, load_routes(&settings).get(lang_code))
+            else {
+                return;
+            };
+            Some(route)
+        };
+        ctrl.update(cx, |c, cx| c.stop_slot(&format!("test-{lang_code}"), cx));
+        let code = lang_code.to_owned();
         let saved = self.change(
             SettingsChange::Speech,
             move |settings| {
                 let mut routes = load_routes(settings);
-                if chosen == "__os__" || chosen.is_empty() {
-                    routes.remove(&code);
+                if let Some(route) = chosen {
+                    routes.insert(code, route);
                 } else {
-                    let route = routes.entry(code).or_default();
-                    if route.connection_id != chosen {
-                        *route = SavedTtsRoute {
-                            connection_id: chosen,
-                            ..Default::default()
-                        };
-                    }
-                    route.model = model;
+                    routes.remove(&code);
                 }
                 let routes_obj: serde_json::Map<String, Value> =
                     routes.into_iter().map(|(k, v)| (k, v.to_json())).collect();
@@ -408,8 +464,11 @@ impl SettingsView {
             },
             cx,
         );
-        if saved && let Some(st) = &mut self.speech_state {
-            st.manual_voice_inputs.remove(lang_code);
+        if saved {
+            if let Some(st) = &mut self.speech_state {
+                st.manual_voice_inputs.remove(lang_code);
+            }
+            self.refresh_speech_catalogs(Some(id), cx);
         }
     }
 
@@ -429,19 +488,27 @@ impl SettingsView {
                 .read(cx)
                 .connections(&settings)
                 .into_iter()
-                .find(|conn| conn.id == route.connection_id)
+                .find(|conn| conn.id == route.connection_id && conn.supports_language(lang_code))
         {
             let mut updated = route.clone();
-            let voice_label = speech
+            let Some(voice_label) = speech
                 .read(cx)
                 .voices_for_connection(&conn)
-                .and_then(|vs| vs.iter().find(|v| v.id == chosen).map(|v| v.label.clone()));
+                .and_then(|vs| {
+                    vs.iter().find(|v| {
+                        v.id == chosen && crate::speech_controller::voice_matches(v, lang_code)
+                    })
+                })
+                .map(|voice| voice.label.clone())
+            else {
+                return;
+            };
             let saved = self.change(
                 SettingsChange::Speech,
                 move |settings| {
                     let mut routes = load_routes(settings);
                     updated.voice_id = Some(chosen);
-                    updated.voice_label = voice_label;
+                    updated.voice_label = Some(voice_label);
                     routes.insert(code, updated);
                     let obj: serde_json::Map<String, Value> =
                         routes.into_iter().map(|(k, v)| (k, v.to_json())).collect();
@@ -506,8 +573,9 @@ impl SettingsView {
     }
 
     pub(in crate::settings) fn speech_add_language(&mut self, code: &str, cx: &mut Context<Self>) {
+        let restored = load_routes(&self.store.snapshot()).remove(code);
         let code = code.to_owned();
-        self.change(
+        let saved = self.change(
             SettingsChange::Speech,
             move |settings| {
                 let mut extra = load_extra_languages(settings);
@@ -522,52 +590,16 @@ impl SettingsView {
             },
             cx,
         );
+        if saved && let Some(route) = restored {
+            self.refresh_speech_catalogs(Some(&route.connection_id), cx);
+        }
     }
 
-    pub(in crate::settings) fn refresh_os_voices(
-        &mut self,
-        notify_error: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(st) = &mut self.speech_state {
-            st.os_voices = OsVoicesStatus::Loading;
+    pub(in crate::settings) fn refresh_os_voices(&mut self, cx: &mut Context<Self>) {
+        if let Some(ctrl) = &self.speech {
+            ctrl.update(cx, |ctrl, cx| ctrl.load_system_voices(cx));
+            cx.notify();
         }
-        cx.notify();
-
-        let connection = Connection {
-            id: "system".into(),
-            name: ui_text!("speech_controller.load_system_voices.voice").into(),
-            kind: Engine::System,
-            url: None,
-            model: None,
-        };
-        let task = self
-            .runtime
-            .spawn(async move { tts_list_voices(connection).await });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = weak.update(cx, |this, cx| {
-                if let Some(ctrl) = &this.speech {
-                    let voices = result.as_ref().ok().cloned().unwrap_or_default();
-                    ctrl.update(cx, |ctrl, cx| ctrl.set_system_voices(voices, cx));
-                }
-                if let Some(st) = &mut this.speech_state {
-                    match result {
-                        Ok(voices) => {
-                            st.os_voices = OsVoicesStatus::Loaded(voices);
-                        }
-                        Err(err) => {
-                            st.os_voices = OsVoicesStatus::Failed;
-                            if notify_error {
-                                this.error(err, cx);
-                            }
-                        }
-                    }
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     pub(in crate::settings) fn speech_remove_language(

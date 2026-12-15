@@ -1,4 +1,15 @@
-use super::*;
+use super::presets::ApiKeyGuide;
+use crate::{
+    assets::{PhosphorIcon as I, icon, mono_logo_svg},
+    components::{ButtonSize, ButtonVariant, mumo_button, reveal::reveal_lazy},
+    motion::rgba_alpha,
+    settings::parts::{group_row, group_surface},
+};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, FontWeight, IntoElement, ParentElement, SharedString, Styled,
+    Window, div, prelude::FluentBuilder as _, px, rgb,
+};
+use mumo_core::{byok::types::CHATGPT_USAGE_SETTINGS_URL, theme::ThemePalette};
 
 /// Renders the direct API key creation link and a collapsed-by-default "取得手順" disclosure.
 pub(crate) fn render_api_key_guide(
@@ -17,19 +28,19 @@ pub(crate) fn render_api_key_guide(
         open,
         move |_, _| {
             let step1 = if guide.is_gemini {
-                ui_text!("settings.providers.api_key_guide.step_1_gemini").to_owned()
+                ui_text!("settings.providers.api_key_guide.open_gemini_console").to_owned()
             } else {
                 ui_fmt!(
-                    "settings.providers.api_key_guide.step_1_generic",
+                    "settings.providers.api_key_guide.open_service_console",
                     service = guide.service_name
                 )
             };
             let step2 = if guide.is_gemini {
-                ui_text!("settings.providers.api_key_guide.step_2_gemini")
+                ui_text!("settings.providers.api_key_guide.create_gemini_key")
             } else {
-                ui_text!("settings.providers.api_key_guide.step_2_generic")
+                ui_text!("settings.providers.api_key_guide.create_service_key")
             };
-            let step3 = ui_text!("settings.providers.api_key_guide.step_3");
+            let step3 = ui_text!("settings.providers.api_key_guide.paste_into_mumo");
             let steps = [SharedString::from(step1), step2.into(), step3.into()];
             group_surface(&palette)
                 .p(px(12.))

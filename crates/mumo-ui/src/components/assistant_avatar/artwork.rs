@@ -25,8 +25,8 @@ impl Artwork {
     }
 
     fn new(variant: AvatarVariant) -> Self {
-        // The 64×64 outlines, details and eye positions come from
-        // backup/src/components/assistant-avatar.tsx. Keep the existing settings IDs.
+        // 64×64 SVG outlines, details, and eye positions for each avatar variant.
+        // Keep the existing settings IDs.
         let (paths, eye_color, eyes, round_eyes) = match variant {
             AvatarVariant::Ghost => (
                 r##"<path fill="#A1BBE9" d="M32 6.5C45.4 6.5 55 17.1 55 30.5V51C55 56.7 48.7 58.7 45.2 54.8L43.3 52.8C41.8 51.2 39.2 51.4 37.8 53.1L36.7 54.5C34.4 57.5 29.6 57.5 27.3 54.5L26.2 53.1C24.8 51.4 22.2 51.2 20.7 52.8L18.8 54.8C15.3 58.7 9 56.7 9 51V30.5C9 17.1 18.6 6.5 32 6.5Z"/>"##,
@@ -82,7 +82,7 @@ impl Artwork {
         let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {VIEW_BOX_SIZE} {VIEW_BOX_SIZE}">{paths}</svg>"#
         );
-        let tree = Tree::from_str(&svg, &Default::default(), &Default::default())
+        let tree = Tree::from_str(&svg, &Default::default())
             .expect("valid assistant avatar SVG");
         let layers = tree
             .root()

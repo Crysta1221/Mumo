@@ -11,7 +11,7 @@ impl SettingsView {
     ) {
         let search = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(ui_text!("settings.glossary.begin_glossary.placeholder"))
+                .placeholder(ui_text!("settings.glossary.filter_placeholder"))
         });
         let events = cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -48,11 +48,11 @@ impl SettingsView {
             .collect();
         let heading = parts::section_heading()
             .child(parts::row_copy(
-                ui_fmt!("settings.glossary.glossary_page.term",
+                ui_fmt!("settings.glossary.saved_term_count",
                     terms.len()
                 ),
                 Some(ui_text!(
-                    "settings.glossary.glossary_page.translation_chat_settings_term"
+                    "settings.glossary.use_glossary_hint"
                 )),
                 &p,
             ))
@@ -70,7 +70,7 @@ impl SettingsView {
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.confirm(
-                                    ui_text!("settings.glossary.glossary_page.term_item_delete"),
+                                    ui_text!("settings.glossary.delete_all_confirmation"),
                                     |this, cx| {
                                         this.set_extra(
                                             SettingsChange::Glossary,
@@ -98,14 +98,14 @@ impl SettingsView {
             .when(has_filter, |body| body.child(self.glossary_filter()))
             .when(terms.is_empty(), |body| {
                 body.child(parts::empty_note(
-                    ui_text!("settings.glossary.glossary_page.term_add"),
+                    ui_text!("settings.glossary.empty"),
                     &p,
                 ))
             })
             .when(!terms.is_empty() && shown.is_empty(), |body| {
                 body.child(setting_row(
-                    ui_text!("settings.glossary.glossary_page.term_error"),
-                    ui_text!("settings.glossary.glossary_page.label"),
+                    ui_text!("settings.glossary.no_matching_terms"),
+                    ui_text!("settings.glossary.try_different_filter"),
                     p,
                 ))
             })
@@ -174,7 +174,7 @@ impl SettingsView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let id = id.clone();
                     this.confirm(
-                        ui_text!("settings.glossary.glossary_row.term_delete"),
+                        ui_text!("settings.glossary.delete_term_confirmation"),
                         move |this, cx| {
                             this.change(
                                 SettingsChange::Glossary,
@@ -211,17 +211,17 @@ impl SettingsView {
             editing,
             vec![
                 (
-                    ui_text!("settings.glossary.edit_glossary.label"),
+                    ui_text!("settings.glossary.fields.source"),
                     saved("source"),
                     false,
                 ),
                 (
-                    ui_text!("settings.glossary.edit_glossary.label_2"),
+                    ui_text!("settings.glossary.fields.target"),
                     saved("target"),
                     false,
                 ),
                 (
-                    ui_text!("settings.glossary.edit_glossary.label_3"),
+                    ui_text!("settings.glossary.fields.note"),
                     saved("note"),
                     false,
                 ),
@@ -238,9 +238,9 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(13.))
-            .child(self.field(0, ui_text!("settings.glossary.edit_glossary.label")))
-            .child(self.field(1, ui_text!("settings.glossary.edit_glossary.label_2")))
-            .child(self.field(2, ui_text!("settings.glossary.glossary_form.label")))
+            .child(self.field(0, ui_text!("settings.glossary.fields.source")))
+            .child(self.field(1, ui_text!("settings.glossary.fields.target")))
+            .child(self.field(2, ui_text!("settings.glossary.fields.optional_note")))
             .child(
                 div()
                     .flex()
@@ -273,13 +273,13 @@ impl SettingsView {
             .collect();
         if fields[0].is_empty() {
             return self.error(
-                ui_text!("settings.glossary.save_glossary.input_required"),
+                ui_text!("settings.glossary.validation.source_required"),
                 cx,
             );
         }
         if fields[1].is_empty() {
             return self.error(
-                ui_text!("settings.glossary.save_glossary.input_required_2"),
+                ui_text!("settings.glossary.validation.target_required"),
                 cx,
             );
         }
@@ -292,7 +292,7 @@ impl SettingsView {
                     .as_str()
                     .is_some_and(|other| other.trim().to_lowercase() == source)
         }) {
-            return self.error(ui_text!("settings.glossary.save_glossary.label"), cx);
+            return self.error(ui_text!("settings.glossary.validation.duplicate_source"), cx);
         }
         let id = existing.unwrap_or_else(|| Uuid::new_v4().to_string());
         let mut term = terms

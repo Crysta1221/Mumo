@@ -1,5 +1,6 @@
 use super::*;
-use serde_json::json;
+use crate::byok::types::ProviderTransport;
+use serde_json::{Value, json};
 
 #[test]
 fn failed_provider_edits_preserve_files_and_skip_credentials() {
@@ -65,11 +66,9 @@ fn editor_rejects_duplicate_names_without_overwriting_providers() {
         String::new(),
     );
     store.save(&provider).unwrap();
-    let mut other = ProviderFile {
-        id: "second".into(),
-        name: " example ".into(),
-        ..provider.clone()
-    };
+    let mut other = provider.clone();
+    other.id = "second".into();
+    other.name = " example ".into();
     assert!(!store.save_with_unique_name(&other, true).unwrap());
     assert_eq!(store.list_ids().unwrap(), ["first"]);
 
@@ -98,7 +97,7 @@ fn a_stale_catalog_cannot_overwrite_or_recreate_a_provider() {
     );
     store.save(&provider).unwrap();
 
-    let refreshed = vec![serde_json::json!({"id": "new-model"})];
+    let refreshed = vec![json!({"id": "new-model"}).into()];
     assert!(
         store
             .replace_models_if_unchanged(&provider, refreshed.clone())
@@ -152,4 +151,71 @@ fn preserves_provider_metadata_and_keeps_credentials_out_of_json() {
         Value::Null
     );
     assert!(store.load("../openai").is_err());
+}
+
+#[test]
+fn provider_round_trip_keeps_legacy_nulls_invalid_fields_and_future_keys() {
+    let original = json!({
+        "id": "example", "name": "Legacy", "kind": "future_gateway",
+        "baseUrl": "https://example.com", "enabled": true, "apiKey": null,
+        "presetId": "gateway", "authMode": "future_auth", "authHeaderName": null,
+        "authHeaderPrefix": ["legacy"], "customHeaders": [null],
+        "queryParams": [{"name": "q", "value": "1", "future": true}],
+        "enabledModelIds": ["text", null, false],
+        "disabledModelIds": null, "translationOnlyModelIds": ["t"],
+        "lastConnectionStatus": "needs-update", "lastFetchedAt": 1,
+        "models": [
+            {"id": "text", "name": "Text", "manual": true, "contextWindow": null,
+             "modalities": {"input": ["text", null, 0], "source": "provider",
+                            "textChat": true, "extraModelDetail": [1, 2]}},
+            {"id": "t", "name": false, "modalities": null},
+            [], ["unexpected old model"], 3, null
+        ],
+        "futureProviderDetail": {"keep": true}
+    });
+    let mut file: ProviderFile = serde_json::from_value(original.clone()).unwrap();
+    assert_eq!(file.kind(), None);
+    assert_eq!(file.auth_mode(), None);
+    assert_eq!(file.preset_id(), Some("gateway"));
+    assert!(!file.was_verified());
+    assert_eq!(file.enabled_model_ids().collect::<Vec<_>>(), ["text"]);
+    assert!(file.models[0].manual());
+    assert!(file.models[0].modalities().unwrap().known_chat());
+    assert!(file.models[0].modalities().unwrap().supports_input("text"));
+    assert_eq!(file.models[1].name(), None);
+    assert_eq!(json!(file), original);
+
+    file.set_model_flag(ModelFlag::Enabled, "text", false);
+    file.clear_model_flags("t");
+    file.record_connection_result(Some(123));
+    let updated = json!(file);
+    assert_eq!(updated["enabledModelIds"], json!([null, false]));
+    assert_eq!(updated["translationOnlyModelIds"], json!([]));
+    assert_eq!(updated["disabledModelIds"], Value::Null);
+    assert_eq!(updated["lastFetchedAt"], 123);
+    assert_eq!(updated["lastConnectionStatus"], "verified");
+    assert_eq!(updated["customHeaders"], original["customHeaders"]);
+    assert_eq!(updated["models"], original["models"]);
+}
+
+#[test]
+fn transport_edits_preserve_nested_extensions_on_unchanged_pairs() {
+    let fixture = json!({
+        "id": "gateway", "name": "Gateway", "kind": "openai_compat",
+        "baseUrl": "https://example.com", "enabled": true, "apiKey": "do not deserialize",
+        "authMode": null, "models": [],
+        "customHeaders": [
+            {"name": "a", "value": "1", "futureKey": {"keep": true}},
+            {"name": "b", "value": "2"}
+        ]
+    });
+    let mut file: ProviderFile = serde_json::from_value(fixture).unwrap();
+    assert!(!file.extra.contains_key("apiKey"));
+    let mut transport = ProviderTransport::from_file(&file).unwrap();
+    transport.custom_headers[1].value = "changed".into();
+    transport.write_to(&mut file);
+    let saved = json!(file);
+    assert_eq!(saved["apiKey"], Value::Null);
+    assert_eq!(saved["customHeaders"][0]["futureKey"]["keep"], true);
+    assert_eq!(saved["customHeaders"][1]["value"], "changed");
 }

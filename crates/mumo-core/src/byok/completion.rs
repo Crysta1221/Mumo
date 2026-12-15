@@ -6,12 +6,10 @@ use crate::paths::AppPaths;
 use reqwest::Client;
 use reqwest::header::HeaderMap;
 
-use super::http::{
-    build_client, build_query_pairs_for_auth, build_request_headers, resolve_base_url,
-};
-use super::keys::resolve_auth_secret;
+use super::http::build_client;
 use super::managed_local::{self, Profile, Server};
 use super::providers;
+use super::transport::{ProviderTransport, ResolvedTransport};
 use super::types::{AuthMode, CompleteInput, CompleteResult, ProviderKind, ProviderTarget};
 
 const COMPLETION_TIMEOUT: Duration = Duration::from_secs(120);
@@ -53,6 +51,13 @@ impl PreparedTarget {
 
     pub(crate) fn is_local(&self) -> bool {
         self.local_profile.is_some() || super::http::is_local_url(&self.base_url)
+    }
+
+    /// OAuth tokens must be refreshed through preparation; local servers may have exited.
+    pub(crate) fn reusable_for_passage(&self) -> bool {
+        self.auth_mode != AuthMode::OAuth
+            && (self.kind != ProviderKind::ManagedLocal
+                || self.local_server.as_deref().is_some_and(Server::alive))
     }
 
     pub(crate) fn capture_parallelism(&self) -> usize {
@@ -113,18 +118,11 @@ pub(crate) async fn prepare_target(
             local_profile: Some(profile),
         });
     }
-    let api_key =
-        resolve_auth_secret(&target.provider_id, target.kind, target.auth_mode, None).await?;
-    let base_url = resolve_base_url(target.kind, target.auth_mode, &target.base_url)?;
-    let headers = build_request_headers(
-        target.kind,
-        target.auth_mode,
-        target.auth_header_name.as_deref(),
-        target.auth_header_prefix.as_deref(),
-        api_key.as_deref(),
-        &target.custom_headers,
-    )?;
-    let query = build_query_pairs_for_auth(target.auth_mode, &target.query_params);
+    let ResolvedTransport {
+        base_url,
+        headers,
+        query,
+    } = ProviderTransport::from(target).resolve(None).await?;
     Ok(PreparedTarget {
         provider_id: target.provider_id.clone(),
         model: model.to_string(),
@@ -145,11 +143,6 @@ static NO_TEMPERATURE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 fn no_temperature() -> &'static Mutex<HashSet<String>> {
     NO_TEMPERATURE.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-/// Whether an error says the model refused the sampling temperature.
-pub(super) fn refuses_temperature(message: &str) -> bool {
-    message.to_ascii_lowercase().contains("temperature")
 }
 
 impl PreparedTarget {
@@ -176,66 +169,23 @@ impl PreparedTarget {
             set.insert(self.temperature_key());
         }
     }
-
-    pub(crate) async fn complete(
-        &self,
-        client: &Client,
-        system_prompt: &str,
-        user_prompt: &str,
-        temperature: Option<f32>,
-    ) -> Result<CompleteResult, String> {
-        let client = self
-            .local_server
-            .as_ref()
-            .map_or(client, |server| &server.client);
-        let temperature = self.effective_temperature(temperature);
-        match self
-            .complete_once(client, system_prompt, user_prompt, temperature)
-            .await
-        {
-            Err(message) if temperature.is_some() && refuses_temperature(&message) => {
-                self.remember_temperature_refused();
-                self.complete_once(client, system_prompt, user_prompt, None)
-                    .await
-            }
-            result => result,
-        }
-    }
-
-    async fn complete_once(
-        &self,
-        client: &Client,
-        system_prompt: &str,
-        user_prompt: &str,
-        temperature: Option<f32>,
-    ) -> Result<CompleteResult, String> {
-        if self.auth_mode == AuthMode::OAuth {
-            // ChatGPT OAuth plan usage requires streaming the Responses API with store=false.
-            let mut sink = |_: &str| {};
-            return self
-                .stream(client, system_prompt, user_prompt, temperature, &mut sink)
-                .await;
-        }
-        providers::complete(self, client, system_prompt, user_prompt, temperature).await
-    }
 }
 
 pub async fn byok_complete(
     paths: &AppPaths,
     input: CompleteInput,
 ) -> Result<CompleteResult, String> {
-    let target = ProviderTarget {
+    let target = ProviderTransport {
         provider_id: input.provider_id,
         kind: input.kind,
         base_url: input.base_url,
-        model: input.model,
         auth_mode: input.auth_mode,
         auth_header_name: input.auth_header_name,
         auth_header_prefix: input.auth_header_prefix,
         custom_headers: input.custom_headers,
         query_params: input.query_params,
-        translation_only: false,
-    };
+    }
+    .target(input.model, false);
     let prepared = prepare_target(paths, &target).await?;
     let client = build_completion_client()?;
     prepared

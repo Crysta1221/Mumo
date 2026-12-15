@@ -1,10 +1,10 @@
 {
   "adjust": "Adjust",
   "ask": "Ask",
-  "back_check.label": "Meaning is preserved accurately",
-  "back_check.label_2": "Understood, with room for improvement",
-  "back_check.label_3": "Contains inaccuracies",
-  "back_section.back_translation_error": "Failed to get back-translation",
-  "translation_card.back_translation": "Back-translation",
-  "translation_card.style": "Style:"
+  "back_check.meaning_preserved": "Meaning is preserved accurately",
+  "back_check.room_for_improvement": "Understood, with room for improvement",
+  "back_check.inaccuracies": "Contains inaccuracies",
+  "back_status.back_translation_error": "Failed to get back-translation",
+  "result.back_translation": "Back-translation",
+  "result.style": "Style:"
 }

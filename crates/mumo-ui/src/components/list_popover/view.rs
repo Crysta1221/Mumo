@@ -5,7 +5,7 @@ impl Render for ListPopoverList {
         let Some(palette) = self.palette else {
             return div().into_any_element();
         };
-        let dark = Oklch::from_color(palette.background).l < 0.5;
+        let dark = palette.is_dark();
         let show_search = self.show_search();
         let highlighted = self.highlighted;
         let key_nav = self.key_nav_active;
@@ -17,6 +17,7 @@ impl Render for ListPopoverList {
         let accent_fg: Hsla = rgb(palette.accent_foreground.rgb()).into();
         let ring_color: Hsla = rgb(palette.ring.rgb()).into();
         let scroll = self.scroll.clone();
+        let scope = cx.entity_id();
 
         let max_list_h = self.fixed_list_height.unwrap_or(LIST_HEIGHT).min(
             self.available_height.map_or(f32::INFINITY, |height| {
@@ -25,7 +26,7 @@ impl Render for ListPopoverList {
         );
         let has_overflow = self.visible.height > max_list_h;
         let mut rows = div()
-            .id("list-popover-scroll")
+            .id(SharedString::from(format!("list-popover-scroll-{scope:?}")))
             .max_h(px(max_list_h))
             .when(self.fixed_list_height.is_some(), |list| {
                 list.h(px(max_list_h))
@@ -99,7 +100,10 @@ impl Render for ListPopoverList {
                                 })
                                 .child(
                                     div()
-                                        .id(SharedString::from(format!("popover-item-{}", item.id)))
+                                        .id(SharedString::from(format!(
+                                            "popover-item-{scope:?}-{index}-{}",
+                                            item.id
+                                        )))
                                         .relative()
                                         .flex()
                                         .flex_shrink_0()
@@ -200,7 +204,7 @@ impl Render for ListPopoverList {
         }
 
         div()
-            .id("list-popover-surface")
+            .id(SharedString::from(format!("list-popover-surface-{scope:?}")))
             .when(!show_search, |surface| {
                 surface.track_focus(&self.list_focus)
             })
@@ -287,7 +291,7 @@ impl Render for ListPopoverList {
                         .border_color(rgba_alpha(palette.border, 0.60))
                         .child(
                             div()
-                                .id("list-popover-footer")
+                                .id(SharedString::from(format!("list-popover-footer-{scope:?}")))
                                 .flex()
                                 .items_center()
                                 .gap(px(10.))

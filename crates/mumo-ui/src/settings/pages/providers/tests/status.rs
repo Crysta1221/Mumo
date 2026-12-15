@@ -28,7 +28,9 @@ fn provider_status_distinguishes_oauth_reauth_from_not_connected() {
         "openai".into(),
         OPENAI_OFFICIAL_BASE_URL.into(),
     );
-    provider.extra.insert("authMode".into(), json!("oauth"));
+    let mut transport = mumo_core::byok::types::ProviderTransport::from_file(&provider).unwrap();
+    transport.auth_mode = AuthMode::OAuth;
+    transport.write_to(&mut provider);
 
     let mut state = ProvidersState::new();
     state.oauth_connected.insert("chatgpt-oauth".into(), false);

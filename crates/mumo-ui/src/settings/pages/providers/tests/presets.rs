@@ -9,13 +9,11 @@ fn added_presets_are_independent_of_names_status_and_api_kind() {
         String::new(),
     );
     saved.enabled = false;
-    saved
-        .extra
-        .insert("presetId".into(), json!("chatgpt-oauth"));
+    saved.set_preset_id("chatgpt-oauth");
     let files = [saved];
     let chatgpt = PRIMARY_PRESETS[1];
     let openai = OTHER_PRESETS
-        .into_iter()
+        .iter()
         .find(|preset| preset.preset_id == "openai")
         .unwrap();
     assert_eq!(chatgpt.existing(&files), Some(&files[0]));
@@ -33,7 +31,7 @@ fn new_connections_check_stored_presets_but_gateways_get_distinct_ids() {
         "openai".into(),
         String::new(),
     );
-    saved.extra.insert("presetId".into(), json!("openai"));
+    saved.set_preset_id("openai");
     store.save(&saved).unwrap();
     assert!(ProviderPreset::resolve_id(&store, "openai", None).is_err());
     assert_eq!(
@@ -42,7 +40,7 @@ fn new_connections_check_stored_presets_but_gateways_get_distinct_ids() {
     );
     let gateway = ProviderPreset::resolve_id(&store, "gateway", None).unwrap();
     saved.id = gateway.clone();
-    saved.extra.insert("presetId".into(), json!("gateway"));
+    saved.set_preset_id("gateway");
     store.save(&saved).unwrap();
     let next = ProviderPreset::resolve_id(&store, "gateway", None).unwrap();
     assert_ne!(gateway, next);
@@ -55,7 +53,7 @@ fn new_connections_check_stored_presets_but_gateways_get_distinct_ids() {
 
 #[test]
 fn only_gateway_and_local_models_remain_addable() {
-    for preset in PRIMARY_PRESETS.into_iter().chain(OTHER_PRESETS) {
+    for preset in presets::PRESETS {
         let file = ProviderFile::new(
             preset.preset_id.into(),
             "Renamed".into(),
@@ -88,6 +86,11 @@ fn other_presets_keep_ollama_lmstudio_and_gateway_accessible() {
     assert!(ids.contains(&"ollama"));
     assert!(ids.contains(&"lmstudio"));
     assert!(ids.contains(&"gateway"));
+    let anthropic = OTHER_PRESETS
+        .iter()
+        .find(|p| p.preset_id == "anthropic")
+        .unwrap();
+    assert_eq!(anthropic.default_url, "https://api.anthropic.com/v1");
 }
 
 #[test]
@@ -106,7 +109,7 @@ fn api_key_guide_exposes_official_gemini_and_hides_for_oauth_and_gateway() {
 #[test]
 fn saved_presets_keep_their_editor_mode() {
     let mut ids = std::collections::HashSet::new();
-    for preset in PRIMARY_PRESETS.into_iter().chain(OTHER_PRESETS) {
+    for preset in presets::PRESETS {
         assert!(
             ids.insert(preset.preset_id),
             "duplicate {}",

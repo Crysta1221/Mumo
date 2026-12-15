@@ -1,5 +1,5 @@
 use super::*;
-use crate::byok::http::send_get_json;
+use crate::byok::http::RequestError;
 use reqwest::Client;
 use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
@@ -88,10 +88,11 @@ fn speech_uses_explicit_capabilities_and_exact_catalog_entries() {
         "id": "gemini-2.5-flash-preview-tts",
         "modalities": { "source": "provider", "input": ["text"], "output": ["audio"], "lifecycle": "deprecated" }
     });
-    let reconciled = reconcile_saved_model_modalities(ProviderKind::Gemini, url, &[stored]);
-    let modalities = reconciled[0].as_ref().unwrap();
-    assert_eq!(modalities["speechSynthesis"], true);
-    assert_eq!(modalities["lifecycle"], "deprecated");
+    let stored = [stored.into()];
+    let reconciled = reconcile_saved_model_modalities(ProviderKind::Gemini, url, &stored);
+    let modalities = reconciled[0].as_deref().unwrap();
+    assert!(modalities.speech_synthesis());
+    assert_eq!(modalities.lifecycle(), Some("deprecated"));
 }
 
 #[test]
@@ -166,9 +167,17 @@ async fn model_discovery_preserves_forbidden_response_details() {
     let client = Client::builder().no_proxy().build().unwrap();
     let headers = HeaderMap::new();
     for (_, expected) in responses {
-        let (status, message) = send_get_json(&client, &format!("{url}/models"), &headers, &[])
-            .await
-            .unwrap_err();
+        let RequestError {
+            status, message, ..
+        } = ProviderClient {
+            client: &client,
+            headers: &headers,
+            query: &[],
+            auth_mode: AuthMode::Default,
+        }
+        .get_json(&format!("{url}/models"))
+        .await
+        .unwrap_err();
         assert_eq!(status, Some(reqwest::StatusCode::FORBIDDEN));
         assert!(message.contains(expected), "{message}");
     }

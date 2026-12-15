@@ -20,10 +20,13 @@ async fn finds_tts_on_later_pages_and_preserves_query() {
     ])
     .await;
     let models = list_models(
-        &Client::new(),
+        ProviderClient {
+            client: &reqwest::Client::new(),
+            headers: &reqwest::header::HeaderMap::new(),
+            query: &[("key".into(), "test".into())],
+            auth_mode: crate::byok::types::AuthMode::Default,
+        },
         &base,
-        &HeaderMap::new(),
-        &[("key".into(), "test".into())],
     )
     .await
     .unwrap();

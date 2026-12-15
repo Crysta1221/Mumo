@@ -1,19 +1,4 @@
-// These values are used by existing settings files and saved turns.
-pub const NATURAL: &str = "自然";
-pub const LITERAL: &str = "直訳";
-pub const CONCISE: &str = "簡潔";
-pub const STANDARD: &str = "標準";
-pub const DETAILED: &str = "詳しく";
-pub const ENABLED: &str = "あり";
-pub const DISABLED: &str = "なし";
-pub const MULTIPLE: &str = "複数案";
-pub const CORRECTION: &str = "添削";
-pub const EXPLAIN: &str = "解説";
-pub const DRILL: &str = "特訓";
-pub const BEGINNER: &str = "初級";
-pub const INTERMEDIATE: &str = "中級";
-pub const ADVANCED: &str = "上級";
-pub const DEFAULT_JAPANESE_FORM: &str = "お任せ";
+pub use mumo_core::storage::config::values::*;
 
 // Keep presentation separate so a translated label can never become a saved value.
 pub fn label(value: &str) -> &str {

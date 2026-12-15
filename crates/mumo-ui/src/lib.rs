@@ -11,6 +11,7 @@ mod message;
 pub mod motion;
 mod onboarding;
 mod preferences;
+mod providers;
 mod settings;
 mod snapshot_download;
 pub mod speech_controller;

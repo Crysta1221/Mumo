@@ -32,6 +32,78 @@ fn credentials_are_pinned_to_the_preset_even_for_imported_settings() {
 }
 
 #[tokio::test]
+async fn model_discovery_uses_workspace_auth_and_keeps_the_server_order() {
+    let (base, server) = serve(vec![Response::json(
+        "200 OK",
+        json!({"models": [
+            {"id": "waffle:0.1-flash-preview", "name": "Waffle Mono 0.1 Flash Preview", "channels": 1},
+            {"id": "waffle:0.1-preview", "name": "Waffle Mono 0.1 Preview", "realtime": true},
+            {"id": "waffle:0.1-stereo-preview", "name": "Waffle Stereo 0.1 Preview", "channels": 2},
+            {"id": "waffle:future", "name": "New model", "capabilities": ["tts"]},
+            {"id": "waffle:future", "name": "Duplicate"},
+            {"id": "voice-01", "name": "Not a Waffle model"},
+            {"id": "waffle:", "name": "Empty ID"},
+            {"id": "waffle:blank", "name": "  "},
+        ]}),
+    )])
+    .await;
+    let connection = request().connection;
+    let base = format!("{base}/v1");
+    let mut api = Aniwaffle::new(&connection, Some("awp_fixture")).unwrap();
+    api.base = &base;
+    let models = api.models().await.unwrap();
+    assert_eq!(
+        models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "waffle:0.1-flash-preview",
+            "waffle:0.1-preview",
+            "waffle:0.1-stereo-preview",
+            "waffle:future"
+        ]
+    );
+    assert_eq!(models[3].name, "New model");
+    let requests = server.await.unwrap();
+    assert!(requests[0].head.starts_with("GET /v1/models "));
+    assert!(requests[0].body.is_empty());
+    assert!(
+        requests[0]
+            .head
+            .to_ascii_lowercase()
+            .contains("authorization: bearer awp_fixture")
+    );
+}
+
+#[tokio::test]
+async fn model_discovery_rejects_redirects_wrong_schema_and_server_details() {
+    let (base, server) = serve(vec![
+        Response::redirect("302 Found", "/redirected"),
+        Response::json("200 OK", json!({"voices": [{"id": "voice-01"}]})),
+        Response::json("401 Unauthorized", json!({"message": "awp_fixture"})),
+        Response::json("402 Payment Required", json!({})),
+    ])
+    .await;
+    let base = format!("{base}/v1");
+    let mut api = Aniwaffle::new(&request().connection, Some("awp_fixture")).unwrap();
+    api.base = &base;
+    assert!(api.models().await.unwrap_err().contains("302"));
+    assert!(api.models().await.is_err());
+    let error = api.models().await.unwrap_err();
+    assert!(error.contains("401"));
+    assert!(!error.contains("awp_fixture"));
+    assert_eq!(api.models().await.unwrap_err(), ANIWAFFLE_CREDIT_ERROR);
+    assert!(
+        server
+            .await
+            .unwrap()
+            .iter()
+            .all(|request| request.head.starts_with("GET /v1/models "))
+    );
+}
+
+#[tokio::test]
 async fn voices_and_saved_model_use_workspace_auth_and_local_rate() {
     let audio = b"RIFF\x24\0\0\0WAVE";
     let wav = || Response {

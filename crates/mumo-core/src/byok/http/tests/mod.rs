@@ -1,3 +1,4 @@
+use super::errors::{error_detail, http_error_message};
 use super::*;
 use std::time::Duration;
 
@@ -149,7 +150,14 @@ async fn follows_a_same_origin_redirect_with_its_headers() {
     ])
     .await;
     let client = build_client(Duration::from_secs(10)).unwrap();
-    let value = send_get_json(&client, &format!("{base}/chat"), &secret_headers(), &[]).await;
+    let value = ProviderClient {
+        client: &client,
+        headers: &secret_headers(),
+        query: &[],
+        auth_mode: AuthMode::XApiKey,
+    }
+    .get_json(&format!("{base}/chat"))
+    .await;
     assert_eq!(value.unwrap(), serde_json::json!({ "ok": true }));
 
     let requests = server.await.unwrap();
@@ -173,8 +181,17 @@ async fn stops_a_cross_origin_redirect_instead_of_leaking_headers() {
     )])
     .await;
     let client = build_client(Duration::from_secs(10)).unwrap();
-    let result = send_get_json(&client, &format!("{base}/chat"), &secret_headers(), &[]).await;
-    let (status, message) = result.unwrap_err();
+    let result = ProviderClient {
+        client: &client,
+        headers: &secret_headers(),
+        query: &[],
+        auth_mode: AuthMode::XApiKey,
+    }
+    .get_json(&format!("{base}/chat"))
+    .await;
+    let RequestError {
+        status, message, ..
+    } = result.unwrap_err();
     assert_eq!(status, Some(reqwest::StatusCode::FOUND), "{message}");
     assert!(message.contains("302"), "{message}");
 
@@ -287,4 +304,79 @@ fn classifies_siwc_structured_errors() {
         ByokErrorKind::classify(&oauth_401),
         ByokErrorKind::OAuthReauthRequired
     );
+}
+
+#[test]
+fn distinguishes_loopback_from_a_wildcard_bind_address() {
+    for base in [
+        "http://localhost:11434",
+        "https://127.0.0.2/v1",
+        "http://[::1]",
+    ] {
+        assert!(is_loopback_url(base), "{base}");
+    }
+    assert!(is_local_url("http://0.0.0.0"));
+    for base in ["http://0.0.0.0", "https://example.com", "file://localhost/"] {
+        assert!(!is_loopback_url(base), "{base}");
+    }
+}
+
+#[test]
+fn retry_requires_a_specific_temperature_rejection() {
+    for body in [
+        r#"{"error":{"code":"unsupported_value","param":"temperature"}}"#,
+        r#"{"error":{"message":"Unsupported parameter: 'temperature'."}}"#,
+        "This model does not support temperature.",
+        "Temperature is not supported with this model.",
+    ] {
+        assert!(rejects_temperature(StatusCode::BAD_REQUEST, body), "{body}");
+        assert!(
+            rejects_temperature(StatusCode::UNPROCESSABLE_ENTITY, body),
+            "{body}"
+        );
+        assert!(!rejects_temperature(StatusCode::TOO_MANY_REQUESTS, body));
+        assert!(!rejects_temperature(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            body
+        ));
+        assert!(!rejects_temperature(StatusCode::UNAUTHORIZED, body));
+    }
+    for body in [
+        r#"{"error":{"param":"top_p","message":"temperature is not supported"}}"#,
+        r#"{"error":{"param":"max_tokens","code":"unsupported_parameter"}}"#,
+        "Invalid model; temperature parameter was 0.2.",
+        "Unsupported parameter: max_temperature",
+        "Temperature is high, try again later.",
+    ] {
+        assert!(
+            !rejects_temperature(StatusCode::BAD_REQUEST, body),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn model_discovery_propagates_auth_mode_to_http_errors() {
+    use crate::byok::types::ByokErrorKind;
+    let (url, server) = serve(vec![Response::json(
+        "401 Unauthorized",
+        serde_json::json!({"detail": "session expired"}),
+    )])
+    .await;
+    let client = build_client(Duration::from_secs(5)).unwrap();
+    let err = ProviderClient {
+        client: &client,
+        headers: &HeaderMap::new(),
+        query: &[],
+        auth_mode: AuthMode::OAuth,
+    }
+    .get_json(&url)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        ByokErrorKind::classify(&err.message),
+        ByokErrorKind::OAuthReauthRequired
+    );
+    assert!(!err.rejects_temperature);
+    assert_eq!(server.await.unwrap().len(), 1);
 }

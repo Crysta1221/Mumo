@@ -29,7 +29,7 @@ impl SettingsView {
                     .min_h(px(32.))
                     .py(px(0.))
                     .child(row_copy(
-                        ui_text!("settings.providers.provider_editor_subpage.enabled"),
+                        ui_text!("settings.providers.form.enabled"),
                         None,
                         &p,
                     ))
@@ -37,7 +37,7 @@ impl SettingsView {
                         mumo_switch("provider-ed-enabled", provider.enabled, &p, scheme)
                             .disabled(busy)
                             .accessibility_label(ui_fmt!(
-                                "settings.providers.provider_editor_subpage.accessible_name",
+                                "settings.providers.form.toggle_accessible_name",
                                 crate::turn_config::provider_display_name(provider)
                             ))
                             .on_toggle(cx.listener(move |this, &next, _, cx| {
@@ -63,7 +63,7 @@ impl SettingsView {
                 body.push(self.provider_models_card(provider, ed, busy, &p, scheme, cx));
             }
         } else {
-            let protocol_label = ui_text!("settings.providers.provider_editor_subpage.field_label");
+            let protocol_label = ui_text!("settings.providers.fields.protocol");
             let identity_col = div()
                 .flex()
                 .flex_col()
@@ -79,7 +79,7 @@ impl SettingsView {
                                 .flex_col()
                                 .gap(px(6.))
                                 .child(field_label(
-                                    ui_text!("settings.providers.open_provider_editor.connection"),
+                                    ui_text!("settings.providers.fields.display_name"),
                                     &p,
                                 ))
                                 .child(
@@ -100,10 +100,10 @@ impl SettingsView {
                                             GATEWAY_KINDS
                                                 .iter()
                                                 .map(|(kind, label)| {
-                                                    SelectOption::new(kind_label(*kind), label())
+                                                    SelectOption::new(kind.id(), label())
                                                 })
                                                 .collect(),
-                                            kind_label(ed.kind),
+                                            ed.kind.id(),
                                             &p,
                                             scheme,
                                         )
@@ -111,10 +111,10 @@ impl SettingsView {
                                         .disabled(busy)
                                         .accessibility_label(protocol_label)
                                         .on_change(
-                                            cx.listener(|this, label, _, cx| {
+                                            cx.listener(|this, key, _, cx| {
                                                 if let Some((kind, _)) = GATEWAY_KINDS
                                                     .iter()
-                                                    .find(|(kind, _)| kind_label(*kind) == label)
+                                                    .find(|(kind, _)| kind.id() == *key)
                                                     && let Some(editor) = &mut this.providers.editor
                                                 {
                                                     editor.kind = *kind;
@@ -133,9 +133,9 @@ impl SettingsView {
                         .gap(px(6.))
                         .child(field_label(
                             if ed.is_gateway {
-                                ui_text!("settings.providers.provider_editor_subpage.gateway_url")
+                                ui_text!("settings.providers.form.gateway_url")
                             } else {
-                                ui_text!("settings.providers.provider_editor_subpage.url")
+                                ui_text!("settings.providers.form.url")
                             },
                             &p,
                         ))
@@ -212,7 +212,7 @@ impl SettingsView {
                                 13.,
                             ))
                             .child(ui_text!(
-                                "settings.providers.provider_editor_subpage.auth_header_settings"
+                                "settings.providers.form.auth_header_settings"
                             ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(editor) = &mut this.providers.editor {
@@ -252,10 +252,7 @@ impl SettingsView {
                 "provider-ed-back",
                 busy,
                 &p,
-                cx.listener(|this, _, _, cx| {
-                    this.providers.editor = None;
-                    cx.notify();
-                }),
+                cx.listener(|this, _, window, cx| this.back(window, cx)),
             ))
             .child(logo_tile(&ed.logo_id, ed.kind, &p))
             .child(
@@ -300,7 +297,7 @@ impl SettingsView {
                         .disabled(busy)
                         .child(icon(I::Trash, 16.))
                         .child(ui_text!(
-                            "settings.providers.provider_editor_subpage.delete_provider"
+                            "settings.providers.form.delete_provider"
                         ))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(editor) = &mut this.providers.editor {
@@ -331,7 +328,7 @@ impl SettingsView {
                             .disabled(busy)
                             .child(icon(I::Trash, 16.))
                             .child(ui_text!(
-                                "settings.providers.provider_editor_subpage.delete_provider"
+                                "settings.providers.form.delete_provider"
                             ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(editor) = &mut this.providers.editor {
@@ -353,7 +350,7 @@ impl SettingsView {
                         )
                         .disabled(busy)
                         .child(ui_text!(
-                            "settings.providers.provider_editor_subpage.connection"
+                            "settings.providers.form.connection"
                         ))
                         .on_click(cx.listener(|this, _, _, cx| this.test_provider_editor(cx))),
                     )
@@ -366,7 +363,7 @@ impl SettingsView {
                         )
                         .disabled(busy)
                         .child(if busy {
-                            ui_text!("settings.providers.provider_editor_subpage.label")
+                            ui_text!("settings.providers.form.working")
                         } else {
                             ui_text!("common.save")
                         })

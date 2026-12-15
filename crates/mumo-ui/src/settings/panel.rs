@@ -73,6 +73,7 @@ impl Render for SettingsView {
             cx,
         );
         let sidebar_bg = rgba_alpha(p.background, 0.75);
+        let editor_busy = self.editor_busy();
 
         let nav =
             self.settings_search_results(window, cx).unwrap_or_else(|| {
@@ -105,6 +106,7 @@ impl Render for SettingsView {
                                 window,
                                 cx,
                             )
+                            .disabled(editor_busy)
                             .accessibility_label(section.label())
                             .flex()
                             .h(px(36.))
@@ -229,6 +231,7 @@ impl Render for SettingsView {
                             &p,
                         )
                         .mr(px(-9.))
+                        .disabled(editor_busy)
                         .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                         "settings-close-nav-tip",
                         ui_text!("common.close"),
@@ -285,6 +288,7 @@ impl Render for SettingsView {
                 &p,
             )
             .mr(px(-9.))
+            .disabled(editor_busy)
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             "settings-close-tip",
             ui_text!("common.close"),

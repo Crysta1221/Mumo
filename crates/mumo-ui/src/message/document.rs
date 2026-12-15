@@ -10,11 +10,13 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px, rgb,
 };
 use mumo_core::{
-    document::{DocumentPage, PdfDocument},
-    storage::session_pdfs::{PdfLocation, SessionPdfs},
+    document::PdfDocument,
+    storage::{
+        reply::{ErrorReply, StoredDocument},
+        session_pdfs::{PdfLocation, SessionPdfs},
+    },
     theme::ThemePalette,
 };
-use serde_json::Value;
 use tokio::{runtime::Handle, sync::Semaphore};
 use tokio_util::sync::CancellationToken;
 
@@ -50,22 +52,21 @@ static THUMBNAIL_JOBS: Semaphore = Semaphore::const_new(2);
 
 fn thumbnail(
     id: &str,
-    reply: &Value,
+    reply: StoredDocument<'_>,
     source: &PdfPreviewSource,
     palette: &ThemePalette,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let first_page = &reply["pages"][0];
-    let Some(target) = reply["target"].as_str() else {
+    let Some(target) = reply.target() else {
         return pdf_badge(palette).into_any_element();
     };
-    if first_page.is_null() {
+    let Some(first_page) = reply.pages().next().filter(|page| !page.is_null()) else {
         return pdf_badge(palette).into_any_element();
-    }
+    };
     let mut revision = DefaultHasher::new();
     target.hash(&mut revision);
-    first_page.hash(&mut revision);
+    first_page.hash_layout(&mut revision);
     let key = SharedString::from(format!(
         "pdf-preview-{}-{id}-{}",
         source.location.session_id,
@@ -100,7 +101,7 @@ fn thumbnail(
     let mut badge = pdf_badge(palette).relative();
     if !current.requested {
         let source = source.clone();
-        let first_page = first_page.clone();
+        let first_page = first_page.copy_layout();
         let target = target.to_owned();
         badge = badge.child(
             canvas(
@@ -120,7 +121,7 @@ fn thumbnail(
                             permit = THUMBNAIL_JOBS.acquire() => permit.ok()?,
                         };
                         tokio::task::spawn_blocking(move || {
-                            let layout: DocumentPage = serde_json::from_value(first_page).ok()?;
+                            let layout = first_page.decode().ok()?;
                             let bytes = source.files.load(&source.location).ok()?;
                             let bitmap = PdfDocument::render_page_preview(
                                 bytes,
@@ -217,21 +218,21 @@ pub(super) fn pdf_card_labels(
 
 pub(super) fn document_card(
     id: &str,
-    reply: &Value,
+    reply: StoredDocument<'_>,
     palette: &ThemePalette,
     state: &MessageState,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let pages = reply["pages"].as_array().map_or(0, Vec::len);
+    let pages = reply.pages().len();
     let actions = state.actions.clone();
     let msg_id = id.to_owned();
-    let target = reply["target"].as_str().unwrap_or_default();
+    let target = reply.target().unwrap_or_default();
     let detail = if target.is_empty() {
-        ui_fmt!("messages.document.document_card.pdf_page", pages = pages)
+        ui_fmt!("messages.document.page_count", pages = pages)
     } else {
         ui_fmt!(
-            "messages.document.document_card.pdf_page_2",
+            "messages.document.target_page_count",
             target = target,
             pages = pages
         )
@@ -290,14 +291,14 @@ pub(super) fn document_card(
         .gap(px(8.))
         .child(open)
         .when_some(
-            reply["untranslatedPassages"].as_u64().filter(|n| *n > 0),
+            reply.untranslated_passages().filter(|n| *n > 0),
             |body, count| {
                 body.child(
                     div()
                         .text_size(px(12.))
                         .text_color(rgb(palette.muted_foreground.rgb()))
                         .child(ui_fmt!(
-                            "messages.document.document_card.translation_source",
+                            "messages.document.untranslated_passages",
                             count = count
                         )),
                 )
@@ -315,8 +316,8 @@ pub(crate) enum PdfErrorAction {
 /// Classifies a PDF error reply into either a local open/read failure (where retrying the
 /// unsaved file cannot succeed, so the user should pick another PDF) or a network/translation
 /// failure (where retrying the saved PDF is appropriate).
-pub(crate) fn classify_pdf_error_action(reply: &Value) -> PdfErrorAction {
-    match reply["code"].as_str() {
+pub(crate) fn classify_pdf_error_action(reply: ErrorReply<'_>) -> PdfErrorAction {
+    match reply.code() {
         Some("pdf_open_failed") => PdfErrorAction::RepickPdf,
         _ => PdfErrorAction::Retry,
     }
@@ -324,7 +325,7 @@ pub(crate) fn classify_pdf_error_action(reply: &Value) -> PdfErrorAction {
 
 pub(super) fn document_error_card(
     id: &str,
-    reply: &Value,
+    reply: ErrorReply<'_>,
     palette: &ThemePalette,
     state: &MessageState,
 ) -> AnyElement {

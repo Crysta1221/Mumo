@@ -13,3 +13,13 @@ fn capture_parallelism_scales_remote_targets_only() {
     };
     assert_eq!(remote.capture_parallelism(), 3);
 }
+
+#[test]
+fn passage_reuse_skips_expiring_auth_and_requires_a_live_managed_server() {
+    let mut target = PreparedTarget::test_local("http://localhost".into(), None, false);
+    assert!(!target.reusable_for_passage());
+    target.kind = ProviderKind::Openai;
+    assert!(target.reusable_for_passage());
+    target.auth_mode = AuthMode::OAuth;
+    assert!(!target.reusable_for_passage());
+}

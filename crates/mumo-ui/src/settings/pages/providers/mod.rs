@@ -1,11 +1,12 @@
 use crate::components::provider_options::{GATEWAY_KINDS, ProviderOptions, ProviderValues};
-mod auth_ui;
-mod confirmation;
-pub(crate) use auth_ui::{
-    render_api_key_guide, render_chatgpt_sign_in_button, render_chatgpt_usage_banner,
-    render_chatgpt_welcome,
+use crate::providers::{
+    Draft, MissingField, OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, SetupMode, api_key_guide,
+    format_byok_error, key_placeholder, mark_chatgpt_welcome, option_values, presets,
+    refresh_models, register_provider_id, render_api_key_guide, render_chatgpt_sign_in_button,
+    render_chatgpt_usage_banner, render_chatgpt_welcome, save_edit, sign_in,
 };
-
+mod catalog;
+mod confirmation;
 mod editor;
 pub(in crate::settings) mod local_models;
 mod models;
@@ -17,7 +18,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, FontWeight,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
     InteractiveElement, IntoElement, ParentElement, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window,
     base::input::{Input, InputEvent, InputState},
@@ -25,36 +26,33 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, rgb,
 };
+#[cfg(test)]
+use mumo_core::{byok::types::OPENAI_OFFICIAL_BASE_URL, paths::AppPaths};
 use mumo_core::{
     byok::{
         keys::{byok_has_api_key, byok_read_api_key, byok_store_api_key},
-        models::{byok_fetch_models, byok_test_connection},
+        models::byok_test_connection,
         oauth::{
             OAuthStatus, delete_oauth_credentials, oauth_status as get_oauth_status,
-            sign_out_chatgpt_oauth, start_chatgpt_oauth,
+            sign_out_chatgpt_oauth,
         },
-        types::{
-            AuthMode, ByokErrorKind, CHATGPT_USAGE_SETTINGS_URL, FetchModelsInput, NameValuePair,
-            OPENAI_OFFICIAL_BASE_URL, ProviderKind,
-        },
+        types::{AuthMode, ByokErrorKind, ProviderKind},
     },
-    paths::AppPaths,
-    storage::{ProviderFile, ProviderStore, SettingsFile},
+    storage::{ModelFlag, ProviderFile, ProviderModel, ProviderStore, SettingsFile},
     theme::ThemePalette,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
 use uuid::Uuid;
 
 use crate::{
-    assets::{PhosphorIcon as I, icon, mono_logo_svg, spinning_svg},
+    assets::{PhosphorIcon as I, icon, spinning_svg},
     components::{
-        ButtonSize, ButtonVariant, SelectOption, mumo_button, mumo_icon_button, mumo_select,
-        mumo_switch, reveal::reveal_lazy, with_tooltip,
+        ButtonSize, ButtonVariant, SelectOption, mumo_button, mumo_select, mumo_switch,
+        reveal::reveal_lazy, with_tooltip,
     },
     motion::rgba_alpha,
-    turn_config::{
-        classify_provider_models, fetch_models_input, merge_discovered_models, merged_provider_ids,
-    },
+    turn_config::classify_provider_models,
 };
 
 use crate::settings::{
@@ -66,88 +64,26 @@ use crate::settings::{
 };
 
 mod actions;
-mod presets;
 #[cfg(test)]
 mod tests;
-
-pub(crate) use presets::{
-    ApiKeyGuide, OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, api_key_guide,
-};
-
-pub(crate) fn mark_chatgpt_welcome(settings: &mut SettingsFile) -> bool {
-    settings
-        .extra
-        .insert("chatgptWelcomeShown".into(), json!(true))
-        != Some(json!(true))
-}
-
-/// Returns true when any saved enabled provider uses ChatGPT OAuth.
-pub(crate) fn has_chatgpt_oauth_provider(paths: &AppPaths) -> bool {
-    let store = ProviderStore::new(paths);
-    let Ok(ids) = store.list_ids() else {
-        return false;
-    };
-    ids.into_iter().any(|id| {
-        store.load(&id).is_ok_and(|file| {
-            file.enabled && parse_auth_mode(file.extra.get("authMode")) == AuthMode::OAuth
-        })
-    })
-}
-
-/// Strips internal BYOK classification prefixes before presenting error text in the UI.
-pub(crate) fn format_byok_error(err: &str) -> String {
-    ByokErrorKind::strip_prefix(err).to_owned()
-}
-
-fn parse_kind(raw: &str) -> ProviderKind {
-    serde_json::from_value(Value::String(raw.to_owned())).unwrap_or(ProviderKind::OpenaiCompat)
-}
 
 fn kind_label(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::Openai => "OpenAI",
         ProviderKind::Anthropic => "Anthropic",
-        ProviderKind::AnthropicCompat => ui_text!("settings.providers.labels.label_3"),
+        ProviderKind::AnthropicCompat => {
+            ui_text!("settings.providers.protocol.anthropic_compatible")
+        }
         ProviderKind::Gemini => "Gemini",
         ProviderKind::Groq => "Groq",
         ProviderKind::Xai => "xAI",
-        ProviderKind::OpenaiCompat => ui_text!("settings.providers.openai_2"),
+        ProviderKind::OpenaiCompat => ui_text!("settings.providers.protocol.openai_compatible"),
         ProviderKind::Ollama => "Ollama",
         ProviderKind::ManagedLocal => ui_text!("settings.providers.local_llm"),
     }
 }
 
-fn parse_auth_mode(raw: Option<&Value>) -> AuthMode {
-    raw.and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default()
-}
-
 pub(crate) use crate::components::provider_options::requires_api_key;
-fn key_placeholder(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::Anthropic => "sk-ant-...",
-        ProviderKind::Gemini => "AIza...",
-        ProviderKind::Groq => "gsk_...",
-        ProviderKind::Xai => "xai-...",
-        ProviderKind::Ollama | ProviderKind::OpenaiCompat => {
-            ui_text!("settings.providers.key_placeholder.label")
-        }
-        _ => "sk-...",
-    }
-}
-
-fn str_array(val: Option<&Value>) -> Vec<String> {
-    val.and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect()
-}
-
-fn pairs_from_value(val: Option<&Value>) -> Vec<NameValuePair> {
-    val.and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default()
-}
 
 pub(in crate::settings) struct ProviderEditorState {
     pub(in crate::settings) editing_id: Option<String>,
@@ -183,6 +119,7 @@ pub(in crate::settings) struct ProviderEditorState {
 }
 
 pub(in crate::settings) struct ProvidersState {
+    catalog: catalog::CatalogState,
     chatgpt_welcome: bool,
     pub(in crate::settings) choosing_preset: bool,
     pub(in crate::settings) other_presets_open: bool,
@@ -197,6 +134,7 @@ pub(in crate::settings) struct ProvidersState {
 impl ProvidersState {
     pub(in crate::settings) fn new() -> Self {
         Self {
+            catalog: catalog::CatalogState::default(),
             chatgpt_welcome: false,
             choosing_preset: false,
             other_presets_open: true,
@@ -224,8 +162,8 @@ fn provider_status(provider: &ProviderFile, state: &ProvidersState) -> (String, 
             StatusTone::Muted,
         );
     }
-    let kind = parse_kind(&provider.kind);
-    let auth = parse_auth_mode(provider.extra.get("authMode"));
+    let kind = provider.kind().unwrap_or(ProviderKind::OpenaiCompat);
+    let auth = provider.auth_mode().unwrap_or_default();
     if auth == AuthMode::OAuth {
         let needs_reauth = state
             .oauth_reauth
@@ -257,13 +195,7 @@ fn provider_status(provider: &ProviderFile, state: &ProvidersState) -> (String, 
             StatusTone::Warn,
         );
     }
-    let last_connection = provider
-        .extra
-        .get("lastConnectionStatus")
-        .and_then(Value::as_str);
-    if last_connection == Some("verified")
-        || (last_connection.is_none() && provider.extra.contains_key("lastFetchedAt"))
-    {
+    if provider.was_verified() {
         return (
             ui_fmt!(
                 "settings.providers.provider_status.connection_model",

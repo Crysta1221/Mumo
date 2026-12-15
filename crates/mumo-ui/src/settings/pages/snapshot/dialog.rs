@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::snapshot_download::{DialogActions, DialogView, render_dialog};
 impl SettingsView {
     pub(in crate::settings) fn snapshot_dialog(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let p = self.palette;
@@ -54,244 +55,25 @@ impl SettingsView {
         }
 
         let dialog = self.snapshot_ui.dialog.as_ref()?;
-        let is_active = matches!(dialog.phase, DownloadPhase::Active { .. });
-        let header = div()
-            .flex()
-            .items_start()
-            .justify_between()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(17.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(p.foreground.rgb()))
-                    .child(SharedString::from(dialog.title.clone())),
-            )
-            .when(!is_active, |hdr| {
-                hdr.child(
-                    mumo_icon_button(
-                        "snapshot-dialog-close-x",
-                        I::X,
-                        ui_text!("settings.snapshot.dialog.close"),
-                        ButtonSize::IconSm,
-                        &p,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_snapshot_download_dialog();
-                        cx.notify();
-                    })),
-                )
-            });
-
-        let (body, footer): (AnyElement, AnyElement) = match &dialog.phase {
-            DownloadPhase::Confirm => {
-                let (body, license_url) =
-                    crate::components::snapshot_download::confirmation(dialog.pack_id, &p);
-                let footer = div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(
-                        mumo_button(
-                            "snapshot-dialog-license",
-                            ButtonVariant::Ghost,
-                            ButtonSize::Sm,
-                            &p,
-                        )
-                        .text_color(rgb(p.primary.rgb()))
-                        .child(ui_text!("settings.snapshot.dialog.license"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Err(error) = open::that(license_url) {
-                                this.error(error.to_string(), cx);
-                            }
-                        })),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                mumo_button(
-                                    "snapshot-dialog-cancel",
-                                    ButtonVariant::Outline,
-                                    ButtonSize::Default,
-                                    &p,
-                                )
-                                .child(ui_text!("common.cancel"))
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.close_snapshot_download_dialog();
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(
-                                mumo_button(
-                                    "snapshot-dialog-start",
-                                    ButtonVariant::Default,
-                                    ButtonSize::Default,
-                                    &p,
-                                )
-                                .child(icon(I::DownloadSimple, 16.))
-                                .child(ui_text!("settings.snapshot.ocr_row.label_5"))
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.begin_dialog_download(cx);
-                                    },
-                                )),
-                            ),
-                    )
-                    .into_any_element();
-                (body, footer)
-            }
-            DownloadPhase::Active {
-                phase,
-                received,
-                total,
-                cancelling,
-                ..
-            } => {
-                let body = crate::components::snapshot_download::progress(
-                    "snapshot-dialog-progress",
-                    phase,
-                    *received,
-                    *total,
-                    *cancelling,
-                    &p,
-                );
-                let footer = div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .child(
-                        mumo_button(
-                            "snapshot-dialog-abort",
-                            ButtonVariant::Outline,
-                            ButtonSize::Default,
-                            &p,
-                        )
-                        .disabled(*cancelling)
-                        .child(ui_text!("common.cancel"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.cancel_dialog_download(cx);
-                        })),
-                    )
-                    .into_any_element();
-                (body, footer)
-            }
-            DownloadPhase::Complete => {
-                let body = div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(140.))
-                    .items_center()
-                    .justify_center()
-                    .gap(px(12.))
-                    .child(div().text_color(rgb(p.primary.rgb())).child(icon_weighted(
-                        I::CheckCircle,
-                        36.,
-                        PhosphorWeight::Fill,
-                    )))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(p.foreground.rgb()))
-                            .child(ui_text!("settings.snapshot.dialog.complete")),
-                    )
-                    .into_any_element();
-                let footer = div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .child(
-                        mumo_button(
-                            "snapshot-dialog-done",
-                            ButtonVariant::Default,
-                            ButtonSize::Default,
-                            &p,
-                        )
-                        .child(ui_text!("settings.snapshot.dialog.done"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.close_snapshot_download_dialog();
-                            cx.notify();
-                        })),
-                    )
-                    .into_any_element();
-                (body, footer)
-            }
-            DownloadPhase::Error(_) => {
-                let body = div()
-                    .text_size(px(14.))
-                    .child(ui_text!("settings.snapshot.dialog.failed"))
-                    .into_any_element();
-                let footer = div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(
-                        mumo_button(
-                            "snapshot-dialog-error-close",
-                            ButtonVariant::Outline,
-                            ButtonSize::Default,
-                            &p,
-                        )
-                        .child(ui_text!("settings.snapshot.dialog.close"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.close_snapshot_download_dialog();
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        mumo_button(
-                            "snapshot-dialog-retry",
-                            ButtonVariant::Default,
-                            ButtonSize::Default,
-                            &p,
-                        )
-                        .child(icon(I::ArrowClockwise, 16.))
-                        .child(ui_text!("settings.snapshot.dialog.retry"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.begin_dialog_download(cx);
-                        })),
-                    )
-                    .into_any_element();
-                (body, footer)
-            }
-        };
-
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .p(px(24.))
-            .child(header)
-            .child(body)
-            .child(footer);
-
-        Some(
-            mumo_dialog(
-                "snapshot-ocr-dialog",
-                true,
-                DialogSize::Center,
-                &p,
-                scheme,
-                content,
-            )
-            .max_width(440.0)
-            .on_dismiss(cx.listener(|this, _, _, cx| {
-                if !this.snapshot_ui.is_download_active() {
+        Some(render_dialog::<Self>(
+            DialogView {
+                id: "snapshot-ocr-dialog",
+                pack_id: dialog.pack_id,
+                title: &dialog.title,
+                phase: &dialog.phase,
+            },
+            DialogActions {
+                close: |this, cx| {
                     this.close_snapshot_download_dialog();
                     cx.notify();
-                }
-            }))
-            .into_any_element(),
-        )
+                },
+                start: Self::begin_dialog_download,
+                cancel: Self::cancel_dialog_download,
+                error: |this, error, cx| this.error(error, cx),
+            },
+            &p,
+            scheme,
+            cx,
+        ))
     }
 }

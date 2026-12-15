@@ -1,8 +1,8 @@
 {
-  "examples_view.label": "訳:",
-  "quote.label": "メモ",
-  "quote.label_2": "ヒント",
-  "quote.label_3": "重要",
-  "quote.label_4": "注意",
-  "quote.label_5": "警告"
+  "example_translation": "訳:",
+  "callout.note": "メモ",
+  "callout.tip": "ヒント",
+  "callout.important": "重要",
+  "callout.caution": "注意",
+  "callout.warning": "警告"
 }

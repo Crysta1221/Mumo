@@ -6,13 +6,12 @@ use crate::snapshot_download::DownloadPhase;
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, flag_image, icon, icon_weighted, spinning_svg},
     components::{
-        ButtonSize, ButtonVariant, DialogSize, dialog::confirm_delete_dialog, mumo_button,
-        mumo_dialog, mumo_icon_button, mumo_switch,
+        ButtonSize, ButtonVariant, dialog::confirm_delete_dialog, mumo_button, mumo_switch,
     },
     motion::rgba_alpha,
 };
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
+    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, Styled, div,
     img, prelude::FluentBuilder as _, px, rgb,
 };
 use mumo_core::{snapshot::models, storage::SettingsFile};
@@ -274,7 +273,7 @@ impl SettingsView {
                         }
                         this.status(
                             ui_fmt!(
-                                "settings.snapshot.remove_ocr.model_delete_done",
+                                "settings.snapshot.ocr_removal.model_delete_done",
                                 label = label
                             ),
                             cx,
@@ -298,7 +297,7 @@ impl SettingsView {
 
 fn estimated_download_size(pack_id: &str) -> String {
     ui_fmt!(
-        "settings.snapshot.ocr_row.label_4",
+        "settings.snapshot.ocr_row.approximate_size",
         format_bytes(models::approx_ocr_bytes(pack_id))
     )
 }
@@ -317,7 +316,7 @@ pub(crate) fn snapshot_download_details(pack_id: &str) -> (&'static str, String,
         ),
         _ => (
             ui_text!("settings.snapshot.dialog.confirm_pack_desc"),
-            ocr_pack(pack_id).0,
+            ocr_pack(pack_id).label,
             RAPID_OCR_LICENSE_URL,
         ),
     };
@@ -325,17 +324,18 @@ pub(crate) fn snapshot_download_details(pack_id: &str) -> (&'static str, String,
     (intro, format!("• {label}（{size}）"), license_url)
 }
 
-fn ocr_pack(
-    id: &str,
-) -> (
-    &'static str,
-    &'static str,
-    &'static str,
-    Option<&'static str>,
-) {
-    match id {
+#[derive(Clone, Copy, Debug)]
+struct OcrPackMeta {
+    label: &'static str,
+    hint: &'static str,
+    mark: &'static str,
+    flag_code: Option<&'static str>,
+}
+
+fn ocr_pack(id: &str) -> OcrPackMeta {
+    let (label, hint, mark, flag_code) = match id {
         "base" => (
-            ui_text!("settings.snapshot.snapshot_page.model_3"),
+            ui_text!("settings.snapshot.ocr_base_model"),
             ui_text!("settings.snapshot.ocr_pack.base"),
             "",
             None,
@@ -353,46 +353,52 @@ fn ocr_pack(
             Some("kr"),
         ),
         "cyrillic" => (
-            ui_text!("settings.snapshot.ocr_pack_label.label"),
+            ui_text!("settings.snapshot.ocr_script.cyrillic"),
             ui_text!("settings.snapshot.ocr_pack.cyrillic"),
             "Ж",
             None,
         ),
         "arabic" => (
-            ui_text!("settings.snapshot.ocr_pack_label.label_2"),
+            ui_text!("settings.snapshot.ocr_script.arabic"),
             ui_text!("settings.snapshot.ocr_pack.arabic"),
             "ع",
             None,
         ),
         "th" => (
-            ui_text!("settings.snapshot.ocr_pack_label.label_3"),
+            ui_text!("settings.snapshot.ocr_script.thai"),
             ui_text!("settings.snapshot.ocr_pack.thai"),
             "",
             Some("th"),
         ),
         "devanagari" => (
-            ui_text!("settings.snapshot.ocr_pack_label.label_4"),
+            ui_text!("settings.snapshot.ocr_script.devanagari"),
             ui_text!("settings.snapshot.ocr_pack.devanagari"),
             "अ",
             None,
         ),
         "ta" => (
-            ui_text!("settings.snapshot.ocr_pack_label.label_5"),
+            ui_text!("settings.snapshot.ocr_script.tamil"),
             ui_text!("settings.snapshot.ocr_pack.tamil"),
             "த",
             None,
         ),
         "te" => (
-            ui_text!("settings.snapshot.ocr_pack_label.label_6"),
+            ui_text!("settings.snapshot.ocr_script.telugu"),
             ui_text!("settings.snapshot.ocr_pack.telugu"),
             "త",
             None,
         ),
         _ => (
-            ui_text!("settings.snapshot.ocr_pack_label.language"),
+            ui_text!("settings.snapshot.additional_languages"),
             "",
             "",
             None,
         ),
+    };
+    OcrPackMeta {
+        label,
+        hint,
+        mark,
+        flag_code,
     }
 }

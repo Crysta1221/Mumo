@@ -1,7 +1,7 @@
 {
-  "make_display.model_style_error": "このモデルでは文体を指定できません",
-  "make_display.model_style_translation": "このモデルの文体指定は日本語への翻訳で使えます",
-  "make_display.translation": "{}（翻訳専用）",
+  "model_capabilities.model_style_error": "このモデルでは文体を指定できません",
+  "model_capabilities.model_style_translation": "このモデルの文体指定は日本語への翻訳で使えます",
+  "model_capabilities.translation": "{}（翻訳専用）",
   "starters.clipboard": "クリップボードから貼り付け",
   "starters.etymology": "フレーズの成り立ち・語源を聞く",
   "starters.etymology_prompt": "次のフレーズの成り立ちと語源を教えてください。\n",

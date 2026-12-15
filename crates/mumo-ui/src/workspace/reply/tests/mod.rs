@@ -1,6 +1,38 @@
 use super::*;
-use mumo_core::{paths::AppPaths, storage::SessionFile};
+use mumo_core::{paths::AppPaths, quiz::QuizVerdict, storage::SessionFile};
+use serde_json::json;
 use uuid::Uuid;
+
+#[test]
+fn typed_old_quiz_fill_releases_its_input_after_answer_or_supersession() {
+    let fixture = json!({
+        "type": "quiz",
+        "kind": "fill",
+        "prompt": "They ___ home.",
+        "answers": ["went"],
+        "explain": "Use the past tense of go."
+    });
+    let mut reply = Reply::from_value(fixture.clone());
+    assert!(quiz_needs_input(reply.quiz().unwrap().decoded().unwrap()));
+    reply.apply_quiz_edit(&QuizEdit::Attempt(QuizAttempt {
+        response: QuizResponse::Text("went".into()),
+        verdict: QuizVerdict::Correct,
+    }));
+    assert!(!quiz_needs_input(reply.quiz().unwrap().decoded().unwrap()));
+
+    let mut fixture = fixture;
+    fixture["superseded"] = json!(true);
+    let superseded = Reply::from_value(fixture);
+    assert!(!quiz_needs_input(
+        superseded.quiz().unwrap().decoded().unwrap()
+    ));
+}
+
+#[test]
+fn malformed_quiz_does_not_create_an_input() {
+    let reply = Reply::from_value(json!({"type": "quiz", "kind": "fill"}));
+    assert!(reply.quiz().unwrap().decoded().is_none());
+}
 
 fn document(text: &str) -> DocumentReply {
     serde_json::from_value(json!({
@@ -73,7 +105,7 @@ async fn document_save_reports_missing_reply_and_preserves_metadata_on_retry() {
     }))
     .unwrap();
     store.save(&session).unwrap();
-    let pages = save_document_pages(&runtime, store.clone(), &loc, 3, &edit)
+    save_document_pages(&runtime, store.clone(), &loc, 3, &edit)
         .await
         .unwrap();
     let file = store.load(&loc.session_id).unwrap();
@@ -83,9 +115,9 @@ async fn document_save_reports_missing_reply_and_preserves_metadata_on_retry() {
     else {
         panic!("missing reply");
     };
-    assert_eq!(reply["pages"], pages);
-    assert_eq!(reply["pages"][0]["blocks"][0]["translation"], "saved");
-    assert_eq!(reply["extra"], 42);
+    let doc = reply.document().unwrap().decode_for_editor().unwrap();
+    assert_eq!(doc.pages[0].blocks[0].translation, "saved");
+    assert_eq!(reply.as_value()["extra"], 42);
     assert_eq!(file.updated_at, Some(3));
     std::fs::remove_dir_all(dir).unwrap();
 }

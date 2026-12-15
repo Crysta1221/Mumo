@@ -1,7 +1,7 @@
 mod content;
 
-use content::LANGUAGE_POOLS;
-pub use content::{HEADLINES, Headline};
+use content::{LANGUAGE_POOLS, static_headline_for_locale};
+pub use content::Headline;
 
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     assets::flag_image,
-    motion::{EASE_ROTATING_BOUNCE, EASE_SETTLE, Easing, Transition, mix},
+    motion::{EASE_OUT, EASE_ROTATING_BOUNCE, EASE_SETTLE, Transition, mix},
 };
 
 const CYCLE_DURATION: Duration = Duration::from_millis(3500);
@@ -22,7 +22,6 @@ const STAGGER_MS: f32 = 30.0;
 const BOUNCE_MS: f32 = 650.0;
 const FLAG_ENTER_MS: f32 = 500.0;
 const WIDTH_EASE_DURATION: Duration = Duration::from_millis(500);
-const EASE_OUT: Easing = Easing(0.0, 0.0, 0.2, 1.0);
 const SESSION_COUNT: usize = 14;
 const LINE_HEIGHT: f32 = 39.0;
 const REEL_GUTTER: f32 = 8.0;
@@ -79,29 +78,70 @@ impl RotatingState {
     }
 }
 
-/// Empty-state headline matching `backup/src/features/chat/empty-headline.tsx` & `rotating-text.tsx`.
+/// Empty-state headline with optional rotating multi-language transitions.
 #[derive(IntoElement)]
 pub struct EmptyHeadline {
     id: ElementId,
-    #[allow(dead_code)]
-    mode: Mode,
     palette: ThemePalette,
+    animate: bool,
+}
+
+impl EmptyHeadline {
+    pub fn animate(mut self, animate: bool) -> Self {
+        self.animate = animate;
+        self
+    }
 }
 
 pub fn empty_headline(
     id: impl Into<ElementId>,
-    mode: Mode,
+    _mode: Mode,
     palette: &ThemePalette,
 ) -> EmptyHeadline {
     EmptyHeadline {
         id: id.into(),
-        mode,
         palette: *palette,
+        animate: true,
     }
 }
 
 impl RenderOnce for EmptyHeadline {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !self.animate {
+            let headline = static_headline_for_locale(crate::i18n::current_locale_id());
+            let flag = flag_image(headline.flag, 52);
+            return div()
+                .id(self.id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .pb(px(12.))
+                .h(px(LINE_HEIGHT + 12.))
+                .when_some(flag, |row, image| {
+                    row.child(
+                        img(image)
+                            .w(px(26.))
+                            .h(px(26.))
+                            .rounded_full()
+                            .flex_shrink_0(),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(LINE_HEIGHT + 2. * REEL_GUTTER))
+                        .whitespace_nowrap()
+                        .text_size(px(26.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_height(px(LINE_HEIGHT))
+                        .text_color(rgb(self.palette.foreground.rgb()))
+                        .child(SharedString::from(headline.text)),
+                )
+                .into_any_element();
+        }
+
         let now = Instant::now();
         let reduce_motion = cx.reduce_motion();
         let state = window.use_keyed_state(

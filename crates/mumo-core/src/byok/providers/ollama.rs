@@ -1,176 +1,89 @@
 //! Ollama API (/api/chat), with the OpenAI-compatible /v1 endpoints as a fallback.
 
-use reqwest::Client;
-use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
 use crate::byok::completion::PreparedTarget;
-use crate::byok::http::{DISCOVERY_TIMEOUT, append_query_params, send_get_json, send_post_json};
-use crate::byok::stream::{StreamAttempt, StreamFormat};
-use crate::byok::types::CompleteResult;
+use crate::byok::http::{DISCOVERY_TIMEOUT, ProviderClient, read_json, send_request};
+use crate::byok::stream::StreamItem;
 
-use super::RawModelItem;
-use super::openai::{build_openai_messages, extract_openai_text, parse_openai_models};
+use super::{Prompt, RawModelItem, openai};
 
-pub(super) async fn complete(
-    target: &PreparedTarget,
-    client: &Client,
-    system_prompt: &str,
-    user_prompt: &str,
-    temperature: Option<f32>,
-) -> Result<CompleteResult, String> {
-    let ollama_root = target
-        .base_url
-        .strip_suffix("/v1")
-        .unwrap_or(&target.base_url);
-    let mut body = json!({
-        "model": target.model,
-        "stream": false,
-        "messages": build_openai_messages(system_prompt, user_prompt),
-    });
-    if let Some(temp) = temperature {
-        body["options"] = json!({ "temperature": temp });
-    }
-
-    let chat_url = format!("{ollama_root}/api/chat");
-    match send_post_json(client, &chat_url, &target.headers, &target.query, &body).await {
-        Ok(val) => {
-            let text = val
-                .pointer("/message/content")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "Ollama の応答テキストが見つかりませんでした。".to_string())?
-                .to_string();
-            let model = val
-                .get("model")
-                .and_then(Value::as_str)
-                .unwrap_or(&target.model)
-                .to_string();
-            Ok(CompleteResult { text, model })
-        }
-        Err((Some(status), _)) if status == reqwest::StatusCode::NOT_FOUND => {
-            let mut compat_body = json!({
-                "model": target.model,
-                "messages": build_openai_messages(system_prompt, user_prompt),
-            });
-            if let Some(temp) = temperature {
-                compat_body["temperature"] = json!(temp);
-            }
-            let v1_url = format!("{ollama_root}/v1/chat/completions");
-            let val = send_post_json(
-                client,
-                &v1_url,
-                &target.headers,
-                &target.query,
-                &compat_body,
-            )
-            .await
-            .map_err(|(_, msg)| msg)?;
-            let text = extract_openai_text(&val)?;
-            let model = val
-                .get("model")
-                .and_then(Value::as_str)
-                .unwrap_or(&target.model)
-                .to_string();
-            Ok(CompleteResult { text, model })
-        }
-        Err((_, msg)) => Err(msg),
-    }
+pub(super) fn root(base: &str) -> &str {
+    base.strip_suffix("/v1").unwrap_or(base)
 }
 
-pub(super) fn stream_attempts(
+pub(super) fn body(
     target: &PreparedTarget,
-    system_prompt: &str,
-    user_prompt: &str,
+    prompt: &Prompt<'_>,
     temperature: Option<f32>,
-) -> Vec<StreamAttempt> {
-    let ollama_root = target
-        .base_url
-        .strip_suffix("/v1")
-        .unwrap_or(&target.base_url);
-    let mut body = json!({
-        "model": target.model,
-        "stream": true,
-        "messages": build_openai_messages(system_prompt, user_prompt),
-    });
-    let mut compat_body = json!({
-        "model": target.model,
-        "stream": true,
-        "messages": build_openai_messages(system_prompt, user_prompt),
-    });
+    stream: bool,
+) -> Value {
+    let mut body = json!({ "model": target.model, "stream": stream });
+    let images = prompt.attachment.map(|file| json!([file.data]));
+    body["messages"] = openai::messages(prompt.system, prompt.user.into(), images);
     if let Some(temp) = temperature {
         body["options"] = json!({ "temperature": temp });
-        compat_body["temperature"] = json!(temp);
     }
-    vec![
-        StreamAttempt {
-            url: format!("{ollama_root}/api/chat"),
-            format: StreamFormat::Ollama,
-            body,
-            extra_query: Vec::new(),
-        },
-        StreamAttempt {
-            url: format!("{ollama_root}/v1/chat/completions"),
-            format: StreamFormat::OpenAi,
-            body: compat_body,
-            extra_query: Vec::new(),
-        },
-    ]
+    body
+}
+
+fn content(val: &Value) -> Option<&str> {
+    val.pointer("/message/content").and_then(Value::as_str)
+}
+
+pub(super) fn text(val: &Value) -> Result<String, String> {
+    content(val)
+        .map(str::to_owned)
+        .ok_or_else(|| "Ollama の応答テキストが見つかりませんでした。".into())
+}
+
+pub(super) fn stream_item(val: &Value) -> StreamItem {
+    let text = content(val).unwrap_or_default();
+    if text.is_empty() && val.get("done").and_then(Value::as_bool) == Some(true) {
+        StreamItem::Done
+    } else {
+        StreamItem::text(text.into())
+    }
 }
 
 pub(super) async fn list_models(
-    client: &Client,
+    client: ProviderClient<'_>,
     base_url: &str,
-    headers: &HeaderMap,
-    query: &[(String, String)],
 ) -> Result<Vec<RawModelItem>, String> {
-    Ok({
-        let ollama_root = base_url.strip_suffix("/v1").unwrap_or(base_url);
-        let tags_url = format!("{ollama_root}/api/tags");
-        match send_get_json(client, &tags_url, headers, query).await {
-            Ok(val) => {
-                let mut items = parse_ollama_tags(&val)?;
-                get_ollama_model_details(&mut items, client, ollama_root, headers, query).await;
-                items
-            }
-            Err((Some(_), _)) => {
-                let v1_url = format!("{ollama_root}/v1/models");
-                let val = send_get_json(client, &v1_url, headers, query)
-                    .await
-                    .map_err(|(_, msg)| msg)?;
-                parse_openai_models(&val)?
-            }
-            Err((None, msg)) => return Err(msg),
+    let root = root(base_url);
+    match client.get_json(&format!("{root}/api/tags")).await {
+        Ok(val) => {
+            let mut items = parse_ollama_tags(&val)?;
+            get_ollama_model_details(&mut items, client, root).await;
+            Ok(items)
         }
-    })
+        Err(error) if error.status.is_some() => {
+            let value = client
+                .get_json(&format!("{root}/v1/models"))
+                .await
+                .map_err(|err| err.message)?;
+            openai::parse_openai_models(&value)
+        }
+        Err(error) => Err(error.message),
+    }
 }
 
-pub(in crate::byok) async fn get_ollama_model_details(
+async fn get_ollama_model_details(
     items: &mut [RawModelItem],
-    client: &Client,
+    client: ProviderClient<'_>,
     root: &str,
-    headers: &HeaderMap,
-    query: &[(String, String)],
 ) {
-    let url = append_query_params(&format!("{root}/api/show"), query);
+    let url = format!("{root}/api/show");
+    let auth_mode = client.auth_mode;
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
     let mut requests = tokio::task::JoinSet::new();
     for (index, item) in items.iter().enumerate() {
-        let request = client
-            .post(&url)
-            .headers(headers.clone())
-            .json(&json!({"model": item.id}));
+        let request = client.post(&url, &json!({"model": item.id}));
         let permits = permits.clone();
         requests.spawn(async move {
             let _permit = permits.acquire().await.ok()?;
-            let details = request
-                .send()
-                .await
-                .ok()?
-                .error_for_status()
-                .ok()?
-                .json()
-                .await
-                .ok()?;
+            let response = send_request(request, auth_mode).await.ok()?;
+            let details = read_json(response).await.ok()?;
             Some((index, ollama_modalities(&details)?))
         });
     }

@@ -2,30 +2,35 @@ use super::*;
 
 fn preset_added(preset: &SpeechPreset, connections: &[SavedTtsConnection]) -> bool {
     connections.iter().any(|conn| {
-        if conn.kind != preset.kind {
+        if conn.kind != preset.kind.id() {
             return false;
         }
         if let Some(id) = &conn.preset_id {
             return id == preset.id();
         }
-        // Older connections only stored the editable name and address.
-        if conn.name == preset.name {
-            return true;
-        }
+        // Legacy compatible providers may share a protocol but not an endpoint or model.
         let saved = conn
             .url
             .as_deref()
             .unwrap_or_default()
             .trim_end_matches('/');
-        if preset.kind == "speech_api" {
-            let irodori = conn.model.as_deref() == Some("irodori-tts")
-                || saved == "http://127.0.0.1:8088/v1"
-                || conn.name == "Irodori TTS";
-            return irodori == (preset.model.as_deref() == Some("irodori-tts"));
+        if preset.kind == Engine::SpeechApi {
+            let same_name = conn.name == preset.name;
+            let same_url = preset
+                .url
+                .is_some_and(|url| !saved.is_empty() && saved == url.trim_end_matches('/'));
+            let same_model = match (preset.model, conn.model.as_deref()) {
+                (Some(expected), Some(actual)) => expected == actual,
+                (Some(_), None) => same_name,
+                (None, _) => true,
+            };
+            return (same_name || same_url) && same_model;
+        }
+        if conn.name == preset.name {
+            return true;
         }
         preset
             .url
-            .as_ref()
             .is_none_or(|url| saved == url.trim_end_matches('/'))
     })
 }
@@ -33,23 +38,37 @@ fn preset_added(preset: &SpeechPreset, connections: &[SavedTtsConnection]) -> bo
 fn engine_items(connections: &[SavedTtsConnection], code: &str) -> Vec<PopoverItem> {
     let mut items = vec![PopoverItem::new(
         "__os__",
-        ui_text!("settings.speech.speech_page.voice"),
+        ui_text!("settings.speech.language_voices.voice"),
     )];
+    let mut grouped = Vec::new();
     for conn in connections.iter().filter(|c| c.supports_language(code)) {
-        if conn.gemini_models.is_empty() {
+        if conn.models.is_empty() {
             items.push(PopoverItem::new(&conn.id, &conn.name));
-        } else {
-            for (id, name) in &conn.gemini_models {
-                let mut item = PopoverItem::new(format!("{}:{id}", conn.id), name)
-                    .with_group(&conn.name)
-                    .with_leading(crate::components::PopoverLeading::ColorLogo(
-                        "gemini-color".into(),
-                    ));
-                item.keywords = format!("{} {id}", conn.name);
-                items.push(item);
+            continue;
+        }
+        if conn.offers_provider_default() {
+            grouped.push(
+                PopoverItem::new(
+                    &conn.id,
+                    ui_text!("settings.speech.language_voices.default_model"),
+                )
+                .with_group(&conn.name),
+            );
+        }
+        for model in &conn.models {
+            let mut item = PopoverItem::new(format!("{}:{}", conn.id, model.id), &model.name)
+                .with_group(&conn.name);
+            if conn.kind == "gemini" {
+                item = item.with_leading(crate::components::PopoverLeading::ColorLogo(
+                    "gemini-color".into(),
+                ));
             }
+            item.keywords = format!("{} {}", conn.name, model.id);
+            grouped.push(item);
         }
     }
+    // Ungrouped rows after a heading would look like models of the preceding provider.
+    items.extend(grouped);
     items
 }
 
@@ -78,11 +97,24 @@ impl SettingsView {
     ) -> AnyElement {
         if self.speech_state.is_none() {
             self.speech_state = Some(SpeechState::new(window, cx));
-            self.refresh_os_voices(false, cx);
+            self.refresh_os_voices(cx);
         }
 
         let p = self.palette;
-        let scheme = self.scheme;
+        let Some(speech_ctrl) = self.speech.clone() else {
+            return empty_note(ui_text!("settings.speech.language_voices.speech_feature"), &p)
+                .into_any_element();
+        };
+
+        // Return early for ConnectionEditor before syncing main-page lists and row inputs.
+        if self
+            .speech_state
+            .as_ref()
+            .is_some_and(|st| st.editor.is_some())
+        {
+            return self.speech_editor_subpage(&speech_ctrl, cx);
+        }
+
         let mut routes = load_routes(settings);
         let os_voices_map = load_os_voices(settings);
         let extra_langs = load_extra_languages(settings);
@@ -95,47 +127,91 @@ impl SettingsView {
             }
         }
 
-        let Some(speech_ctrl) = self.speech.clone() else {
-            return empty_note(ui_text!("settings.speech.speech_page.speech_feature"), &p)
-                .into_any_element();
-        };
-
         let mut connections = speech_ctrl.read(cx).connections(settings);
         connections.sort_by_cached_key(|c| c.name.to_lowercase());
-        for conn in &mut connections {
-            conn.gemini_models
-                .sort_by_cached_key(|(_, name)| name.to_lowercase());
-        }
         routes.retain(|code, route| {
             connections
                 .iter()
                 .find(|c| c.id == route.connection_id)
                 .is_none_or(|c| c.supports_language(code))
         });
-        let mut engine_labels = Vec::with_capacity(lang_codes.len());
 
         let preview = lang_codes
             .iter()
-            .find(|code| speech_ctrl.read(cx).is_busy(&format!("test-{code}")));
-        let preview_route = preview.and_then(|code| routes.get(code));
+            .find(|code| speech_ctrl.read(cx).is_busy(&format!("test-{code}")))
+            .cloned();
+        let preview_conn_id = preview
+            .as_deref()
+            .and_then(|code| routes.get(code))
+            .map(|route| route.connection_id.as_str());
 
-        // Ensure per-row state and populate ListPopover items cleanly.
+        let engine_labels = self.sync_speech_lists(
+            &speech_ctrl,
+            &connections,
+            &routes,
+            &lang_codes,
+            preview.as_deref(),
+            window,
+            cx,
+        );
+
+        let rate = settings
+            .extra
+            .get("ttsRate")
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0);
+        let rate_idx = rate_index(rate);
+
+        let speed_card = self.speech_speed_section(rate_idx, preview.is_some(), cx);
+        let lang_section = self.speech_languages_section(
+            &speech_ctrl,
+            &connections,
+            &routes,
+            &os_voices_map,
+            &lang_codes,
+            &engine_labels,
+            preview.as_deref(),
+            window,
+            cx,
+        );
+        let conn_section =
+            self.speech_connections_section(&speech_ctrl, &connections, preview_conn_id, cx);
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(speed_card)
+            .child(lang_section)
+            .child(conn_section)
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sync_speech_lists(
+        &mut self,
+        speech_ctrl: &Entity<SpeechController>,
+        connections: &[SavedTtsConnection],
+        routes: &HashMap<String, SavedTtsRoute>,
+        lang_codes: &[String],
+        preview: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        let p = self.palette;
         let (preset_items, voice_lists) = {
             let ctrl_ref = speech_ctrl.read(cx);
             let mut preset_items = Vec::new();
-            let group_label = ui_text!("settings.speech.speech_page.api_connection");
-            for engine in ctrl_ref.engines() {
-                for preset in &engine.presets {
-                    if preset_added(preset, &connections) {
-                        continue;
-                    }
+            let group_label = ui_text!("settings.speech.language_voices.api_connection");
+            for preset in ctrl_ref.presets() {
+                if !preset_added(&preset, connections) {
                     preset_items
-                        .push(PopoverItem::new(&preset.name, &preset.name).with_group(group_label));
+                        .push(PopoverItem::new(preset.name, preset.name).with_group(group_label));
                 }
             }
             preset_items.sort_by_cached_key(|item| item.label.to_lowercase());
             let mut voice_lists = Vec::with_capacity(lang_codes.len());
-            for code in &lang_codes {
+            for code in lang_codes {
                 let mut voice_items = Vec::new();
                 let route = routes.get(code.as_str());
                 if let Some(route) = route
@@ -151,133 +227,144 @@ impl SettingsView {
             (preset_items, voice_lists)
         };
 
-        {
-            let st = self.speech_state.as_mut().expect("speech state");
-            st.add_conn_list
-                .update(cx, |list, cx| list.sync(preset_items, None, None, p, cx));
+        let mut engine_labels = Vec::with_capacity(lang_codes.len());
+        let st = self.speech_state.as_mut().expect("speech state");
+        st.add_conn_list
+            .update(cx, |list, cx| list.sync(preset_items, None, None, p, cx));
 
-            let used_set: HashSet<&str> = lang_codes.iter().map(String::as_str).collect();
-            let mut add_lang_items: Vec<PopoverItem> = LANGUAGES
-                .iter()
-                .filter(|lang| !used_set.contains(lang.code))
-                .map(|lang| {
-                    let mut item =
-                        PopoverItem::new(lang.code, crate::i18n::language_display_name(lang));
-                    item.keywords = crate::i18n::language_search_keywords(lang);
-                    match lang.flag {
-                        Some(flag) => item.with_flag(flag),
-                        None => item,
-                    }
-                })
-                .collect();
-            add_lang_items.sort_by_cached_key(|item| item.label.to_lowercase());
-            st.add_lang_list
-                .update(cx, |list, cx| list.sync(add_lang_items, None, None, p, cx));
+        let used_set: HashSet<&str> = lang_codes.iter().map(String::as_str).collect();
+        st.retain_languages(&used_set);
+        let mut add_lang_items: Vec<PopoverItem> = LANGUAGES
+            .iter()
+            .filter(|lang| !used_set.contains(lang.code))
+            .map(|lang| {
+                let mut item =
+                    PopoverItem::new(lang.code, crate::i18n::language_display_name(lang));
+                item.keywords = crate::i18n::language_search_keywords(lang);
+                match lang.flag {
+                    Some(flag) => item.with_flag(flag),
+                    None => item,
+                }
+            })
+            .collect();
+        add_lang_items.sort_by_cached_key(|item| item.label.to_lowercase());
+        st.add_lang_list
+            .update(cx, |list, cx| list.sync(add_lang_items, None, None, p, cx));
 
-            for (code, (voice_items, selected_voice)) in lang_codes.iter().zip(voice_lists) {
-                let route = routes.get(code);
-                let active_conn =
-                    route.and_then(|r| connections.iter().find(|c| c.id == r.connection_id));
-                let ctrl = speech_ctrl.read(cx);
-                let manual_route = route.filter(|_| {
-                    active_conn.is_some_and(|conn| {
-                        ctrl.engine_meta(&conn.kind).is_some_and(|meta| {
-                            meta.allows_voice_input(
-                                ctrl.voice_error(&conn.id).is_some(),
-                                ctrl.voices_for_connection(conn),
-                            )
-                        })
+        for (code, (voice_items, selected_voice)) in lang_codes.iter().zip(voice_lists) {
+            let route = routes.get(code);
+            let active_conn =
+                route.and_then(|r| connections.iter().find(|c| c.id == r.connection_id));
+            let ctrl = speech_ctrl.read(cx);
+            let manual_route = route.filter(|_| {
+                active_conn.is_some_and(|conn| {
+                    ctrl.engine_meta(&conn.kind).is_some_and(|meta| {
+                        allows_voice_input(
+                            meta,
+                            ctrl.voice_error(conn).is_some(),
+                            ctrl.voices_for_connection(conn),
+                        )
                     })
-                });
-                let busy = preview == Some(code)
-                    || active_conn.is_some_and(|conn| ctrl.is_loading_voices(&conn.id));
-                st.ensure_language_widgets(code, manual_route, window, cx);
-                for input in [st.manual_voice_inputs.get(code), st.sample_inputs.get(code)]
-                    .into_iter()
-                    .flatten()
-                {
-                    input.update(cx, |state, cx| state.set_disabled(busy, cx));
+                })
+            });
+            let busy = preview == Some(code.as_str())
+                || active_conn.is_some_and(|conn| ctrl.is_loading_voices(conn));
+            st.ensure_language_widgets(code, manual_route, window, cx);
+            for input in [st.manual_voice_inputs.get(code), st.sample_inputs.get(code)]
+                .into_iter()
+                .flatten()
+            {
+                input.update(cx, |state, cx| state.set_disabled(busy, cx));
+            }
+            let model = active_conn.zip(route).and_then(|(conn, route)| {
+                if conn.supports_model_discovery() {
+                    return conn.selected_model(route);
                 }
-                let selected = match (active_conn, route) {
-                    (Some(conn), Some(route)) if !conn.gemini_models.is_empty() => format!(
-                        "{}:{}",
-                        conn.id,
-                        conn.selected_model(route).unwrap_or_default()
-                    ),
-                    (Some(conn), _) => conn.id.clone(),
-                    _ => "__os__".into(),
-                };
-                let engine_options = engine_items(&connections, code);
-                let label = engine_options
-                    .iter()
-                    .find(|item| item.id == selected)
-                    .unwrap_or(&engine_options[0])
-                    .label
-                    .clone();
-                let list = &st.row_engine_lists[code];
-                list.update(cx, |list, cx| {
-                    list.sync(engine_options, Some(selected), None, p, cx)
-                });
-                engine_labels.push(label);
-                if let Some(v_list) = st.row_voice_lists.get(code) {
-                    v_list.update(cx, |list, cx| {
-                        list.sync(voice_items, selected_voice, None, p, cx);
-                    });
+                if conn.models.is_empty() {
+                    return None;
                 }
+                conn.selected_model(route)
+                    .or_else(|| conn.models.first().map(|m| m.id.as_str()))
+            });
+            let selected = match (active_conn, model) {
+                (Some(conn), Some(id)) => format!("{}:{id}", conn.id),
+                (Some(conn), _) => conn.id.clone(),
+                _ => "__os__".into(),
+            };
+            let engine_options = engine_items(connections, code);
+            let label = engine_options
+                .iter()
+                .find(|item| item.id == selected)
+                .map(|item| item.label.clone())
+                .unwrap_or_else(|| model.unwrap_or(&engine_options[0].label).to_owned());
+            let list = &st.row_engine_lists[code];
+            list.update(cx, |list, cx| {
+                list.sync(engine_options, Some(selected), None, p, cx)
+            });
+            engine_labels.push(label);
+            if let Some(v_list) = st.row_voice_lists.get(code) {
+                v_list.update(cx, |list, cx| {
+                    list.sync(voice_items, selected_voice, None, p, cx);
+                });
             }
         }
+        engine_labels
+    }
 
-        // Check if ConnectionEditor subpage is open.
-        if self
-            .speech_state
-            .as_ref()
-            .is_some_and(|st| st.editor.is_some())
-        {
-            return self.speech_editor_subpage(&speech_ctrl, cx);
-        }
+    fn speech_speed_section(
+        &self,
+        rate_idx: usize,
+        preview_active: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        group_surface(&p)
+            .child(
+                group_row(&p, false)
+                    .child(row_copy(ui_text!("settings.speech.speech_rate"), None, &p))
+                    .child(
+                        mumo_select(
+                            "speech-rate",
+                            RATES
+                                .iter()
+                                .map(|(label, rate)| SelectOption::new(rate.to_string(), *label))
+                                .collect(),
+                            RATES[rate_idx].1.to_string(),
+                            &p,
+                            self.scheme,
+                        )
+                        .size(SelectSize::Sm)
+                        .disabled(preview_active)
+                        .width(112.)
+                        .anchor(Anchor::TopRight)
+                        .accessibility_label(ui_text!("settings.speech.speech_rate"))
+                        .on_change(cx.listener(
+                            |this, value: &String, _, cx| {
+                                if let Ok(rate) = value.parse::<f64>() {
+                                    this.set_extra(SettingsChange::Speech, "ttsRate", rate, cx);
+                                }
+                            },
+                        )),
+                    ),
+            )
+            .into_any_element()
+    }
 
-        let rate = settings
-            .extra
-            .get("ttsRate")
-            .and_then(Value::as_f64)
-            .unwrap_or(1.0);
-        let rate_idx = rate_index(rate);
-
+    fn speech_connections_section(
+        &self,
+        speech_ctrl: &Entity<SpeechController>,
+        connections: &[SavedTtsConnection],
+        preview_conn_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
         let ctrl_read = speech_ctrl.read(cx);
         let st = self.speech_state.as_ref().expect("speech state");
-        // 1. Speed section
-        let speed_card = group_surface(&p).child(
-            group_row(&p, false)
-                .child(row_copy(ui_text!("settings.speech.speech_rate"), None, &p))
-                .child(
-                    mumo_select(
-                        "speech-rate",
-                        RATES
-                            .iter()
-                            .map(|(label, rate)| SelectOption::new(rate.to_string(), *label))
-                            .collect(),
-                        RATES[rate_idx].1.to_string(),
-                        &p,
-                        self.scheme,
-                    )
-                    .size(SelectSize::Sm)
-                    .disabled(preview.is_some())
-                    .width(112.)
-                    .anchor(Anchor::TopRight)
-                    .accessibility_label(ui_text!("settings.speech.speech_rate"))
-                    .on_change(cx.listener(|this, value: &String, _, cx| {
-                        if let Ok(rate) = value.parse::<f64>() {
-                            this.set_extra(SettingsChange::Speech, "ttsRate", rate, cx);
-                        }
-                    })),
-                ),
-        );
 
-        // 2. Connections section
         let conn_heading = section_heading()
             .child(row_copy(
-                ui_text!("settings.speech.speech_page.speech"),
-                Some(ui_text!("settings.speech.speech_page.api_app_voice")),
+                ui_text!("settings.speech.language_voices.speech"),
+                Some(ui_text!("settings.speech.language_voices.api_app_voice")),
                 &p,
             ))
             .child(
@@ -303,13 +390,13 @@ impl SettingsView {
 
         if connections.is_empty() {
             conn_card = conn_card.child(empty_note(
-                ui_text!("settings.speech.speech_page.speech_connection_add"),
+                ui_text!("settings.speech.language_voices.speech_connection_add"),
                 &p,
             ));
         } else {
             for (index, conn) in connections.iter().enumerate() {
                 let engine_meta = ctrl_read.engine_meta(&conn.kind);
-                let label_text = engine_meta.map_or(conn.kind.as_str(), |m| m.label.as_str());
+                let label_text = engine_meta.map_or(conn.kind.as_str(), |m| m.label);
                 let show_kind =
                     engine_meta.is_some_and(|m| m.always_show_label || m.label != conn.name);
                 let subtitle = [
@@ -321,7 +408,7 @@ impl SettingsView {
                 .collect::<Vec<_>>()
                 .join(" · ");
                 let edit_conn = conn.clone();
-                let testing = preview_route.is_some_and(|route| route.connection_id == conn.id);
+                let testing = preview_conn_id == Some(conn.id.as_str());
 
                 conn_card = conn_card.child(
                     group_row(&p, index > 0)
@@ -335,7 +422,7 @@ impl SettingsView {
                                 mumo_icon_button(
                                     SharedString::from(format!("speech-edit-conn-{index}")),
                                     I::PencilSimple,
-                                    ui_text!("settings.speech.speech_page.connection_edit"),
+                                    ui_text!("settings.speech.language_voices.connection_edit"),
                                     ButtonSize::IconSm,
                                     &p,
                                 )
@@ -351,7 +438,7 @@ impl SettingsView {
                                     },
                                 )),
                                 SharedString::from(format!("speech-edit-tip-{index}")),
-                                ui_text!("settings.speech.speech_page.connection_edit"),
+                                ui_text!("settings.speech.language_voices.connection_edit"),
                                 &p,
                             ))
                         }),
@@ -359,11 +446,29 @@ impl SettingsView {
             }
         }
 
-        // 3. Language voice assignments section
+        settings_group(conn_heading, conn_card).into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn speech_languages_section(
+        &self,
+        speech_ctrl: &Entity<SpeechController>,
+        connections: &[SavedTtsConnection],
+        routes: &HashMap<String, SavedTtsRoute>,
+        os_voices_map: &HashMap<String, String>,
+        lang_codes: &[String],
+        engine_labels: &[String],
+        preview: Option<&str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let st = self.speech_state.as_ref().expect("speech state");
+
         let lang_heading = section_heading()
             .child(row_copy(
-                ui_text!("settings.speech.speech_page.language_voice"),
-                Some(ui_text!("settings.speech.speech_page.language_voice_desc")),
+                ui_text!("settings.speech.language_voices.language_voice"),
+                Some(ui_text!("settings.speech.language_voices.language_voice_desc")),
                 &p,
             ))
             .child(
@@ -385,7 +490,6 @@ impl SettingsView {
                 )
                 .into_any_element(),
             );
-        let mut lang_card = group_surface(&p);
 
         let viewport_width = f32::from(window.viewport_size().width);
         let settings_width =
@@ -393,437 +497,457 @@ impl SettingsView {
         let page_width = settings_width - 48. - if viewport_width < 768. { 0. } else { 224. };
         let stacked = page_width < 576.;
 
+        let mut lang_card = group_surface(&p);
         for (index, code) in lang_codes.iter().enumerate() {
-            let lang_info = find_lang_by_code(code);
-            let lang_name =
-                lang_info.map_or(code.as_str(), |l| crate::i18n::language_display_name(l));
-            let flag_code = lang_info.and_then(|l| l.flag);
-            let is_extra = !DEFAULT_LANG_CODES.contains(&code.as_str());
+            lang_card = lang_card.child(self.speech_language_row(
+                index,
+                code,
+                &engine_labels[index],
+                stacked,
+                speech_ctrl,
+                connections,
+                routes.get(code.as_str()),
+                os_voices_map,
+                preview,
+                cx,
+            ));
+        }
 
-            let route = routes.get(code.as_str());
-            let active_conn =
-                route.and_then(|r| connections.iter().find(|c| c.id == r.connection_id));
-            let active_meta = active_conn.and_then(|c| ctrl_read.engine_meta(&c.kind));
-            let loading = active_conn.is_some_and(|conn| ctrl_read.is_loading_voices(&conn.id));
-            let engine_controls = active_meta.is_some_and(|m| !m.needs_voice_selection());
+        settings_group(lang_heading, lang_card).into_any_element()
+    }
 
-            let slot_id = format!("test-{code}");
+    #[allow(clippy::too_many_arguments)]
+    fn speech_language_row(
+        &self,
+        index: usize,
+        code: &str,
+        engine_label: &str,
+        stacked: bool,
+        speech_ctrl: &Entity<SpeechController>,
+        connections: &[SavedTtsConnection],
+        route: Option<&SavedTtsRoute>,
+        os_voices_map: &HashMap<String, String>,
+        preview: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let ctrl_read = speech_ctrl.read(cx);
+        let st = self.speech_state.as_ref().expect("speech state");
 
-            let busy = preview == Some(code);
+        let lang_info = find_lang_by_code(code);
+        let lang_name = lang_info.map_or(code, |l| crate::i18n::language_display_name(l));
+        let flag_code = lang_info.and_then(|l| l.flag);
+        let is_extra = !DEFAULT_LANG_CODES.contains(&code);
 
-            let effective_os_voices: &[Voice] = match &st.os_voices {
-                OsVoicesStatus::Loaded(voices) => voices.as_slice(),
-                OsVoicesStatus::Loading => ctrl_read.system_voices(),
-                OsVoicesStatus::Failed => &[],
-            };
-            let os_voices = voices_for_lang(effective_os_voices, code);
-            let os_availability =
-                classify_os_voice_availability(&st.os_voices, ctrl_read.system_voices(), code);
-            let sample_preset = sample_text(code);
-            let test_text = if !sample_preset.is_empty() {
-                sample_preset.to_owned()
-            } else {
-                st.sample_inputs
-                    .get(code)
-                    .map(|input| input.read(cx).value().trim().to_owned())
-                    .unwrap_or_default()
-            };
-            let has_usable_route = match (active_conn, route) {
-                (Some(conn), Some(route)) => ctrl_read.route_available(conn, route, code),
-                _ => os_availability == VoiceAvailability::Available,
-            };
-            let can_test = busy || (!loading && !test_text.trim().is_empty() && has_usable_route);
-            let code_play = code.clone();
-            let slot_play = slot_id.clone();
-            let text_play = test_text.clone();
-            let code_del = code.clone();
+        let active_conn = route.and_then(|r| connections.iter().find(|c| c.id == r.connection_id));
+        let (os_status, system_voices) = ctrl_read.system_voice_snapshot();
+        let os_voices = if active_conn.is_none() {
+            voices_for_lang(&system_voices, code)
+        } else {
+            Vec::new()
+        };
+        let os_availability = classify_os_voice_availability(os_status, !os_voices.is_empty());
+        let loading = match active_conn {
+            Some(conn) => ctrl_read.is_loading_voices(conn),
+            None => os_status == OsVoicesStatus::Loading,
+        };
+        let busy = preview == Some(code);
+        let sample_preset = sample_text(code);
+        let test_text = if !sample_preset.is_empty() {
+            sample_preset.to_owned()
+        } else {
+            st.sample_inputs
+                .get(code)
+                .map(|input| input.read(cx).value().trim().to_owned())
+                .unwrap_or_default()
+        };
+        let has_usable_route = match (active_conn, route) {
+            (Some(conn), Some(route)) => ctrl_read.route_available(conn, route, code),
+            _ => os_availability == VoiceAvailability::Available,
+        };
+        let can_test = busy || (!loading && !test_text.trim().is_empty() && has_usable_route);
+        let code_play = code.to_owned();
+        let slot_play = format!("test-{code}");
+        let text_play = test_text;
+        let code_del = code.to_owned();
 
-            let mut controls_col = div().flex().flex_col().flex_1().min_w_0().gap(px(8.));
-            let mut choices = div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.));
-            if !connections.is_empty() {
-                let list = &st.row_engine_lists[code];
-                let label = engine_labels[index].clone();
-                let accessible = ui_fmt!(
-                    "settings.speech.speech_page.accessible_name",
-                    lang_name = lang_name
-                );
+        let mut controls_col = div().flex().flex_col().flex_1().min_w_0().gap(px(8.));
+        let mut choices = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.));
+
+        if !connections.is_empty() {
+            let list = &st.row_engine_lists[code];
+            let accessible = ui_fmt!(
+                "settings.speech.language_voices.engine_accessible_name",
+                lang_name = lang_name
+            );
+            let button = mumo_button(
+                ("speech-engine-btn", index),
+                ButtonVariant::Outline,
+                ButtonSize::Sm,
+                &p,
+            )
+            .w_full()
+            .justify_between()
+            .accessibility_label(accessible)
+            .child(div().min_w_0().truncate().child(engine_label.to_owned()))
+            .child(icon(I::CaretDown, 12.));
+            choices = choices.child(voice_select_slot().child(speech_picker(
+                ("speech-engine", index),
+                list,
+                busy || active_conn.is_some_and(|conn| ctrl_read.is_loading_models(conn)),
+                button,
+            )));
+        }
+
+        if let Some(conn) = active_conn {
+            let voice_list = st.row_voice_lists.get(code).expect("row voice list");
+            let voices = ctrl_read.voices_for_connection(conn).unwrap_or_default();
+            if !voices_for_lang(voices, code).is_empty()
+                || (loading && !st.manual_voice_inputs.contains_key(code))
+            {
+                let voice_label = route
+                    .and_then(|r| r.voice_id.as_deref())
+                    .and_then(|id| voices.iter().find(|v| v.id == id))
+                    .map(|voice| voice.label.as_str())
+                    .or_else(|| {
+                        route
+                            .filter(|_| loading)
+                            .and_then(|r| r.voice_label.as_deref())
+                    })
+                    .unwrap_or(ui_text!("settings.speech.language_voices.voice_select"));
                 let button = mumo_button(
-                    ("speech-engine-btn", index),
+                    ("speech-voice-btn", index),
                     ButtonVariant::Outline,
                     ButtonSize::Sm,
                     &p,
                 )
                 .w_full()
                 .justify_between()
-                .accessibility_label(accessible)
-                .child(div().min_w_0().truncate().child(label))
+                .accessibility_label(ui_fmt!(
+                    "settings.speech.language_voices.external_voice",
+                    lang_name = lang_name
+                ))
+                .child(div().min_w_0().truncate().child(voice_label.to_owned()))
                 .child(icon(I::CaretDown, 12.));
                 choices = choices.child(voice_select_slot().child(speech_picker(
-                    ("speech-engine", index),
-                    list,
+                    ("speech-voice-pop", index),
+                    voice_list,
                     busy || loading,
                     button,
                 )));
             }
+        } else {
+            let voice_control = self.speech_os_voice_control(
+                index,
+                code,
+                lang_name,
+                os_availability,
+                &os_voices,
+                os_voices_map,
+                busy,
+                loading,
+                cx,
+            );
+            choices = choices.child(voice_select_slot().child(voice_control));
+        }
 
-            if active_conn.is_none() {
-                let voice_control = match os_availability {
-                    VoiceAvailability::Loading => div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.))
-                        .h(px(32.))
-                        .rounded_full()
-                        .border_1()
-                        .border_dashed()
-                        .border_color(crate::motion::rgba_alpha(p.foreground, 0.25))
-                        .px(px(12.))
-                        .text_size(px(12.))
-                        .text_color(rgb(p.muted_foreground.rgb()))
-                        .child(
-                            div()
-                                .truncate()
-                                .child(ui_text!("settings.speech.speech_page.os_voice_loading")),
+        controls_col = controls_col.child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .child(choices)
+                .child(with_tooltip(
+                    mumo_icon_button(
+                        ("speech-test", index),
+                        if busy { I::Stop } else { I::SpeakerHigh },
+                        format!(
+                            "{lang_name}{}",
+                            if busy {
+                                ui_text!("settings.speech.playback.stop_accessible_suffix")
+                            } else {
+                                ui_text!("settings.speech.playback.test_accessible_suffix")
+                            }
+                        ),
+                        ButtonSize::IconSm,
+                        &p,
+                    )
+                    .disabled(!can_test)
+                    .when(!can_test, |button| button.opacity(0.50))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let settings = this.store.snapshot();
+                        if let Some(ctrl) = &this.speech {
+                            ctrl.update(cx, |c, cx| {
+                                c.toggle_speak(
+                                    slot_play.clone(),
+                                    text_play.clone(),
+                                    code_play.clone(),
+                                    &settings,
+                                    cx,
+                                );
+                            });
+                        }
+                    })),
+                    ("speech-test-tip", index),
+                    if busy {
+                        ui_text!("settings.speech.playback.stop")
+                    } else if !has_usable_route {
+                        ui_text!("settings.speech.language_voices.voice_none_for_lang")
+                    } else {
+                        ui_text!("settings.speech.playback.test")
+                    },
+                    &p,
+                ))
+                .when(is_extra, |row| {
+                    row.child(with_tooltip(
+                        mumo_button(
+                            ("speech-rem-lang", index),
+                            ButtonVariant::Destructive,
+                            ButtonSize::IconSm,
+                            &p,
                         )
-                        .into_any_element(),
-                    VoiceAvailability::FetchFailed => div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.))
-                        .h(px(32.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(crate::motion::rgba_alpha(p.destructive, 0.45))
-                        .px(px(12.))
-                        .text_size(px(12.))
-                        .text_color(rgb(p.destructive.rgb()))
-                        .child(
-                            div()
-                                .truncate()
-                                .child(ui_text!("settings.speech.speech_page.os_voice_error")),
-                        )
-                        .child(
-                            mumo_button(
-                                ("speech-os-retry", index),
-                                ButtonVariant::Ghost,
-                                ButtonSize::Xs,
-                                &p,
-                            )
-                            .disabled(busy)
-                            .child(ui_text!("settings.speech.speech_page.os_voice_retry"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.refresh_os_voices(true, cx);
-                            })),
-                        )
-                        .into_any_element(),
-                    VoiceAvailability::NotInstalled => div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.))
-                        .h(px(32.))
-                        .rounded_full()
-                        .border_1()
-                        .border_dashed()
-                        .border_color(crate::motion::rgba_alpha(p.foreground, 0.25))
-                        .px(px(12.))
-                        .text_size(px(12.))
-                        .text_color(rgb(p.muted_foreground.rgb()))
-                        .child(
-                            div()
-                                .truncate()
-                                .child(ui_text!("settings.speech.speech_page.voice_none_for_lang")),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(rgb(p.status.warn.color.rgb()))
-                                .child(icon(I::Warning, 16.)),
-                        )
-                        .into_any_element(),
-                    VoiceAvailability::Available => {
-                        let default_voice = SelectOption::new(
-                            "__os_default__",
-                            ui_text!("settings.speech.speech_page.label"),
-                        );
-                        let selected = os_voices_map
-                            .get(code)
-                            .filter(|id| os_voices.iter().any(|voice| &voice.id == *id))
-                            .map_or(default_voice.value.as_str(), String::as_str)
-                            .to_owned();
-                        let options = std::iter::once(default_voice)
-                            .chain(
-                                os_voices
-                                    .iter()
-                                    .map(|voice| SelectOption::new(&voice.id, &voice.label)),
-                            )
-                            .collect();
-                        let code_voice = code.clone();
-                        mumo_select(("speech-os-voice", index), options, selected, &p, scheme)
-                            .size(SelectSize::Sm)
-                            .disabled(busy)
-                            .w_full(true)
-                            .accessibility_label(ui_fmt!(
-                                "settings.speech.speech_page.voice_3",
-                                lang_name = lang_name
-                            ))
-                            .on_change(cx.listener(move |this, id: &String, _, cx| {
-                                this.speech_set_row_voice(&code_voice, id, cx);
-                            }))
-                            .into_any_element()
-                    }
-                };
-                choices = choices.child(voice_select_slot().child(voice_control));
+                        .accessibility_label(ui_text!(
+                            "settings.speech.language_voices.language_delete"
+                        ))
+                        .disabled(busy)
+                        .child(icon(I::Trash, 16.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.speech_remove_language(&code_del, cx);
+                        })),
+                        ("speech-rem-tip", index),
+                        ui_text!("common.delete"),
+                        &p,
+                    ))
+                }),
+        );
+
+        if let Some(conn) = active_conn {
+            controls_col = self.append_speech_connection_notices(
+                controls_col,
+                index,
+                code,
+                conn,
+                route,
+                loading,
+                busy,
+                speech_ctrl,
+                cx,
+            );
+        }
+
+        if let Some(manual_input) = st.manual_voice_inputs.get(code) {
+            controls_col = controls_col.child(input_shell(&p, Input::new(manual_input)));
+        }
+        if sample_preset.is_empty()
+            && let Some(sample_input) = st.sample_inputs.get(code)
+        {
+            controls_col = controls_col.child(input_shell(&p, Input::new(sample_input)));
+        }
+
+        let left_col = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .when(!stacked, |col| {
+                col.w(gpui_kit::relative(1. / 3.))
+                    .min_w(px(144.))
+                    .min_h(px(32.))
+            })
+            .flex_shrink_0()
+            .when_some(
+                flag_code.and_then(|code| flag_image(code, 32)),
+                |row, image| {
+                    row.child(
+                        img(image)
+                            .w(px(16.))
+                            .h(px(16.))
+                            .rounded_full()
+                            .flex_shrink_0(),
+                    )
+                },
+            )
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate()
+                    .child(SharedString::from(lang_name.to_owned())),
+            );
+
+        group_row(&p, index > 0)
+            .items_start()
+            .when(stacked, |row| row.flex_col().items_stretch())
+            .child(left_col)
+            .child(controls_col)
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn speech_os_voice_control(
+        &self,
+        index: usize,
+        code: &str,
+        lang_name: &str,
+        os_availability: VoiceAvailability,
+        os_voices: &[&Voice],
+        os_voices_map: &HashMap<String, String>,
+        busy: bool,
+        loading: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        match os_availability {
+            VoiceAvailability::FetchFailed => mumo_button(
+                ("speech-os-retry", index),
+                ButtonVariant::Outline,
+                ButtonSize::Sm,
+                &p,
+            )
+            .w_full()
+            .disabled(busy)
+            .child(icon(I::ArrowsClockwise, 14.))
+            .child(ui_text!("settings.speech.language_voices.os_voice_retry"))
+            .on_click(cx.listener(|this, _, _, cx| this.refresh_os_voices(cx)))
+            .into_any_element(),
+            VoiceAvailability::NotInstalled => div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .h(px(32.))
+                .rounded_full()
+                .border_1()
+                .border_dashed()
+                .border_color(crate::motion::rgba_alpha(p.foreground, 0.25))
+                .px(px(12.))
+                .text_size(px(12.))
+                .text_color(rgb(p.muted_foreground.rgb()))
+                .child(
+                    div()
+                        .truncate()
+                        .child(ui_text!("settings.speech.language_voices.voice_none_for_lang")),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rgb(p.status.warn.color.rgb()))
+                        .child(icon(I::Warning, 16.)),
+                )
+                .into_any_element(),
+            VoiceAvailability::Loading | VoiceAvailability::Available => {
+                let default_voice = SelectOption::new(
+                    "__os_default__",
+                    ui_text!("settings.speech.language_voices.os_default"),
+                );
+                let selected = os_voices_map
+                    .get(code)
+                    .filter(|id| os_voices.iter().any(|voice| &voice.id == *id))
+                    .map_or(default_voice.value.as_str(), String::as_str)
+                    .to_owned();
+                let options = std::iter::once(default_voice)
+                    .chain(
+                        os_voices
+                            .iter()
+                            .map(|voice| SelectOption::new(&voice.id, &voice.label)),
+                    )
+                    .collect();
+                let code_voice = code.to_owned();
+                mumo_select(
+                    ("speech-os-voice", index),
+                    options,
+                    selected,
+                    &p,
+                    self.scheme,
+                )
+                .size(SelectSize::Sm)
+                .disabled(busy || loading)
+                .w_full(true)
+                .accessibility_label(ui_fmt!(
+                    "settings.speech.language_voices.os_voice_accessible_name",
+                    lang_name = lang_name
+                ))
+                .on_change(cx.listener(move |this, id: &String, _, cx| {
+                    this.speech_set_row_voice(&code_voice, id, cx);
+                }))
+                .into_any_element()
             }
+        }
+    }
 
-            if let Some(conn) = active_conn
-                && !engine_controls
-            {
-                let voice_list = st.row_voice_lists.get(code).expect("row voice list");
-                if let Some(voices) = ctrl_read.voices_for_connection(conn)
-                    && !voices_for_lang(voices, code).is_empty()
-                {
-                    let voice_label = route
-                        .and_then(|r| r.voice_id.as_deref())
-                        .and_then(|id| voices.iter().find(|v| v.id == id))
-                        .map_or(ui_text!("settings.speech.speech_page.voice_select"), |v| {
-                            v.label.as_str()
-                        });
-                    let button = mumo_button(
-                        ("speech-voice-btn", index),
+    #[allow(clippy::too_many_arguments)]
+    fn append_speech_connection_notices(
+        &self,
+        mut controls_col: gpui_kit::Div,
+        index: usize,
+        code: &str,
+        conn: &SavedTtsConnection,
+        route: Option<&SavedTtsRoute>,
+        loading: bool,
+        busy: bool,
+        speech_ctrl: &Entity<SpeechController>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let p = self.palette;
+        let ctrl_read = speech_ctrl.read(cx);
+        let st = self.speech_state.as_ref().expect("speech state");
+        let fetch_error = ctrl_read.voice_error(conn);
+        let cached = ctrl_read.voices_for_connection(conn);
+        let availability =
+            classify_connection_voice_availability(loading, fetch_error, cached, code);
+
+        if !loading && ctrl_read.catalog_error(conn).is_some() {
+            let id = conn.id.clone();
+            controls_col = controls_col.child(
+                div().flex().child(
+                    mumo_button(
+                        ("speech-reload-voices", index),
                         ButtonVariant::Outline,
                         ButtonSize::Sm,
                         &p,
                     )
-                    .w_full()
-                    .justify_between()
-                    .accessibility_label(ui_fmt!(
-                        "settings.speech.speech_page.external_voice",
-                        lang_name = lang_name
-                    ))
-                    .child(div().min_w_0().truncate().child(voice_label.to_owned()))
-                    .child(icon(I::CaretDown, 12.));
-                    choices = choices.child(voice_select_slot().child(speech_picker(
-                        ("speech-voice-pop", index),
-                        voice_list,
-                        busy || loading,
-                        button,
-                    )));
-                }
-            }
-
-            controls_col = controls_col.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .child(choices)
-                    .child(with_tooltip(
-                        mumo_icon_button(
-                            ("speech-test", index),
-                            if busy { I::Stop } else { I::SpeakerHigh },
-                            format!(
-                                "{lang_name}{}",
-                                if busy {
-                                    ui_text!("settings.speech.speech_page.label_2")
-                                } else {
-                                    ui_text!("settings.speech.speech_page.label_3")
-                                }
-                            ),
-                            ButtonSize::IconSm,
-                            &p,
-                        )
-                        .disabled(!can_test)
-                        .when(!can_test, |button| button.opacity(0.50))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let settings = this.store.snapshot();
-                            if let Some(ctrl) = &this.speech {
-                                ctrl.update(cx, |c, cx| {
-                                    c.toggle_speak(
-                                        slot_play.clone(),
-                                        text_play.clone(),
-                                        code_play.clone(),
-                                        &settings,
-                                        cx,
-                                    );
-                                });
-                            }
-                        })),
-                        ("speech-test-tip", index),
-                        if busy {
-                            ui_text!("settings.speech.speech_page.label_4")
-                        } else if !has_usable_route {
-                            ui_text!("settings.speech.speech_page.voice_none_for_lang")
-                        } else {
-                            ui_text!("settings.speech.speech_page.label_5")
-                        },
-                        &p,
-                    ))
-                    .when(is_extra, |row| {
-                        row.child(with_tooltip(
-                            mumo_button(
-                                ("speech-rem-lang", index),
-                                ButtonVariant::Destructive,
-                                ButtonSize::IconSm,
-                                &p,
-                            )
-                            .accessibility_label(ui_text!(
-                                "settings.speech.speech_page.language_delete"
-                            ))
-                            .disabled(busy)
-                            .child(icon(I::Trash, 16.))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.speech_remove_language(&code_del, cx);
-                                },
-                            )),
-                            ("speech-rem-tip", index),
-                            ui_text!("common.delete"),
-                            &p,
-                        ))
-                    }),
-            );
-
-            if let Some(conn) = active_conn
-                && !engine_controls
-            {
-                let fetch_error = ctrl_read.voice_error(&conn.id);
-                let cached = ctrl_read.voices_for_connection(conn);
-                let availability =
-                    classify_connection_voice_availability(loading, fetch_error, cached, code);
-                if conn.built_in_voices().is_none() {
-                    let conn_fetch = conn.clone();
-                    let ctrl_fetch = speech_ctrl.clone();
-                    controls_col = controls_col.child(
-                        div().flex().child(
-                            mumo_button(
-                                ("speech-reload-voices", index),
-                                ButtonVariant::Outline,
-                                ButtonSize::Sm,
-                                &p,
-                            )
-                            .child(if loading {
-                                ui_text!("settings.speech.speech_page.label_6")
-                            } else if fetch_error.is_some() {
-                                ui_text!("settings.speech.speech_page.voice_4")
-                            } else {
-                                ui_text!("settings.speech.speech_page.voice_5")
-                            })
-                            .disabled(busy || loading)
-                            .on_click(move |_, _, cx| {
-                                ctrl_fetch
-                                    .update(cx, |c, cx| c.fetch_voices(conn_fetch.clone(), cx));
-                            }),
-                        ),
-                    );
-                }
-                if let Some(route) = route
-                    && let Some(id) = route.voice_id.as_deref()
-                    && !loading
-                    && cached.is_none_or(|voices| !voices.iter().any(|v| v.id == id))
-                    && !st.manual_voice_inputs.contains_key(code)
-                {
-                    let label = route.voice_label.as_deref().unwrap_or(id);
-                    let message = if cached.is_some() {
-                        ui_fmt!("settings.speech.speech_page.missing_voice", voice = label)
-                    } else {
-                        ui_fmt!("settings.speech.speech_page.saved_voice", voice = label)
-                    };
-                    controls_col = controls_col.child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(p.muted_foreground.rgb()))
-                            .child(message),
-                    );
-                }
-                if availability == VoiceAvailability::FetchFailed {
-                    controls_col = controls_col.child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(p.destructive.rgb()))
-                            .child(ui_text!("settings.speech.speech_page.voice_fetch_error")),
-                    );
-                } else if cached.is_some() && availability == VoiceAvailability::NotInstalled {
-                    controls_col = controls_col.child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(p.muted_foreground.rgb()))
-                            .child(ui_text!("settings.speech.speech_page.voice_none_for_lang")),
-                    );
-                }
-            } else if engine_controls {
-                controls_col = controls_col.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(rgb(p.muted_foreground.rgb()))
-                        .child(ui_text!("settings.speech.speech_page.label_7")),
-                );
-            }
-
-            if let Some(manual_input) = st.manual_voice_inputs.get(code) {
-                controls_col = controls_col.child(input_shell(&p, Input::new(manual_input)));
-            }
-            if sample_preset.is_empty()
-                && let Some(sample_input) = st.sample_inputs.get(code)
-            {
-                controls_col = controls_col.child(input_shell(&p, Input::new(sample_input)));
-            }
-            let left_col = div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .when(!stacked, |col| {
-                    col.w(gpui_kit::relative(1. / 3.))
-                        .min_w(px(144.))
-                        .min_h(px(32.))
-                })
-                .flex_shrink_0()
-                .when_some(
-                    flag_code.and_then(|code| flag_image(code, 32)),
-                    |row, image| {
-                        row.child(
-                            img(image)
-                                .w(px(16.))
-                                .h(px(16.))
-                                .rounded_full()
-                                .flex_shrink_0(),
-                        )
-                    },
-                )
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .truncate()
-                        .child(SharedString::from(lang_name.to_owned())),
-                );
-
-            lang_card = lang_card.child(
-                group_row(&p, index > 0)
-                    .items_start()
-                    .when(stacked, |row| row.flex_col().items_stretch())
-                    .child(left_col)
-                    .child(controls_col),
+                    .child(icon(I::ArrowsClockwise, 14.))
+                    .child(ui_text!("settings.speech.language_voices.retry_catalogs"))
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.refresh_speech_catalogs(Some(&id), cx);
+                    })),
+                ),
             );
         }
-
-        let _ = find_language;
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
-            .child(speed_card)
-            .child(settings_group(lang_heading, lang_card))
-            .child(settings_group(conn_heading, conn_card))
-            .into_any_element()
+        if let Some(route) = route
+            && let Some(id) = route.voice_id.as_deref()
+            && !loading
+            && cached.is_none_or(|voices| !voices.iter().any(|v| v.id == id))
+            && !st.manual_voice_inputs.contains_key(code)
+        {
+            let label = route.voice_label.as_deref().unwrap_or(id);
+            let message = if cached.is_some() {
+                ui_fmt!("settings.speech.language_voices.missing_voice", voice = label)
+            } else {
+                ui_fmt!("settings.speech.language_voices.saved_voice", voice = label)
+            };
+            controls_col = controls_col.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(p.muted_foreground.rgb()))
+                    .child(message),
+            );
+        }
+        if cached.is_some() && availability == VoiceAvailability::NotInstalled {
+            controls_col = controls_col.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(p.muted_foreground.rgb()))
+                    .child(ui_text!("settings.speech.language_voices.voice_none_for_lang")),
+            );
+        }
+        controls_col
     }
 }
 

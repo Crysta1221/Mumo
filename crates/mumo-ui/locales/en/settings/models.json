@@ -1,19 +1,14 @@
 {
   "model": "Model",
   "chat": "Chat",
-  "chatgpt_usage.link": "Manage usage",
   "chatgpt_usage.notice": "Uses your ChatGPT plan allowance.",
   "customize_roles": "Other modes",
-  "description.model_settings": "Uses the default model when unassigned",
-  "description.translation_model": "Uses the Translate model when unassigned",
-  "models_page.model": "No models available",
-  "models_page.provider_settings": "Add Connection",
-  "new.model_search": "Search models",
-  "render.model": "No matching models",
-  "role_row.label": "Unassign",
-  "role_row.model": "{} model",
-  "role_row.model_2": "Assigned model is currently unavailable",
+  "empty": "No models available",
+  "add_connection": "Add Connection",
+  "assignment.unassign": "Unassign",
+  "assignment.picker_accessible_name": "{} model",
+  "assignment.unavailable": "Assigned model is currently unavailable",
   "translation_only_notice": "Only translation-only models are available, so Talk and Learn cannot be assigned yet. Add a chat-capable model in Providers to use Talk or Learn.",
-  "unassigned_label.label": "Unassigned",
-  "unassigned_label.translation_model": "Use Translate model"
+  "assignment.unassigned": "Unassigned",
+  "assignment.use_translate_model": "Use Translate model"
 }

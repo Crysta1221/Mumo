@@ -1,16 +1,14 @@
 //! OpenAI-style Chat Completions: OpenAI, Groq, xAI and OpenAI-compatible gateways.
 
-use reqwest::Client;
-use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
 use crate::byok::completion::PreparedTarget;
-use crate::byok::http::{send_get_json, send_post_json};
+use crate::byok::http::ProviderClient;
 use crate::byok::managed_local::Profile;
-use crate::byok::stream::{StreamAttempt, StreamFormat};
-use crate::byok::types::{AuthMode, CompleteResult, ProviderKind};
+use crate::byok::stream::StreamItem;
+use crate::byok::types::ProviderKind;
 
-use super::RawModelItem;
+use super::{Prompt, RawModelItem};
 
 fn apply_local_profile_options(target: &PreparedTarget, body: &mut Value) {
     if matches!(target.local_profile, Some(Profile::Plamo)) {
@@ -21,159 +19,64 @@ fn apply_local_profile_options(target: &PreparedTarget, body: &mut Value) {
     }
 }
 
-pub(super) async fn complete(
-    target: &PreparedTarget,
-    client: &Client,
-    system_prompt: &str,
-    user_prompt: &str,
-    temperature: Option<f32>,
-) -> Result<CompleteResult, String> {
-    let mut body = json!({
-        "model": target.model,
-        "messages": build_openai_messages(system_prompt, user_prompt),
-    });
-    apply_local_profile_options(target, &mut body);
-    if let Some(temp) = temperature {
-        body["temperature"] = json!(temp);
-    }
+pub(super) fn urls(kind: ProviderKind, base: &str, path: &str) -> (String, Option<String>) {
+    let fallback = (kind == ProviderKind::OpenaiCompat && !base.ends_with("/v1"))
+        .then(|| format!("{base}/v1/{path}"));
+    (format!("{base}/{path}"), fallback)
+}
 
-    let url = format!("{}/chat/completions", target.base_url);
-    let val = match send_post_json(client, &url, &target.headers, &target.query, &body).await {
-        Ok(v) => v,
-        Err((Some(status), _))
-            if target.kind == ProviderKind::OpenaiCompat
-                && status == reqwest::StatusCode::NOT_FOUND
-                && !target.base_url.ends_with("/v1") =>
-        {
-            let fallback = format!("{}/v1/chat/completions", target.base_url);
-            send_post_json(client, &fallback, &target.headers, &target.query, &body)
-                .await
-                .map_err(|(_, msg)| msg)?
+pub(super) fn body(
+    target: &PreparedTarget,
+    prompt: &Prompt<'_>,
+    temperature: Option<f32>,
+    stream: bool,
+) -> Value {
+    let mut body = json!({"model":target.model});
+    let content = if let Some(file) = prompt.attachment {
+        let mut part = if file.is_pdf() {
+            json!({"type": "file", "file": {"filename": file.name}})
+        } else {
+            json!({"type": "image_url", "image_url": {}})
+        };
+        if file.is_pdf() {
+            part["file"]["file_data"] = file.data_url().into();
+        } else {
+            part["image_url"]["url"] = file.data_url().into();
         }
-        Err((_, msg)) => return Err(msg),
+        Value::Array(vec![json!({"type": "text", "text": prompt.user}), part])
+    } else {
+        prompt.user.into()
     };
-    let text = extract_openai_text(&val)?;
-    let model = val
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or(&target.model)
-        .to_string();
-    Ok(CompleteResult { text, model })
-}
-
-const SIWC_UNSUPPORTED_FIELDS: &[&str] = &[
-    "background",
-    "conversation",
-    "max_output_tokens",
-    "max_tool_calls",
-    "metadata",
-    "moderation",
-    "multi_agent",
-    "previous_response_id",
-    "prompt",
-    "prompt_cache_retention",
-    "safety_identifier",
-    "temperature",
-    "top_logprobs",
-    "top_p",
-    "truncation",
-    "user",
-];
-
-fn strip_siwc_unsupported_fields(body: &mut Value) {
-    if let Some(obj) = body.as_object_mut() {
-        for field in SIWC_UNSUPPORTED_FIELDS {
-            obj.remove(*field);
-        }
+    body["messages"] = messages(prompt.system, content, None);
+    if stream {
+        body["stream"] = true.into();
     }
-}
-
-pub(super) fn stream_attempts(
-    target: &PreparedTarget,
-    system_prompt: &str,
-    user_prompt: &str,
-    temperature: Option<f32>,
-) -> Vec<StreamAttempt> {
-    if target.auth_mode == AuthMode::OAuth {
-        // Per OpenAI SIWC preview limitations:
-        // - Always send `store: false`, `stream: true`, `input` as an array, and `instructions`
-        //   (never `{role: "system"}` input items).
-        // - Omit all unsupported fields (`temperature`, `top_p`, `max_output_tokens`, etc.).
-        let mut body = json!({
-            "model": target.model,
-            "input": [{ "role": "user", "content": user_prompt }],
-            "store": false,
-            "stream": true,
-        });
-        if !system_prompt.trim().is_empty() {
-            body["instructions"] = json!(system_prompt);
-        }
-        strip_siwc_unsupported_fields(&mut body);
-        return vec![StreamAttempt {
-            url: format!("{}/responses", target.base_url),
-            format: StreamFormat::OpenAiResponses,
-            body,
-            extra_query: Vec::new(),
-        }];
-    }
-    let mut body = json!({
-        "model": target.model,
-        "messages": build_openai_messages(system_prompt, user_prompt),
-        "stream": true,
-    });
     apply_local_profile_options(target, &mut body);
     if let Some(temp) = temperature {
         body["temperature"] = json!(temp);
     }
-    let mut attempts = vec![StreamAttempt {
-        url: format!("{}/chat/completions", target.base_url),
-        format: StreamFormat::OpenAi,
-        body: body.clone(),
-        extra_query: Vec::new(),
-    }];
-    if target.kind == ProviderKind::OpenaiCompat && !target.base_url.ends_with("/v1") {
-        attempts.push(StreamAttempt {
-            url: format!("{}/v1/chat/completions", target.base_url),
-            format: StreamFormat::OpenAi,
-            body,
-            extra_query: Vec::new(),
-        });
-    }
-    attempts
+    body
+}
+
+pub(super) fn stream_item(val: &Value) -> StreamItem {
+    StreamItem::text(match val.pointer("/choices/0/delta/content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect(),
+        _ => String::new(),
+    })
 }
 
 pub(super) async fn list_models(
     kind: ProviderKind,
-    client: &Client,
+    client: ProviderClient<'_>,
     base_url: &str,
-    headers: &HeaderMap,
-    query: &[(String, String)],
 ) -> Result<Vec<RawModelItem>, String> {
-    Ok(match kind {
-        ProviderKind::OpenaiCompat => {
-            let url = format!("{base_url}/models");
-            let val = match send_get_json(client, &url, headers, query).await {
-                Ok(v) => v,
-                Err((Some(status), _))
-                    if status == reqwest::StatusCode::NOT_FOUND && !base_url.ends_with("/v1") =>
-                {
-                    let fallback_url = format!("{base_url}/v1/models");
-                    send_get_json(client, &fallback_url, headers, query)
-                        .await
-                        .map_err(|(_, msg)| msg)?
-                }
-                Err((_, msg)) => return Err(msg),
-            };
-            parse_openai_models(&val)?
-        }
-        _ => {
-            let url = format!("{base_url}/models");
-            let val = send_get_json(client, &url, headers, query)
-                .await
-                .map_err(|(_, msg)| msg)?;
-            parse_openai_models(&val)?
-        }
-    })
+    let (url, fallback) = urls(kind, base_url, "models");
+    let value = client.models_json(&url, fallback.as_deref()).await?;
+    parse_openai_models(&value)
 }
 
 pub(in crate::byok) fn extract_openai_text(val: &Value) -> Result<String, String> {
@@ -196,13 +99,18 @@ pub(in crate::byok) fn extract_openai_text(val: &Value) -> Result<String, String
     Err("応答テキストの形式を解釈できませんでした。".to_string())
 }
 
-pub(in crate::byok) fn build_openai_messages(system_prompt: &str, user_prompt: &str) -> Vec<Value> {
-    let mut messages = Vec::new();
-    if !system_prompt.trim().is_empty() {
-        messages.push(json!({ "role": "system", "content": system_prompt }));
+pub(super) fn messages(system: &str, content: Value, images: Option<Value>) -> Value {
+    let mut messages = Vec::with_capacity(2);
+    if !system.trim().is_empty() {
+        messages.push(json!({ "role": "system", "content": system }));
     }
-    messages.push(json!({ "role": "user", "content": user_prompt }));
-    messages
+    let mut user = json!({ "role": "user" });
+    user["content"] = content;
+    if let Some(images) = images {
+        user["images"] = images;
+    }
+    messages.push(user);
+    Value::Array(messages)
 }
 
 pub(in crate::byok) fn parse_openai_models(val: &Value) -> Result<Vec<RawModelItem>, String> {

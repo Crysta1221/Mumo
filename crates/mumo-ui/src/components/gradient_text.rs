@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::{
     App, ElementId, FontWeight, HighlightStyle, InteractiveElement, IntoElement, ParentElement,
@@ -14,7 +14,7 @@ struct GradientState {
     started_at: Instant,
 }
 
-/// Shimmering status label (`1800ms` wave sweep across characters) matching `backup/src/components/ui/gradient-text.tsx`.
+/// Shimmering status label (`1800ms` wave sweep across characters).
 #[derive(IntoElement)]
 pub struct GradientText {
     id: ElementId,
@@ -88,6 +88,3 @@ impl RenderOnce for GradientText {
             .child(StyledText::new(SharedString::from(self.text)).with_highlights(styles))
     }
 }
-
-#[allow(dead_code)]
-const _PERIOD_CHECK: Duration = Duration::from_millis(1800);

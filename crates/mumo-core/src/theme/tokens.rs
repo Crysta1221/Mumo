@@ -143,8 +143,6 @@ macro_rules! color_tokens {
         }
 
         impl ThemePalette {
-            pub const CONTROL_ALPHA: f32 = 0.5;
-
             pub fn get(&self, token: ThemeToken) -> Color {
                 match token {
                     $(ThemeToken::$variant => self.$field),+
@@ -191,6 +189,12 @@ color_tokens! {
     SidebarAccentForeground => sidebar_accent_foreground,
     SidebarBorder => sidebar_border,
     SidebarRing => sidebar_ring,
+}
+
+impl ThemePalette {
+    pub fn is_dark(&self) -> bool {
+        Oklch::from_color(self.background).l < 0.5
+    }
 }
 
 pub fn space_palette(scheme: ColorScheme) -> ThemePalette {

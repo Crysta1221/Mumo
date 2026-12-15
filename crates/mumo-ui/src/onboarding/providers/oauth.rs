@@ -1,25 +1,6 @@
 use super::*;
 
 impl OnboardingView {
-    pub(super) fn build_oauth_provider_file(
-        mut file: ProviderFile,
-        preset_id: &str,
-        preset_name: &str,
-    ) -> ProviderFile {
-        file.name = preset_name.to_owned();
-        file.kind = "openai".into();
-        file.base_url = OPENAI_OFFICIAL_BASE_URL.to_owned();
-        file.enabled = true;
-        file.extra
-            .insert("presetId".into(), Value::String(preset_id.to_owned()));
-        file.extra.insert("authMode".into(), json!("oauth"));
-        file.extra.insert("customHeaders".into(), json!([]));
-        file.extra.insert("queryParams".into(), json!([]));
-        file.extra.remove("authHeaderName");
-        file.extra.remove("authHeaderPrefix");
-        file
-    }
-
     pub(super) fn start_onboarding_oauth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ed) = &mut self.editor else {
             return;
@@ -48,160 +29,70 @@ impl OnboardingView {
         }
         cx.notify();
 
-        let paths = Arc::new(self.paths.clone());
-        let id = provider_id.clone();
         let task = self.runtime.spawn(async move {
-            let store = ProviderStore::new(&paths);
-            let previous = match existing.then(|| store.load(&id)).transpose() {
-                Ok(value) => value,
-                Err(err) => {
-                    return OnboardingOAuthOutcome::Failed(ui_fmt!(
-                        "onboarding.providers.save_failed",
-                        err = err
-                    ));
-                }
-            };
-            let status = match start_chatgpt_oauth(&id).await {
-                Ok(status) => status,
-                Err(err) => return OnboardingOAuthOutcome::Failed(err),
-            };
-            let initial = previous.clone().unwrap_or_else(|| {
-                ProviderFile::new(
-                    id.clone(),
-                    preset_name.clone(),
-                    String::new(),
-                    String::new(),
-                )
-            });
-            let mut file = Self::build_oauth_provider_file(initial, &preset_id, &preset_name);
-            let before_fetch = file.clone();
-            if let Err(err) = store.save_edit(&file, previous.as_ref(), false, || Ok(())) {
-                return OnboardingOAuthOutcome::Failed(ui_fmt!(
-                    "onboarding.providers.save_failed",
-                    err = err
-                ));
-            }
-            let Some(input) = fetch_models_input(&file) else {
-                return OnboardingOAuthOutcome::SignedInModelFetchFailed {
-                    provider_id: id,
-                    status,
-                    err: ui_text!("settings.providers.refresh_provider.connection_auth_error")
-                        .to_owned(),
-                    usage_limit: false,
-                };
-            };
-            match merge_discovered_models(&file.models, byok_fetch_models(input).await) {
-                Ok(fetched) => {
-                    file.models = fetched;
-                    file.extra
-                        .insert("lastConnectionStatus".into(), json!("verified"));
-                    if let Err(err) = store.save_if_current(&file, &before_fetch) {
-                        return OnboardingOAuthOutcome::SignedInModelFetchFailed {
-                            provider_id: id,
-                            status,
-                            err: err.to_string(),
-                            usage_limit: false,
-                        };
-                    }
-                    OnboardingOAuthOutcome::Success {
-                        provider_id: id,
-                        status,
-                    }
-                }
-                Err(err) => {
-                    file.extra
-                        .insert("lastConnectionStatus".into(), json!("failed"));
-                    let err = match store.save_if_current(&file, &before_fetch) {
-                        Ok(()) => err,
-                        Err(error) => ui_fmt!("onboarding.providers.save_failed", err = error),
-                    };
-                    let usage_limit =
-                        ByokErrorKind::classify(&err) == ByokErrorKind::ChatGptUsageLimitReached;
-                    OnboardingOAuthOutcome::SignedInModelFetchFailed {
-                        provider_id: id,
-                        status,
-                        err,
-                        usage_limit,
-                    }
-                }
-            }
+            let previous = existing
+                .then(|| store.load(&provider_id))
+                .transpose()
+                .map_err(|err| ui_fmt!("onboarding.providers.save_failed", err = err))?;
+            sign_in(
+                &store,
+                &provider_id,
+                &preset_id,
+                &preset_name,
+                previous.as_ref(),
+                SetupMode::Onboarding,
+            )
+            .await
         });
 
         cx.spawn_in(window, async move |weak, cx| {
-            let outcome = task
-                .await
-                .unwrap_or_else(|e| OnboardingOAuthOutcome::Failed(e.to_string()));
+            let outcome = task.await.unwrap_or_else(|err| Err(err.to_string()));
             let _ = weak.update_in(cx, |this, window, cx| {
                 if let Some(ed) = &mut this.editor {
                     ed.oauth_signing_in = false;
-                }
-                if let Some(ed) = &this.editor {
                     ed.set_inputs_disabled(ed.is_busy(), cx);
                 }
-                match outcome {
-                    OnboardingOAuthOutcome::Success {
-                        provider_id,
-                        status,
-                    } => {
-                        if let Some(ed) = &mut this.editor {
-                            ed.saved_provider_id = Some(provider_id.clone());
-                            this.chatgpt_connected = status.connected && !status.needs_reauth;
-                            ed.oauth_status = status;
-                            ed.models_fetch_failed = false;
-                            ed.usage_limit_reached = false;
-                        }
-                        let mut welcome = false;
-                        if !this.patch_settings(
-                            SettingsChange::Providers,
-                            |settings| {
-                                register_provider_id(settings, &provider_id);
-                                welcome = mark_chatgpt_welcome(settings);
-                            },
-                            cx,
-                        ) {
-                            return;
-                        }
-                        this.chatgpt_welcome = welcome;
-                        // Advance to the common Model Setup step for ChatGPT as well.
-                        this.go_to_step(Step::Models, window, cx);
+                let login = match outcome {
+                    Ok(login) => login,
+                    Err(err) => {
+                        this.refresh_catalog(None, false, cx);
+                        this.show_error(format_byok_error(&err), cx);
+                        return;
                     }
-                    OnboardingOAuthOutcome::SignedInModelFetchFailed {
-                        provider_id,
-                        status,
-                        err,
-                        usage_limit,
-                    } => {
-                        // Preserve the completed OAuth login and saved provider ID so the user can
-                        // retry fetching models without logging in again or creating a duplicate.
-                        if let Some(ed) = &mut this.editor {
-                            ed.saved_provider_id = Some(provider_id.clone());
-                            this.chatgpt_connected = status.connected && !status.needs_reauth;
-                            ed.oauth_status = status;
-                            ed.models_fetch_failed = true;
-                            ed.usage_limit_reached = usage_limit;
-                        }
-                        let mut welcome = false;
-                        if !this.patch_settings(
-                            SettingsChange::Providers,
-                            |settings| {
-                                register_provider_id(settings, &provider_id);
-                                welcome = mark_chatgpt_welcome(settings);
-                            },
-                            cx,
-                        ) {
-                            return;
-                        }
-                        this.chatgpt_welcome = welcome;
-                        let clean_err = format_byok_error(&err);
-                        this.show_error(
-                            ui_fmt!("onboarding.providers.fetch_failed", err = clean_err),
-                            cx,
-                        );
-                    }
-                    OnboardingOAuthOutcome::Failed(err) => {
-                        let clean_err = format_byok_error(&err);
-                        this.show_error(clean_err, cx);
-                    }
+                };
+                let provider_id = login.file.id;
+                if let Some(ed) = &mut this.editor {
+                    ed.saved_provider_id = Some(provider_id.clone());
+                    this.chatgpt_connected = login.status.connected && !login.status.needs_reauth;
+                    ed.oauth_status = login.status;
+                    ed.models_fetch_failed = login.fetch_error.is_some();
+                    ed.usage_limit_reached = login.fetch_error.as_deref().is_some_and(|err| {
+                        ByokErrorKind::classify(err) == ByokErrorKind::ChatGptUsageLimitReached
+                    });
+                }
+                let mut welcome = false;
+                if !this.patch_settings(
+                    SettingsChange::Providers,
+                    |settings| {
+                        register_provider_id(settings, &provider_id);
+                        welcome = mark_chatgpt_welcome(settings);
+                    },
+                    cx,
+                ) {
+                    this.refresh_catalog(None, false, cx);
+                    return;
+                }
+                this.chatgpt_welcome = welcome;
+                if let Some(err) = login.fetch_error {
+                    this.show_error(
+                        ui_fmt!(
+                            "onboarding.providers.fetch_failed",
+                            err = format_byok_error(&err)
+                        ),
+                        cx,
+                    );
+                } else {
+                    this.go_to_step(Step::Models, window, cx);
                 }
                 cx.notify();
             });
@@ -229,23 +120,10 @@ impl OnboardingView {
         }
         cx.notify();
 
-        let paths = Arc::new(self.paths.clone());
-        let id = provider_id.clone();
+        let store = ProviderStore::new(&self.paths);
         let task = self.runtime.spawn(async move {
-            let store = ProviderStore::new(&paths);
-            let mut file = store.load(&id).map_err(|e| e.to_string())?;
-            let before_fetch = file.clone();
-            let input = fetch_models_input(&file).ok_or_else(|| {
-                ui_text!("settings.providers.refresh_provider.connection_auth_error").to_owned()
-            })?;
-            let fetched = merge_discovered_models(&file.models, byok_fetch_models(input).await)?;
-            file.models = fetched;
-            file.extra
-                .insert("lastConnectionStatus".into(), json!("verified"));
-            store
-                .save_if_current(&file, &before_fetch)
-                .map_err(|e| e.to_string())?;
-            Ok::<(), String>(())
+            let mut file = store.load(&provider_id).map_err(|err| err.to_string())?;
+            refresh_models(&store, &mut file, SetupMode::Onboarding).await
         });
 
         cx.spawn_in(window, async move |weak, cx| {
@@ -257,6 +135,7 @@ impl OnboardingView {
                 if let Some(ed) = &this.editor {
                     ed.set_inputs_disabled(ed.is_busy(), cx);
                 }
+                this.refresh_catalog(None, false, cx);
                 match res {
                     Ok(()) => {
                         cx.emit(crate::onboarding::OnboardingEvent::Changed(
@@ -325,6 +204,7 @@ impl OnboardingView {
                 }
                 match res {
                     Ok(()) => {
+                        this.refresh_catalog(None, false, cx);
                         this.show_status(ui_text!("settings.providers.oauth.signed_out_done"), cx);
                     }
                     Err(err) => this.show_error(format_byok_error(&err), cx),

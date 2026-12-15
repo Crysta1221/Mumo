@@ -1,4 +1,7 @@
-use super::{CardAction, MessageState, copy_button, speak_button};
+use super::{
+    CardAction, MessageState, copy_button, speak_button,
+    translation::{note_list, quote_adjust_button, quote_ask_button},
+};
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{ButtonSize, ButtonVariant, keyed_id, mumo_button, result_card, with_tooltip},
@@ -10,8 +13,13 @@ use gpui_kit::{
     SharedString, StrikethroughStyle, Styled, StyledText, Window, base::SelectableText, canvas,
     div, point, prelude::FluentBuilder as _, px, rgb,
 };
-use mumo_core::{harness::types::QuoteInput, theme::ThemePalette};
-use serde_json::Value;
+use mumo_core::{
+    harness::types::QuoteInput,
+    storage::reply::{
+        CorrectionAxis, CorrectionFeedback, CorrectionReply, DiffPartKind, ReplyNotes,
+    },
+    theme::ThemePalette,
+};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{RenderOnce, TextRun, relative};
@@ -21,32 +29,31 @@ use crate::motion::mix_color_oklch;
 
 const AXIS_MAX_SCORE: u64 = 4;
 
-struct CorrectionCard {
+struct CorrectionCard<'a> {
     tab: String,
     sub: Option<String>,
     clean_text: String,
     segments: Vec<Segment>,
-    notes: Vec<Value>,
+    notes: ReplyNotes<'a>,
 }
 
-struct CorrectionData {
+struct CorrectionData<'a> {
     level_label: String,
     verdict: String,
-    axes: Vec<Value>,
-    feedback: Vec<Value>,
-    cards: Vec<CorrectionCard>,
+    axes: Vec<CorrectionAxis<'a>>,
+    feedback: Vec<CorrectionFeedback<'a>>,
+    cards: Vec<CorrectionCard<'a>>,
 }
 
-fn correction_data(reply: &Value) -> Option<CorrectionData> {
-    if let Some(before) = reply["before"].as_str() {
-        let removed = reply["removed"].as_str().unwrap_or_default();
-        let added = reply["added"].as_str().unwrap_or_default();
-        let after = reply["after"].as_str().unwrap_or_default();
+fn correction_data(reply: CorrectionReply<'_>) -> Option<CorrectionData<'_>> {
+    if let Some(legacy) = reply.legacy() {
+        let (before, removed, added, after) =
+            (legacy.before, legacy.removed, legacy.added, legacy.after);
         let source = format!("{before}{removed}{after}");
         let clean = format!("{before}{added}{after}");
         return Some(CorrectionData {
-            level_label: ui_text!("messages.correction.correction_data.history").into(),
-            verdict: reply["note"].as_str().unwrap_or_default().into(),
+            level_label: ui_text!("messages.correction.history").into(),
+            verdict: legacy.note.into(),
             axes: Vec::new(),
             feedback: Vec::new(),
             cards: vec![CorrectionCard {
@@ -54,54 +61,49 @@ fn correction_data(reply: &Value) -> Option<CorrectionData> {
                 sub: None,
                 clean_text: clean.clone(),
                 segments: compute_word_diff(&source, &clean),
-                notes: Vec::new(),
+                notes: ReplyNotes::default(),
             }],
         });
     }
-    let cards = reply["cards"]
-        .as_array()?
-        .iter()
+    let cards = reply
+        .cards()?
         .map(|card| {
-            let segments = if let Some(list) = card["segments"].as_array() {
-                list.iter()
-                    .filter_map(|segment| {
-                        let kind = match segment["type"].as_str()? {
-                            "equal" => SegmentKind::Equal,
-                            "del" => SegmentKind::Del,
-                            _ => SegmentKind::Ins,
-                        };
-                        Some(Segment {
-                            kind,
-                            text: segment["text"].as_str()?.to_owned(),
-                        })
+            let segments = if let Some(list) = card.segments() {
+                list.filter_map(|segment| {
+                    let kind = match segment.kind()? {
+                        DiffPartKind::Equal => SegmentKind::Equal,
+                        DiffPartKind::Deleted => SegmentKind::Del,
+                        DiffPartKind::Inserted => SegmentKind::Ins,
+                    };
+                    Some(Segment {
+                        kind,
+                        text: segment.text()?.to_owned(),
                     })
-                    .collect()
+                })
+                .collect()
             } else {
                 compute_word_diff(
-                    reply["sourceText"].as_str().unwrap_or_default(),
-                    card["cleanText"].as_str().unwrap_or_default(),
+                    reply.source_text().unwrap_or_default(),
+                    card.clean_text().unwrap_or_default(),
                 )
             };
             CorrectionCard {
-                tab: card["tab"].as_str().unwrap_or_default().into(),
-                sub: card["sub"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-                clean_text: card["cleanText"].as_str().unwrap_or_default().into(),
+                tab: card.tab().unwrap_or_default().into(),
+                sub: card.sub().filter(|s| !s.is_empty()).map(str::to_owned),
+                clean_text: card.clean_text().unwrap_or_default().into(),
                 segments,
-                notes: card["notes"].as_array().cloned().unwrap_or_default(),
+                notes: card.notes(),
             }
         })
         .collect();
     Some(CorrectionData {
-        level_label: reply["levelLabel"]
-            .as_str()
-            .unwrap_or(ui_text!("messages.correction.correction_data.label"))
+        level_label: reply
+            .level_label()
+            .unwrap_or(ui_text!("messages.correction.title"))
             .into(),
-        verdict: reply["verdict"].as_str().unwrap_or_default().into(),
-        axes: reply["axes"].as_array().cloned().unwrap_or_default(),
-        feedback: reply["feedback"].as_array().cloned().unwrap_or_default(),
+        verdict: reply.verdict().unwrap_or_default().into(),
+        axes: reply.axes().collect(),
+        feedback: reply.feedback().collect(),
         cards,
     })
 }
@@ -187,7 +189,7 @@ fn mark_glyph(mark: &str, size_px: f32, palette: &ThemePalette) -> AnyElement {
 }
 
 pub(super) fn correction_view(
-    reply: &Value,
+    reply: CorrectionReply<'_>,
     palette: &ThemePalette,
     state: &MessageState,
     window: &mut Window,
@@ -252,19 +254,19 @@ pub(super) fn correction_view(
                             .gap(px(14.))
                             .children(axes.iter().enumerate().map(|(column, axis)| {
                                 let axis_idx = pair * 2 + column;
-                                let score = axis["score"]
-                                    .as_f64()
+                                let score = axis
+                                    .score()
                                     .unwrap_or(0.)
                                     .round()
                                     .clamp(0., AXIS_MAX_SCORE as f64)
                                     as u64;
-                                let mark = axis["mark"].as_str().unwrap_or("good");
+                                let mark = axis.mark().unwrap_or("good");
                                 let status = match mark {
                                     "bad" => palette.status.bad,
                                     "warn" => palette.status.warn,
                                     _ => palette.status.good,
                                 };
-                                let name = axis["name"].as_str().unwrap_or("").to_owned();
+                                let name = axis.name().unwrap_or("").to_owned();
                                 div()
                                     .flex()
                                     .flex_col()
@@ -331,7 +333,7 @@ pub(super) fn correction_view(
                     .border_t_1()
                     .border_color(rgba_alpha(palette.foreground, 0.10))
                     .children(data.feedback.iter().enumerate().map(|(index, fb)| {
-                        let mark = fb["mark"].as_str().unwrap_or("good");
+                        let mark = fb.mark().unwrap_or("good");
                         div()
                             .flex()
                             .items_start()
@@ -346,9 +348,9 @@ pub(super) fn correction_view(
                             )
                             .child(div().flex_1().min_w_0().child(emphasized_text(
                                 format!("{}-feedback-{index}", state.id),
-                                fb["lead"].as_str().unwrap_or_default(),
+                                fb.lead().unwrap_or_default(),
                                 " ",
-                                fb["text"].as_str().unwrap_or_default(),
+                                fb.text().unwrap_or_default(),
                             )))
                     })),
             )
@@ -386,7 +388,7 @@ struct RewriteMotion {
 }
 
 fn rewrite_card(
-    card: &CorrectionCard,
+    card: &CorrectionCard<'_>,
     index: usize,
     palette: &ThemePalette,
     state: &MessageState,
@@ -556,8 +558,6 @@ fn rewrite_card(
         style_instruction: None,
         target: Some(state.learn_target.to_owned()),
     };
-    let actions_adjust = state.actions.clone();
-    let actions_ask = state.actions.clone();
 
     let tab = div()
         .flex()
@@ -603,65 +603,29 @@ fn rewrite_card(
                 .child(copy_btn)
                 .child(speak_btn)
                 .child(div().flex_1())
-                .child(
-                    mumo_button(
-                        SharedString::from(format!("{}-rw-adjust-{index}", state.id)),
-                        ButtonVariant::Ghost,
-                        ButtonSize::Sm,
-                        palette,
-                    )
-                    .child(icon(I::PencilSimpleLine, 16.))
-                    .child(ui_text!("messages.correction.adjust"))
-                    .on_click(move |_, window, cx| {
-                        actions_adjust(CardAction::QuoteAdjust(adjust_quote.clone()), window, cx)
-                    }),
-                )
-                .child(
-                    mumo_button(
-                        SharedString::from(format!("{}-rw-ask-{index}", state.id)),
-                        ButtonVariant::Ghost,
-                        ButtonSize::Sm,
-                        palette,
-                    )
-                    .child(icon(I::ChatCircleDots, 16.))
-                    .child(ui_text!("messages.correction.ask"))
-                    .on_click(move |_, window, cx| {
-                        actions_ask(CardAction::QuoteAsk(ask_quote.clone()), window, cx)
-                    }),
-                ),
+                .child(quote_adjust_button(
+                    SharedString::from(format!("{}-rw-adjust-{index}", state.id)),
+                    ui_text!("messages.correction.adjust"),
+                    adjust_quote,
+                    palette,
+                    state,
+                ))
+                .child(quote_ask_button(
+                    SharedString::from(format!("{}-rw-ask-{index}", state.id)),
+                    ui_text!("messages.correction.ask"),
+                    ask_quote,
+                    palette,
+                    state,
+                )),
         );
 
     let body = body.when(!card.notes.is_empty(), |body| {
-        body.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .px(px(18.))
-                .pb(px(14.))
-                .text_size(px(15.2))
-                .line_height(px(25.84))
-                .children(card.notes.iter().enumerate().map(|(note_index, note)| {
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .mt(px(12.))
-                                .size(px(6.))
-                                .flex_shrink_0()
-                                .rounded_full()
-                                .bg(rgb(palette.primary.rgb())),
-                        )
-                        .child(div().flex_1().min_w_0().child(emphasized_text(
-                            format!("{}-note-{index}-{note_index}", state.id),
-                            note["term"].as_str().unwrap_or_default(),
-                            "",
-                            note["text"].as_str().unwrap_or_default(),
-                        )))
-                })),
-        )
+        body.child(note_list(
+            &format!("{}-note-{index}", state.id),
+            card.notes,
+            "",
+            palette,
+        ))
     });
     result_card(palette, body).tab(tab).into_any_element()
 }

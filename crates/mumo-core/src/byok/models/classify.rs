@@ -198,6 +198,7 @@ pub(super) fn classify_model(
     }
 }
 
+#[cfg(test)]
 pub(super) fn enrich_model(
     id: String,
     display_name: Option<String>,
@@ -206,6 +207,17 @@ pub(super) fn enrich_model(
     base_url: &str,
 ) -> DiscoveredModel {
     let modalities = classify_model(kind, base_url, &id, None);
+    enrich_model_with_modalities(id, display_name, context_window, kind, base_url, modalities)
+}
+
+pub(super) fn enrich_model_with_modalities(
+    id: String,
+    display_name: Option<String>,
+    context_window: Option<u64>,
+    kind: ProviderKind,
+    base_url: &str,
+    modalities: ModelModalities,
+) -> DiscoveredModel {
     let lower = id.to_ascii_lowercase();
     let is_local = kind == ProviderKind::Ollama || is_local_url(base_url);
     // Only Ollama's exact PLaMo 2 Modelfile requires a fixed translation-only system prompt.

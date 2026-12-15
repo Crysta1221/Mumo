@@ -37,13 +37,13 @@ impl Composer {
                     mumo_icon_button(
                         "clear-quote",
                         I::X,
-                        ui_text!("composer.quote_row.label"),
+                        ui_text!("composer.adjustment.cancel"),
                         ButtonSize::IconSm,
                         palette,
                     )
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::ClearQuote))),
                     "clear-quote-tip",
-                    ui_text!("composer.quote_row.label"),
+                    ui_text!("composer.adjustment.cancel"),
                     palette,
                 )),
         );
@@ -67,7 +67,7 @@ impl Render for Composer {
         let show_pickers = !self.display.quote_hidden_pickers;
         let weak = cx.weak_entity();
         let mode_settings_label =
-            ui_fmt!("composer.render.settings", mode_label(self.display.mode));
+            ui_fmt!("composer.controls.settings", mode_label(self.display.mode));
         let max_editor_h = f32::from(window.viewport_size().height) * 0.40;
 
         let attach_btn = self.attach_control(cx);
@@ -91,11 +91,11 @@ impl Render for Composer {
         );
 
         let send_label = if is_pdf {
-            ui_text!("composer.render.translation")
+            ui_text!("composer.controls.translation")
         } else if self.display.mode == Mode::Translate {
             ui_text!("common.translate")
         } else {
-            ui_text!("composer.render.send")
+            ui_text!("composer.controls.send")
         };
         let send_hover: gpui_kit::Hsla = rgb(palette.primary_hover.rgb()).into();
         let send_actionable = can_send
@@ -123,7 +123,7 @@ impl Render for Composer {
             })
             .when_else(
                 is_pdf,
-                |b| b.child(ui_text!("composer.render.translation")),
+                |b| b.child(ui_text!("composer.controls.translation")),
                 |b| b.child(icon(I::ArrowUp, 16.)),
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -135,7 +135,7 @@ impl Render for Composer {
             with_tooltip(
                 div().id("send-blocked-wrap").child(send_btn),
                 "send-blocked-tip",
-                ui_text!("composer.render.translation_model_error"),
+                ui_text!("composer.controls.translation_model_error"),
                 palette,
             )
             .into_any_element()
@@ -304,9 +304,9 @@ impl Render for Composer {
             .when(show_pickers, |body| body.child(self.sheet_bar(window, cx)))
             .when_some(file, |body, (name, is_pdf_file)| {
                 let dismiss_label = if is_pdf_file {
-                    ui_text!("composer.render.attachment_file")
+                    ui_text!("composer.controls.attachment_file")
                 } else {
-                    ui_text!("composer.render.attachment_image")
+                    ui_text!("composer.controls.attachment_image")
                 };
                 body.child(
                     div()

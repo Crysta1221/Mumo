@@ -142,19 +142,49 @@ pub(super) const LANGUAGE_POOLS: [LanguageHeadlines; 30] = [
     },
 ];
 
-/// Primary empty-state headline per language.
-pub const HEADLINES: [Headline; LANGUAGE_POOLS.len()] = primary_headlines();
-
-const fn primary_headlines() -> [Headline; LANGUAGE_POOLS.len()] {
-    let mut headlines = [Headline { text: "", flag: "" }; LANGUAGE_POOLS.len()];
-    let mut index = 0;
-    while index < headlines.len() {
-        let pool = LANGUAGE_POOLS[index];
-        headlines[index] = Headline {
-            text: pool.lines[0],
-            flag: pool.flag,
-        };
-        index += 1;
+pub(super) fn static_headline_for_locale(locale_id: &str) -> Headline {
+    let target_flag = match locale_id.trim().to_ascii_lowercase().as_str() {
+        "ja" | "ja-jp" => "jp",
+        "en" | "en-us" | "en-gb" => "us",
+        "zh" | "zh-cn" | "zh-hans" => "cn",
+        "zh-tw" | "zh-hant" => "tw",
+        "ko" | "ko-kr" => "kr",
+        "es" => "es",
+        "fr" => "fr",
+        "de" => "de",
+        "it" => "it",
+        "pt" | "pt-br" => "pt",
+        "ru" => "ru",
+        _ => "us",
+    };
+    let entry = LANGUAGE_POOLS
+        .iter()
+        .find(|pool| pool.flag == target_flag)
+        .unwrap_or(&LANGUAGE_POOLS[1]);
+    Headline {
+        text: entry.lines[0],
+        flag: entry.flag,
     }
-    headlines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::static_headline_for_locale;
+
+    #[test]
+    fn picks_japanese_headline_for_ja_locale() {
+        let h = static_headline_for_locale("ja");
+        assert_eq!(h.flag, "jp");
+        assert_eq!(h.text, "どこから始めますか？");
+    }
+
+    #[test]
+    fn picks_english_headline_for_en_and_unknown_locales() {
+        let en = static_headline_for_locale("en");
+        assert_eq!(en.flag, "us");
+        assert_eq!(en.text, "Where should we start?");
+
+        let unknown = static_headline_for_locale("xx");
+        assert_eq!(unknown.flag, "us");
+    }
 }

@@ -1,18 +1,14 @@
 mod items;
+mod navigation;
 mod pages;
+pub(crate) use pages::models::RoleUi;
 mod panel;
 pub(crate) mod parts;
 mod search;
 mod section;
 
-pub(crate) use pages::appearance::{Swatch, ThemeSwatches, mode_preview, theme_palette};
-pub(crate) use pages::providers::{
-    OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, api_key_guide, format_byok_error,
-    has_chatgpt_oauth_provider, mark_chatgpt_welcome, render_chatgpt_welcome,
-    render_api_key_guide, render_chatgpt_sign_in_button,
-    render_chatgpt_usage_banner, requires_api_key,
-};
 use crate::components::local_models;
+pub(crate) use pages::appearance::{Swatch, ThemeSwatches, mode_preview, theme_palette};
 pub(crate) use pages::snapshot::snapshot_download_details;
 use pages::{about, appearance, providers, snapshot, speech};
 pub use section::SettingsSection;
@@ -68,6 +64,7 @@ pub fn register_settings_bindings(cx: &mut App) {
 pub enum SettingsChange {
     General,
     Theme,
+    BackgroundImage,
     Providers,
     Models,
     Speech,
@@ -100,6 +97,8 @@ pub struct SettingsView {
     speech_state: Option<speech::SpeechState>,
     active: SettingsSection,
     opened: bool,
+    ime_escape: bool,
+    ime_keys: Option<Subscription>,
     narrow_detail: bool,
     layer: Option<(SettingsSection, u8)>,
     layer_started_at: Option<Instant>,
@@ -156,6 +155,8 @@ impl SettingsView {
             speech_state: None,
             active: SettingsSection::General,
             opened: false,
+            ime_escape: false,
+            ime_keys: None,
             narrow_detail: false,
             layer: None,
             layer_started_at: None,
@@ -194,9 +195,7 @@ impl SettingsView {
         };
         if about::auto_check_enabled(&view.store.snapshot()) {
             cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_secs(5))
-                    .await;
+                cx.background_executor().timer(Duration::from_secs(5)).await;
                 let _ = this.update(cx, |this, cx| {
                     if about::auto_check_enabled(&this.store.snapshot()) {
                         this.check_updates_quietly(cx);
@@ -213,48 +212,29 @@ impl SettingsView {
         controller: Entity<SpeechController>,
         cx: &mut Context<Self>,
     ) {
+        cx.subscribe(&controller, |this, source, event, cx| {
+            use crate::speech_controller::SpeechEvent;
+            if this.speech.as_ref() != Some(&source) {
+                return;
+            }
+            match event {
+                SpeechEvent::CatalogUpdated { id, prefetch } => {
+                    this.speech_catalog_updated(id, *prefetch, cx);
+                }
+                SpeechEvent::SystemVoicesUpdated { error }
+                    if this.opened && this.active == SettingsSection::Speech =>
+                {
+                    if let Some(err) = error {
+                        this.error(err.clone(), cx);
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            }
+        })
+        .detach();
         self.speech = Some(controller);
         cx.notify();
-    }
-
-    pub fn open(&mut self, section: SettingsSection, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.opened {
-            self.init_settings_search(window, cx);
-            self.restore = window.focused(cx);
-            self.layer = None;
-            self.layer_started_at = None;
-        }
-        self.opened = true;
-        self.closing_at = None;
-        let start_in_detail = section != SettingsSection::General;
-        self.navigate(section, start_in_detail, window, cx);
-        self.focus.focus(window, cx);
-    }
-
-    /// Opens Settings directly to a specific saved provider's editor (for example, to re-authenticate).
-    pub fn open_provider(
-        &mut self,
-        provider_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open(SettingsSection::Providers, window, cx);
-        let store = mumo_core::storage::ProviderStore::new(&self.paths);
-        if let Ok(file) = store.load(provider_id) {
-            self.open_provider_editor(Some(file), None, window, cx);
-        }
-    }
-
-    /// Opens Settings directly to the new-connection chooser in Providers.
-    pub fn open_add_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open(SettingsSection::Providers, window, cx);
-        self.providers.choosing_preset = true;
-        self.providers.other_presets_open = true;
-        cx.notify();
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.opened
     }
 
     pub(super) fn sync_locale_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -276,11 +256,7 @@ impl SettingsView {
         }
         if let Some(input) = &self.glossary_search {
             input.update(cx, |state, cx| {
-                state.set_placeholder(
-                    ui_text!("settings.glossary.begin_glossary.placeholder"),
-                    window,
-                    cx,
-                );
+                state.set_placeholder(ui_text!("settings.glossary.filter_placeholder"), window, cx);
             });
         }
         if let Some(appearance) = &self.appearance {
@@ -303,11 +279,11 @@ impl SettingsView {
         }
         if let Some(speech) = &self.speech_state {
             speech.add_conn_list.update(cx, |list, cx| {
-                list.set_search_title(ui_text!("settings.speech.new.label"), window, cx);
+                list.set_search_title(ui_text!("settings.speech.fields.engine"), window, cx);
                 list.set_empty_label(ui_text!("common.no_results"));
             });
             speech.add_lang_list.update(cx, |list, cx| {
-                list.set_search_title(ui_text!("settings.speech.new.language"), window, cx);
+                list.set_search_title(ui_text!("settings.speech.fields.language"), window, cx);
                 list.set_empty_label(ui_text!("common.no_results"));
             });
             for list in speech.row_voice_lists.values() {
@@ -319,7 +295,7 @@ impl SettingsView {
             for input in speech.manual_voice_inputs.values() {
                 input.update(cx, |state, cx| {
                     state.set_placeholder(
-                        ui_text!("settings.speech.ensure_language_widgets.voice_input"),
+                        ui_text!("settings.speech.fields.voice_id_placeholder"),
                         window,
                         cx,
                     );
@@ -348,193 +324,6 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn navigate(
-        &mut self,
-        section: SettingsSection,
-        detail: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.dismiss_confirmation(cx);
-        self.search_item = None;
-        #[cfg(windows)]
-        self.shortcut_recording.take();
-        self.active = section;
-        self.narrow_detail = detail;
-        if detail && window.viewport_size().width < px(768.) {
-            self.focus.focus(window, cx);
-        }
-        self.dialog_prompt = None;
-        self.scroll = ScrollHandle::new();
-        self.form = None;
-        self.local_models_open = false;
-        self.providers.choosing_preset = false;
-        self.providers.other_presets_open = true;
-        self.providers.editor = None;
-        if let Some(st) = &mut self.speech_state {
-            st.editor = None;
-        }
-        self.cancel_theme_refresh(cx);
-        if let Some(st) = &mut self.appearance {
-            st.theme_page_open = false;
-            st.editor = None;
-            st.clear_import();
-        }
-        self.model_pickers = None;
-        self.glossary_search = None;
-        self.glossary_events = None;
-        self.style_editor = None;
-        match section {
-            SettingsSection::Providers => self.refresh_key_presence(cx),
-            SettingsSection::Snapshot => self.load_ocr_status(cx),
-            SettingsSection::Models => self.begin_models(window, cx),
-            SettingsSection::Glossary => self.begin_glossary(window, cx),
-            SettingsSection::About => self.begin_about(cx),
-            _ => {}
-        }
-        cx.notify();
-    }
-
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(windows)]
-        self.shortcut_recording.take();
-        self.cancel_theme_refresh(cx);
-        self.opened = false;
-        self.toast = None;
-        let closed_at = Instant::now();
-        self.closing_at = Some(closed_at);
-        cx.spawn(async move |weak, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(180))
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if this.closing_at != Some(closed_at) {
-                    return;
-                }
-                this.closing_at = None;
-                this.form = None;
-                this.dialog_prompt = None;
-                this.about = None;
-                this.providers.editor = None;
-                this.style_editor = None;
-                if let Some(speech) = &mut this.speech_state {
-                    speech.editor = None;
-                }
-                if let Some(appearance) = &mut this.appearance {
-                    appearance.theme_page_open = false;
-                    appearance.editor = None;
-                    appearance.deleting_theme = None;
-                    appearance.clear_import();
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        if let Some(focus) = self.restore.take() {
-            focus.focus(window, cx);
-        }
-        cx.emit(SettingsEvent::Closed);
-        cx.notify();
-    }
-
-    fn dismiss_confirmation(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.local_models_open
-            && let Some(state) = &mut self.local_models
-        {
-            if state.dismiss(cx) {
-                return true;
-            }
-            if state.deleting.take().is_some() {
-                return true;
-            }
-        }
-        match self.active {
-            SettingsSection::Providers => self.dismiss_provider_confirmation(),
-            SettingsSection::Speech => self.dismiss_speech_confirmation(),
-            SettingsSection::Snapshot => self.dismiss_snapshot_dialog(),
-            SettingsSection::Appearance => self
-                .appearance
-                .as_mut()
-                .is_some_and(|state| state.deleting_theme.take().is_some()),
-            _ => false,
-        }
-    }
-
-    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.back_theme_import(window, cx) || self.cancel_theme_refresh(cx) {
-            return;
-        }
-        let composing = self
-            .search_input
-            .as_ref()
-            .is_some_and(|input| input.read(cx).is_composing())
-            || self.form.as_ref().is_some_and(|form| {
-                form.fields
-                    .iter()
-                    .any(|field| field.read(cx).is_composing())
-            })
-            || self
-                .style_editor
-                .as_ref()
-                .is_some_and(|editor| editor.is_composing(cx))
-            || self
-                .glossary_search
-                .as_ref()
-                .is_some_and(|field| field.read(cx).is_composing())
-            || self.appearance.as_ref().is_some_and(|state| {
-                state.theme_page_open && state.theme_filter.read(cx).is_composing()
-            });
-        if composing {
-            return;
-        }
-        if self.dialog_prompt.take().is_some() || self.dismiss_confirmation(cx) {
-            cx.notify();
-        } else if self.local_models_open {
-            self.close_local_models(window, cx);
-        } else if self.providers.editor.take().is_some() {
-            self.focus.focus(window, cx);
-            cx.notify();
-        } else if self.providers.choosing_preset {
-            self.providers.choosing_preset = false;
-            self.focus.focus(window, cx);
-            cx.notify();
-        } else if self
-            .speech_state
-            .as_ref()
-            .is_some_and(|s| s.editor.is_some())
-        {
-            if let Some(s) = &mut self.speech_state {
-                s.editor = None;
-            }
-            self.focus.focus(window, cx);
-            cx.notify();
-        } else if self.appearance.as_ref().is_some_and(|s| s.editor.is_some()) {
-            if let Some(s) = &mut self.appearance {
-                s.editor = None;
-            }
-            self.focus.focus(window, cx);
-            cx.notify();
-        } else if self
-            .appearance
-            .as_mut()
-            .is_some_and(|state| std::mem::take(&mut state.theme_page_open))
-        {
-            self.focus.focus(window, cx);
-            cx.notify();
-        } else if self.style_editor.is_some() {
-            self.close_style_editor(window, cx);
-        } else if self.form.take().is_some() {
-            self.focus.focus(window, cx);
-            cx.notify();
-        } else if window.viewport_size().width < px(768.) && self.narrow_detail {
-            self.narrow_detail = false;
-            self.focus.focus(window, cx);
-            cx.notify();
-        } else {
-            self.close(window, cx);
-        }
-    }
-
     fn change(
         &mut self,
         kind: SettingsChange,
@@ -543,9 +332,7 @@ impl SettingsView {
     ) -> bool {
         if let Err(error) = self.store.patch(change) {
             self.error(
-                ui_fmt!("settings.navigation.change.settings_save_error",
-                    error = error
-                ),
+                ui_fmt!("settings.navigation.settings_save_error", error = error),
                 cx,
             );
             return false;
@@ -706,7 +493,7 @@ impl SettingsView {
         }
         if let Some(form) = &self.form {
             let title = if form.glossary_id.is_some() {
-                ui_text!("settings.navigation.settings_page.term_edit")
+                ui_text!("settings.navigation.edit_term")
             } else {
                 ui_text!("settings.navigation.add_term")
             };
@@ -752,6 +539,14 @@ fn flag(settings: &SettingsFile, key: &str) -> bool {
         .get(key)
         .and_then(Value::as_bool)
         .unwrap_or_default()
+}
+
+pub(crate) fn empty_headline_animation_enabled(settings: &SettingsFile) -> bool {
+    settings
+        .extra
+        .get("emptyHeadlineAnimation")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }
 
 fn text<'a>(settings: &'a SettingsFile, key: &str) -> Option<&'a str> {

@@ -41,19 +41,3 @@ fn retry_reuses_existing_provider_id_without_duplicating_settings_entry() {
 
     let _ = fs::remove_dir_all(&root);
 }
-
-#[test]
-fn oauth_provider_file_locks_official_endpoint_and_strips_custom_fields() {
-    let file = OnboardingView::build_oauth_provider_file(
-        ProviderFile::default(),
-        "chatgpt-oauth",
-        "ChatGPT",
-    );
-    assert_eq!(file.base_url, OPENAI_OFFICIAL_BASE_URL);
-    assert_eq!(file.kind, "openai");
-    assert_eq!(file.extra.get("authMode"), Some(&json!("oauth")));
-    assert_eq!(file.extra.get("customHeaders"), Some(&json!([])));
-    assert_eq!(file.extra.get("queryParams"), Some(&json!([])));
-    assert!(!file.extra.contains_key("authHeaderName"));
-    assert!(!file.extra.contains_key("authHeaderPrefix"));
-}

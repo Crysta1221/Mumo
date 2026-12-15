@@ -195,6 +195,10 @@ impl ThemeColorInputs {
         Self { fields, initial }
     }
 
+    pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<InputState>> {
+        self.fields.iter().flatten()
+    }
+
     pub(super) fn colors(
         &self,
         side: ColorScheme,

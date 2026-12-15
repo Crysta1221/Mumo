@@ -1,4 +1,5 @@
 mod appearance;
+mod catalog;
 mod models;
 mod providers;
 mod ready;
@@ -175,6 +176,9 @@ pub struct OnboardingView {
     pub(super) welcome_started_at: Option<Instant>,
     dot_widths: [Transition<1>; 5],
     editor: Option<OnboardingProviderEditor>,
+    catalog: Option<catalog::Catalog>,
+    catalog_request: u64,
+    assign_roles_after_catalog: bool,
     local_setup: Option<LocalModelsState>,
     local_dialog_focus: FocusHandle,
     local_dialog_open: bool,
@@ -182,7 +186,7 @@ pub struct OnboardingView {
     chatgpt_connected: bool,
     pub(super) chatgpt_welcome: bool,
     pub(super) models_overrides_open: bool,
-    cleared_roles: std::collections::HashSet<&'static str>,
+    cleared_roles: std::collections::HashSet<crate::turn_config::roles::Role>,
     model_pickers: [Entity<ListPopoverList>; 4],
     ocr: Option<OcrStatus>,
     snapshot_dialog: Option<SnapshotDownloadDialog>,
@@ -231,6 +235,9 @@ impl OnboardingView {
                 Transition::new([7.0]),
             ],
             editor: None,
+            catalog: None,
+            catalog_request: 0,
+            assign_roles_after_catalog: false,
             local_setup: None,
             local_dialog_focus: cx.focus_handle(),
             local_dialog_open: false,
@@ -247,6 +254,7 @@ impl OnboardingView {
             focus,
         };
         view.load_ocr_status(cx);
+        view.refresh_catalog(None, false, cx);
         view
     }
 
@@ -279,6 +287,9 @@ impl OnboardingView {
                 cx,
             );
             return false;
+        }
+        if change == SettingsChange::Providers {
+            self.refresh_catalog(None, false, cx);
         }
         cx.emit(OnboardingEvent::Changed(change));
         cx.notify();
@@ -317,8 +328,11 @@ impl OnboardingView {
         };
         self.step = next;
         self.toast.change_screen();
-        if next == Step::Providers {
-            self.refresh_chatgpt_connection();
+        if next == Step::Providers
+            && self.max_visited >= Step::Providers.index()
+            && self.catalog.is_some()
+        {
+            self.refresh_catalog(None, false, cx);
         }
         self.max_visited = self.max_visited.max(next.index());
         // Restart only the step transition, preserving the welcome intro on Back.
@@ -328,7 +342,11 @@ impl OnboardingView {
         self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
 
         if next == Step::Models {
-            self.ensure_default_role_models(cx);
+            if self.catalog.is_some() {
+                self.ensure_default_role_models(cx);
+            } else {
+                self.assign_roles_after_catalog = true;
+            }
         }
 
         let duration = if cx.reduce_motion() {
@@ -361,7 +379,18 @@ impl OnboardingView {
     }
 
     fn has_any_configured_provider(&self) -> bool {
-        !crate::turn_config::load_models(&self.paths, &self.store.snapshot()).is_empty()
+        self.catalog
+            .as_ref()
+            .is_some_and(|catalog| !catalog.models.is_empty())
+    }
+
+    fn catalog_loading(&self) -> AnyElement {
+        crate::settings::parts::group_surface(&self.palette)
+            .child(crate::settings::parts::empty_note(
+                ui_text!("onboarding.models.loading"),
+                &self.palette,
+            ))
+            .into_any_element()
     }
 
     fn is_any_busy(&self) -> bool {
@@ -671,6 +700,7 @@ impl OnboardingView {
                 Step::Welcome => div().into_any_element(),
                 Step::Appearance | Step::Models => {
                     mumo_button("ob-next", ButtonVariant::Default, ButtonSize::Default, &p)
+                        .disabled(self.step == Step::Models && self.catalog.is_none())
                         .child(ui_text!("onboarding.footer.next"))
                         .child(icon(I::ArrowRight, 14.))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -820,10 +850,7 @@ impl Render for OnboardingView {
                 }
                 if key == "escape" {
                     if this.snapshot_dialog.is_some() {
-                        if !this.is_snapshot_download_active() {
-                            this.snapshot_dialog = None;
-                            cx.notify();
-                        }
+                        this.close_snapshot_download(cx);
                         cx.stop_propagation();
                     } else if this.editor.is_some() {
                         this.back_from_editor(window, cx);
@@ -840,7 +867,11 @@ impl Render for OnboardingView {
                 {
                     if this.step == Step::Ready {
                         this.finish(cx);
-                    } else if this.step != Step::Providers || this.has_any_configured_provider() {
+                    } else if match this.step {
+                        Step::Providers => this.has_any_configured_provider(),
+                        Step::Models => this.catalog.is_some(),
+                        _ => true,
+                    } {
                         let next = Step::from_index((this.step.index() + 1).min(4));
                         this.go_to_step(next, window, cx);
                     }

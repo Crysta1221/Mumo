@@ -16,6 +16,8 @@ use mumo_core::{
     markdown::{AlertKind, Container, Example, MarkdownNode, parse_markdown},
     theme::{ColorScheme, ThemePalette},
 };
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 use super::translation::{small_flag, status_tint};
@@ -23,7 +25,9 @@ use super::{MessageState, speak_button};
 
 struct Examples<'a, 'state> {
     message: Option<&'a MessageState<'state>>,
+    scope: String,
     next: std::cell::Cell<usize>,
+    next_inline: std::cell::Cell<usize>,
 }
 
 impl Examples<'_, '_> {
@@ -31,6 +35,16 @@ impl Examples<'_, '_> {
         let index = self.next.get();
         self.next.set(index + 1);
         index
+    }
+
+    fn next_inline(&self) -> usize {
+        let index = self.next_inline.get();
+        self.next_inline.set(index + 1);
+        index
+    }
+
+    fn element_id(&self, kind: &str, index: usize) -> SharedString {
+        SharedString::from(format!("{}-{kind}-{index}", self.scope))
     }
 }
 
@@ -40,9 +54,19 @@ pub(crate) fn markdown_view(
     palette: &ThemePalette,
     scheme: ColorScheme,
 ) -> Div {
+    let scope = match message {
+        Some(state) => state.id.to_owned(),
+        None => {
+            let mut hasher = DefaultHasher::new();
+            text.hash(&mut hasher);
+            format!("md-{:x}", hasher.finish())
+        }
+    };
     let cards = Examples {
         message,
+        scope,
         next: std::cell::Cell::new(0),
+        next_inline: std::cell::Cell::new(0),
     };
     div()
         .flex()
@@ -53,8 +77,7 @@ pub(crate) fn markdown_view(
         .children(
             parse_markdown(text, message.is_none())
                 .iter()
-                .enumerate()
-                .map(|(index, node)| block(node, palette, scheme, index, &cards)),
+                .map(|node| block(node, palette, scheme, &cards)),
         )
 }
 
@@ -62,7 +85,6 @@ fn table_row(
     children: &[MarkdownNode],
     palette: &ThemePalette,
     scheme: ColorScheme,
-    id: usize,
     cards: &Examples,
 ) -> Div {
     div()
@@ -77,7 +99,7 @@ fn table_row(
                     cell.border_r_1()
                         .border_color(rgba_alpha(palette.foreground, 0.10))
                 })
-                .child(block(node, palette, scheme, id * 31 + i, cards))
+                .child(block(node, palette, scheme, cards))
         }))
 }
 
@@ -85,7 +107,6 @@ fn block(
     node: &MarkdownNode,
     palette: &ThemePalette,
     scheme: ColorScheme,
-    id: usize,
     cards: &Examples,
 ) -> AnyElement {
     match node {
@@ -105,9 +126,9 @@ fn block(
                     _ => 16.,
                 }))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(inline(children, palette, scheme, id))
+                .child(inline(children, palette, scheme, cards))
                 .into_any_element(),
-            Container::Paragraph => inline(children, palette, scheme, id),
+            Container::Paragraph => inline(children, palette, scheme, cards),
             Container::Quote(alert) => {
                 quote(*alert, children, palette, scheme, cards).into_any_element()
             }
@@ -128,13 +149,12 @@ fn block(
                                 .text_color(rgb(palette.muted_foreground.rgb()))
                                 .child(marker),
                         )
-                        .child(div().flex_1().min_w_0().child(block(
-                            node,
-                            palette,
-                            scheme,
-                            id * 31 + i,
-                            cards,
-                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(block(node, palette, scheme, cards)),
+                        )
                 }))
                 .into_any_element(),
             Container::Table(_) => {
@@ -147,16 +167,15 @@ fn block(
                     .border_1()
                     .border_color(rgba_alpha(palette.foreground, 0.18))
                     .overflow_hidden()
-                    .children(children.iter().enumerate().map(|(i, node)| {
-                        let row_id = id * 31 + i;
+                    .children(children.iter().map(|node| {
                         let MarkdownNode::Container {
                             kind: Container::TableHead,
                             children: cells,
                         } = node
                         else {
-                            return block(node, palette, scheme, row_id, cards);
+                            return block(node, palette, scheme, cards);
                         };
-                        table_row(cells, palette, scheme, row_id, cards)
+                        table_row(cells, palette, scheme, cards)
                             .rounded_t(inner_radius)
                             .when(children.len() == 1, |row| row.rounded_b(inner_radius))
                             .bg(rgb(palette.secondary.rgb()))
@@ -165,7 +184,7 @@ fn block(
                     }))
                     .into_any_element()
             }
-            Container::TableRow => table_row(children, palette, scheme, id, cards)
+            Container::TableRow => table_row(children, palette, scheme, cards)
                 .border_t_1()
                 .border_color(rgba_alpha(palette.foreground, 0.18))
                 .into_any_element(),
@@ -176,19 +195,18 @@ fn block(
                 .children(
                     children
                         .chunk_by(|left, right| is_inline(left) && is_inline(right))
-                        .enumerate()
-                        .map(|(i, group)| {
+                        .map(|group| {
                             if is_inline(&group[0]) {
-                                inline(group, palette, scheme, id * 31 + i)
+                                inline(group, palette, scheme, cards)
                             } else {
-                                block(&group[0], palette, scheme, id * 31 + i, cards)
+                                block(&group[0], palette, scheme, cards)
                             }
                         }),
                 )
                 .into_any_element(),
-            _ => inline(std::slice::from_ref(node), palette, scheme, id),
+            _ => inline(std::slice::from_ref(node), palette, scheme, cards),
         },
-        _ => inline(std::slice::from_ref(node), palette, scheme, id),
+        _ => inline(std::slice::from_ref(node), palette, scheme, cards),
     }
 }
 
@@ -240,34 +258,33 @@ fn quote(
                     .children(
                         nodes
                             .iter()
-                            .enumerate()
-                            .map(|(i, node)| block(node, palette, scheme, i, cards)),
+                            .map(|node| block(node, palette, scheme, cards)),
                     ),
             );
     };
     let (label, glyph, status) = match kind {
         AlertKind::Note => (
-            ui_text!("messages.markdown.quote.label"),
+            ui_text!("messages.markdown.callout.note"),
             I::Info,
             palette.status.info,
         ),
         AlertKind::Tip => (
-            ui_text!("messages.markdown.quote.label_2"),
+            ui_text!("messages.markdown.callout.tip"),
             I::Lightbulb,
             palette.status.good,
         ),
         AlertKind::Important => (
-            ui_text!("messages.markdown.quote.label_3"),
+            ui_text!("messages.markdown.callout.important"),
             I::WarningCircle,
             palette.status.important,
         ),
         AlertKind::Warning => (
-            ui_text!("messages.markdown.quote.label_4"),
+            ui_text!("messages.markdown.callout.caution"),
             I::Warning,
             palette.status.warn,
         ),
         AlertKind::Caution => (
-            ui_text!("messages.markdown.quote.label_5"),
+            ui_text!("messages.markdown.callout.warning"),
             I::WarningOctagon,
             palette.status.bad,
         ),
@@ -295,8 +312,7 @@ fn quote(
         .children(
             nodes
                 .iter()
-                .enumerate()
-                .map(|(i, node)| block(node, palette, scheme, i, cards)),
+                .map(|node| block(node, palette, scheme, cards)),
         )
 }
 
@@ -350,7 +366,10 @@ fn examples_view(examples: &[Example], palette: &ThemePalette, cards: &Examples)
                 .pb(px(4.))
                 .text_size(px(17.))
                 .line_height(px(30.))
-                .child(SelectableText::new(("example-main", id), main.text.clone())),
+                .child(SelectableText::new(
+                    cards.element_id("example-main", id),
+                    main.text.clone(),
+                )),
         )
         .child(
             div()
@@ -363,7 +382,7 @@ fn examples_view(examples: &[Example], palette: &ThemePalette, cards: &Examples)
                 .children(speech(0, main))
                 .child(with_tooltip(
                     mumo_icon_button(
-                        ("copy-example", id),
+                        cards.element_id("copy-example", id),
                         I::Copy,
                         ui_text!("common.copy"),
                         ButtonSize::IconSm,
@@ -372,7 +391,7 @@ fn examples_view(examples: &[Example], palette: &ThemePalette, cards: &Examples)
                     .on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                     }),
-                    ("copy-example-tip", id),
+                    cards.element_id("copy-example-tip", id),
                     ui_text!("common.copy"),
                     palette,
                 )),
@@ -394,10 +413,10 @@ fn examples_view(examples: &[Example], palette: &ThemePalette, cards: &Examples)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.muted_foreground.rgb()))
                         .flex_shrink_0()
-                        .child(ui_text!("messages.markdown.examples_view.label")),
+                        .child(ui_text!("messages.markdown.example_translation")),
                 )
                 .child(div().flex_1().min_w_0().child(SelectableText::new(
-                    ("example-sub", id * 17 + i),
+                    SharedString::from(format!("{}-example-sub-{id}-{i}", cards.scope)),
                     example.text.clone(),
                 )))
                 .children(speech(i + 1, example))
@@ -491,8 +510,9 @@ fn inline(
     nodes: &[MarkdownNode],
     palette: &ThemePalette,
     scheme: ColorScheme,
-    id: usize,
+    cards: &Examples,
 ) -> AnyElement {
+    let id = cards.next_inline();
     let mut result = Inline::default();
     result.append(nodes, palette, HighlightStyle::default(), false, None);
     if result.code.is_empty()
@@ -503,7 +523,7 @@ fn inline(
             .iter()
             .all(|(_, style)| *style == HighlightStyle::default())
     {
-        return SelectableText::new(("text", id), result.text).into_any_element();
+        return SelectableText::new(cards.element_id("text", id), result.text).into_any_element();
     }
     let body: SharedString = result.text.into();
     let mono = if cfg!(windows) {
@@ -527,7 +547,7 @@ fn inline(
         styled.into_any_element()
     } else {
         let links = result.links;
-        InteractiveText::new(("link-text", id), styled)
+        InteractiveText::new(cards.element_id("link-text", id), styled)
             .on_click(
                 links.iter().map(|(range, _)| range.clone()).collect(),
                 move |index, _, _| {

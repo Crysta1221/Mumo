@@ -1,57 +1,81 @@
 use super::*;
+use crate::workspace::conversation::attachment_capabilities;
 
 #[test]
-fn image_requests_reuse_the_saved_payload_and_validate_retries() {
-    let file = Attachment {
-        name: "test.png".into(),
-        mime: "image/png",
-        bytes: b"\x89PNG\r\n\x1a\n".to_vec(),
+fn attachment_capabilities_follow_the_live_mode_model_and_quote() {
+    let ready = ComposerSetupState::Ready;
+    let supports_image = Some(true);
+    let image_only = AttachmentSupport {
+        image: true,
+        pdf: false,
     };
-    let mut metadata = file.metadata("session", "message");
-    assert_eq!(metadata["data"], "iVBORw0KGgo=");
-    assert!(image_input(&metadata, false).is_ok());
-    assert!(image_input(&metadata, true).is_ok());
-    metadata["data"] = json!("!!!");
-    assert!(image_input(&metadata, true).is_err());
-}
-
-#[test]
-fn pdf_metadata_uses_the_session_storage_reference() {
-    let attachment = Attachment {
-        name: "source.pdf".into(),
-        mime: "application/pdf",
-        bytes: b"%PDF-1.4".to_vec(),
+    let pdf_only = AttachmentSupport {
+        image: false,
+        pdf: true,
     };
-    let metadata = attachment.metadata("session", "message");
-    let location: PdfLocation = serde_json::from_value(metadata["storage"].clone()).unwrap();
-    assert_eq!(location.session_id, "session");
-    assert_eq!(location.message_id, "message");
+    assert_eq!(
+        attachment_capabilities(Mode::Talk, supports_image, true, &ready),
+        image_only
+    );
+    assert_eq!(
+        attachment_capabilities(Mode::Translate, Some(false), false, &ready),
+        pdf_only
+    );
+    for (mode, model, quote, setup) in [
+        (Mode::Translate, supports_image, true, &ready),
+        (Mode::Talk, None, false, &ready),
+        (Mode::Learn, supports_image, false, &ready),
+        (
+            Mode::Translate,
+            supports_image,
+            false,
+            &ComposerSetupState::NoProvider,
+        ),
+    ] {
+        assert_eq!(
+            attachment_capabilities(mode, model, quote, setup),
+            AttachmentSupport::NONE
+        );
+    }
 }
 
 #[test]
 fn unified_attachment_dispatch_rules() {
     let ready = ComposerSetupState::Ready;
+    let both = AttachmentSupport {
+        image: true,
+        pdf: true,
+    };
+    let pdf_only = AttachmentSupport {
+        image: false,
+        pdf: true,
+    };
+    let image_only = AttachmentSupport {
+        image: true,
+        pdf: false,
+    };
+    let none = AttachmentSupport::NONE;
     // Translate mode: both images and PDFs start translation immediately once.
     assert_eq!(
-        decide_attachment_dispatch(Mode::Translate, false, &ready, (true, true)),
+        decide_attachment_dispatch(Mode::Translate, false, &ready, both),
         AttachmentDispatch::TranslateImmediately
     );
     assert_eq!(
-        decide_attachment_dispatch(Mode::Translate, true, &ready, (false, true)),
+        decide_attachment_dispatch(Mode::Translate, true, &ready, pdf_only),
         AttachmentDispatch::TranslateImmediately
     );
     // Talk mode: images are staged in composer waiting for Send; PDFs are unsupported.
     assert_eq!(
-        decide_attachment_dispatch(Mode::Talk, false, &ready, (true, false)),
+        decide_attachment_dispatch(Mode::Talk, false, &ready, image_only),
         AttachmentDispatch::StageInComposer
     );
     assert_eq!(
-        decide_attachment_dispatch(Mode::Talk, true, &ready, (true, false)),
+        decide_attachment_dispatch(Mode::Talk, true, &ready, image_only),
         AttachmentDispatch::Blocked(AttachmentBlockReason::UnsupportedPdf)
     );
     // Learn mode: attachments are blocked.
     assert_eq!(
-        decide_attachment_dispatch(Mode::Learn, false, &ready, (false, false)),
+        decide_attachment_dispatch(Mode::Learn, false, &ready, none),
         AttachmentDispatch::Blocked(AttachmentBlockReason::LearnModeUnsupported)
     );
     // Unconfigured / reauth / unsupported model: never sends.
@@ -60,7 +84,7 @@ fn unified_attachment_dispatch_rules() {
             Mode::Translate,
             false,
             &ComposerSetupState::NoProvider,
-            (false, false)
+            none
         ),
         AttachmentDispatch::Blocked(AttachmentBlockReason::NoProvider)
     );
@@ -69,7 +93,7 @@ fn unified_attachment_dispatch_rules() {
             Mode::Translate,
             true,
             &ComposerSetupState::ModelUnselected,
-            (false, false)
+            none
         ),
         AttachmentDispatch::Blocked(AttachmentBlockReason::ModelUnselected)
     );
@@ -80,12 +104,12 @@ fn unified_attachment_dispatch_rules() {
             &ComposerSetupState::ReauthRequired {
                 provider_id: "chatgpt-oauth".into()
             },
-            (false, false)
+            none
         ),
         AttachmentDispatch::Blocked(AttachmentBlockReason::ReauthRequired)
     );
     assert_eq!(
-        decide_attachment_dispatch(Mode::Translate, false, &ready, (false, true)),
+        decide_attachment_dispatch(Mode::Translate, false, &ready, pdf_only),
         AttachmentDispatch::Blocked(AttachmentBlockReason::UnsupportedImage)
     );
 }

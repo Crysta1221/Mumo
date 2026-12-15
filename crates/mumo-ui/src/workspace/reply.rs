@@ -1,15 +1,15 @@
-use super::conversation::collect_style_marks;
-use super::{QuizUi, ReplyLocation, Workspace, now_millis};
+use super::{
+    QuizInput, QuizUi, ReplyLocation, Workspace, conversation::collect_style_marks, now_millis,
+};
 use crate::{
     document::{DocumentEvent, DocumentView, HistorySave},
     message::{CardAction, CardActionHandler, MessageState, QuizState},
     settings::SettingsSection,
     speech_controller::{SpeechControls, speech_language_code},
-    turn_config::{self},
+    turn_config,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Subscription,
-    Window,
+    AnyElement, App, AppContext as _, Context, IntoElement, ParentElement, Window,
     base::input::{InputEvent, InputState},
     div,
 };
@@ -21,11 +21,15 @@ use mumo_core::{
     },
     language::{AUTO_SOURCE, find_language},
     quiz::{Quiz, QuizAttempt, QuizQuestion, QuizResponse, judge_quiz},
-    storage::{ChatMessage, Mode, SessionStore, session_pdfs::PdfLocation},
+    storage::{
+        ChatMessage, Mode, Reply, ReplyKind, SessionStore,
+        reply::{QuizEdit, QuizReply, StoredDocumentPages, TranslationReply},
+        session_pdfs::PdfLocation,
+    },
     theme::mode_palette,
 };
-use serde_json::{Value, json};
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use serde_json::Value;
+use std::{cell::OnceCell, collections::HashMap, rc::Rc, sync::Arc};
 
 // A queued snapshot already contains every previous edit to the document.
 pub(super) struct DocumentSave {
@@ -56,41 +60,59 @@ impl DocumentSave {
     }
 }
 
-impl Workspace {
-    pub(super) fn sync_quiz_ui(
-        map: &mut HashMap<String, QuizUi>,
-        specs: &[(String, bool)],
+pub(super) struct MessageRenderContext<'a> {
+    pub speech: &'a SpeechControls,
+    pub style_marks: &'a OnceCell<HashMap<String, String>>,
+    pub learn_target: &'a str,
+}
+
+fn is_pending_quiz(quiz: &Quiz) -> bool {
+    quiz.attempt.is_none() && !quiz.superseded
+}
+
+fn quiz_needs_input(quiz: &Quiz) -> bool {
+    is_pending_quiz(quiz) && matches!(quiz.question, QuizQuestion::Fill { .. })
+}
+
+impl QuizUi {
+    fn sync(
+        &mut self,
+        id: &str,
+        quiz: QuizReply<'_>,
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
-        map.retain(|id, _| specs.iter().any(|(current, _)| current == id));
-        for (id, needs_input) in specs {
-            match map.get_mut(id) {
-                Some(ui) => {
-                    if *needs_input && ui.input.is_none() {
-                        let (input, events) = make_quiz_input(id, window, cx);
-                        ui.input = Some(input);
-                        ui._input_events = Some(events);
-                    }
-                }
-                None => {
-                    let (input, events) = if *needs_input {
-                        let (input, events) = make_quiz_input(id, window, cx);
-                        (Some(input), Some(events))
-                    } else {
-                        (None, None)
-                    };
-                    map.insert(
-                        id.clone(),
-                        QuizUi {
-                            focus: cx.focus_handle(),
-                            picked: None,
-                            input,
-                            _input_events: events,
-                        },
-                    );
-                }
-            }
+        if quiz.decoded().is_some_and(quiz_needs_input) {
+            self.input
+                .get_or_insert_with(|| make_quiz_input(id, window, cx));
+        } else {
+            self.input = None;
+        }
+    }
+}
+
+impl Workspace {
+    pub(super) fn sync_quiz_ui(
+        map: &mut HashMap<String, QuizUi>,
+        mut visible: HashMap<&str, QuizReply<'_>>,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        map.retain(|id, ui| {
+            let Some(reply) = visible.remove(id.as_str()) else {
+                return false;
+            };
+            ui.sync(id, reply, window, cx);
+            true
+        });
+        for (id, reply) in visible {
+            let mut ui = QuizUi {
+                focus: cx.focus_handle(),
+                picked: None,
+                input: None,
+            };
+            ui.sync(id, reply, window, cx);
+            map.insert(id.to_owned(), ui);
         }
     }
 
@@ -98,7 +120,7 @@ impl Workspace {
         &self,
         message: &ChatMessage,
         [previous, next]: [Option<&ChatMessage>; 2],
-        speech: &SpeechControls,
+        render: &MessageRenderContext<'_>,
         entity: gpui_kit::WeakEntity<Self>,
         window: &mut Window,
         cx: &mut App,
@@ -127,21 +149,27 @@ impl Workspace {
                 });
                 let diff_lookup =
                     |card_index: usize| self.diff_shown.get(&(id.clone(), card_index)).copied();
-                let style_marks = collect_style_marks(&self.settings);
-                let style_mark_lookup = |name: &str| style_marks.get(name).map(String::as_str);
-                let learn_target = turn_config::pair(&self.settings, Mode::Learn).1;
-
-                let quiz_state = (reply["type"] == "quiz")
-                    .then(|| self.quiz_ui.get(id.as_str()))
-                    .flatten()
-                    .map(|ui| QuizState {
-                        key: id.clone(),
-                        picked: ui.picked,
-                        input: ui.input.clone(),
-                        focus: ui.focus.clone(),
-                        actions: on_action.clone(),
-                    });
-                let back_retriable = reply["type"] == "translation"
+                let style_mark_lookup = |name: &str| {
+                    render
+                        .style_marks
+                        .get_or_init(|| collect_style_marks(&self.settings))
+                        .get(name)
+                        .map(String::as_str)
+                };
+                let kind = reply.kind();
+                let quiz_state =
+                    reply
+                        .quiz()
+                        .zip(self.quiz_ui.get(id.as_str()))
+                        .map(|(quiz, ui)| QuizState {
+                            key: id.clone(),
+                            picked: ui.picked,
+                            quiz: quiz.decoded(),
+                            input: ui.input.as_ref().map(|input| input.field.clone()),
+                            focus: ui.focus.clone(),
+                            actions: on_action.clone(),
+                        });
+                let back_retriable = kind == ReplyKind::Translation
                     && model_ref
                         .as_deref()
                         .is_some_and(|r| self.models.iter().any(|model| model.reference == r));
@@ -154,7 +182,7 @@ impl Workspace {
                     _ => None,
                 };
                 let document_preview = previous_pdf
-                    .filter(|_| reply["type"] == "document")
+                    .filter(|_| kind == ReplyKind::Document)
                     .zip(self.session.as_ref())
                     .map(
                         |((user_id, pdf), session)| crate::message::PdfPreviewSource {
@@ -173,9 +201,9 @@ impl Workspace {
                     id,
                     scheme: self.scheme,
                     diff_shown: &diff_lookup,
-                    speech,
+                    speech: render.speech,
                     style_mark: &style_mark_lookup,
-                    learn_target,
+                    learn_target: render.learn_target,
                     back_open: self.back_open.contains(id.as_str()),
                     back_scroll: &self.chat_scroll,
                     back_busy: self.back_busy.contains(id.as_str()),
@@ -190,7 +218,7 @@ impl Workspace {
                 };
                 let card =
                     crate::message::reply_message(id.clone(), reply, &palette, &state, window, cx);
-                if reply["type"] == "document"
+                if kind == ReplyKind::Document
                     && let Some(location) = self.reply_location(id)
                     && let Some(save) = self.document_saves.get(&location)
                     && let HistorySave::Failed(error) = &save.state
@@ -225,7 +253,7 @@ impl Workspace {
             CardAction::QuizSubmit => self.quiz_submit(message_id, window, cx),
             CardAction::QuizHint => self.quiz_hint(message_id, window, cx),
             CardAction::QuizNext => self.dispatch(
-                ui_text!("workspace.reply.card_action.label").into(),
+                ui_text!("workspace.reply.next_quiz_question").into(),
                 Some(LearnKind::Drill),
                 window,
                 cx,
@@ -240,24 +268,17 @@ impl Workspace {
                     cx.notify();
                     return;
                 }
-                let Some(reply) = self.find_reply(message_id) else {
+                let Some(reply) = self.find_reply(message_id).and_then(Reply::translation) else {
                     return;
                 };
+                let has_back = reply.back().is_some_and(|text| !text.trim().is_empty());
                 self.back_open.insert(message_id.to_owned());
-                let has_back = reply["back"]
-                    .as_str()
-                    .is_some_and(|text| !text.trim().is_empty());
                 if !has_back && !self.back_busy.contains(message_id) {
-                    self.verify_back(message_id.to_owned(), reply, window, cx);
+                    self.verify_back(message_id.to_owned(), window, cx);
                 }
                 cx.notify();
             }
-            CardAction::RetryBack => {
-                let Some(reply) = self.find_reply(message_id) else {
-                    return;
-                };
-                self.verify_back(message_id.to_owned(), reply, window, cx);
-            }
+            CardAction::RetryBack => self.verify_back(message_id.to_owned(), window, cx),
             CardAction::Speak {
                 slot_id,
                 text,
@@ -312,13 +333,16 @@ impl Workspace {
             session_id: session.id.clone(),
             message_id: message_id.to_owned(),
         };
+        let Some(stored) = reply.document() else {
+            return;
+        };
         let doc_reply = self.document_saves.get(&location).map_or_else(
-            || serde_json::from_value::<DocumentReply>(reply.clone()),
+            || stored.decode_for_editor(),
             |save| Ok((*save.latest).clone()),
         );
         let Ok(doc_reply) = doc_reply else {
             self.show_chat_error(
-                ui_text!("workspace.reply.open_document_modal.pdf_translation_load_error"),
+                ui_text!("workspace.reply.document.translation_load_failed"),
                 cx,
             );
             return;
@@ -329,10 +353,7 @@ impl Workspace {
                 _ => None,
             })
         else {
-            self.show_chat_error(
-                ui_text!("workspace.reply.open_document_modal.pdf_error"),
-                cx,
-            );
+            self.show_chat_error(ui_text!("workspace.reply.document.source_missing"), cx);
             return;
         };
         let mut input = turn_config::run_input(
@@ -359,16 +380,11 @@ impl Workspace {
         let pdfs = self.services.sessions.pdfs().clone();
         let runtime = self.services.runtime.clone();
         let task = runtime.spawn_blocking(move || {
-            let bytes = pdfs.load(&pdf_loc).map_err(|e| {
-                ui_fmt!("workspace.reply.open_document_modal.pdf_load_error",
-                    e = e
-                )
-            })?;
-            let pdf = PdfDocument::open(bytes).map_err(|e| {
-                ui_fmt!("workspace.reply.open_document_modal.pdf_error_2",
-                    e = e
-                )
-            })?;
+            let bytes = pdfs
+                .load(&pdf_loc)
+                .map_err(|e| ui_fmt!("workspace.reply.document.source_load_failed", e = e))?;
+            let pdf = PdfDocument::open(bytes)
+                .map_err(|e| ui_fmt!("workspace.reply.document.open_failed", e = e))?;
             Ok::<_, String>(Arc::new(pdf))
         });
 
@@ -472,7 +488,9 @@ impl Workspace {
                             &location,
                             updated_at,
                             Ok(Some(pages)),
-                            |reply, pages| reply["pages"] = pages,
+                            |reply, pages| {
+                                reply.update_document_pages(&pages);
+                            },
                             window,
                             cx,
                         );
@@ -483,7 +501,7 @@ impl Workspace {
         .detach();
     }
 
-    fn find_reply(&self, message_id: &str) -> Option<Value> {
+    fn find_reply(&self, message_id: &str) -> Option<&Reply> {
         self.session
             .as_ref()?
             .messages
@@ -493,59 +511,42 @@ impl Workspace {
                     id,
                     reply: Some(reply),
                     ..
-                } if id == message_id => Some(reply.clone()),
+                } if id == message_id => Some(reply),
                 _ => None,
             })
     }
 
     fn quiz_submit(&mut self, message_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(reply) = self.find_reply(message_id) else {
+        let Some(quiz) = self.pending_quiz(message_id) else {
             return;
         };
-        let Ok(quiz) = serde_json::from_value::<Quiz>(reply) else {
+        let Some(ui) = self.quiz_ui.get(message_id) else {
             return;
         };
-        if quiz.attempt.is_some() || quiz.superseded {
-            return;
-        }
         let response = match &quiz.question {
             QuizQuestion::Choice { .. } => {
-                let Some(picked) = self.quiz_ui.get(message_id).and_then(|ui| ui.picked) else {
+                let Some(picked) = ui.picked else {
                     return;
                 };
                 QuizResponse::Choice(picked as i64)
             }
             QuizQuestion::Fill { .. } => {
-                let Some(input) = self.quiz_ui.get(message_id).and_then(|ui| ui.input.clone())
-                else {
+                let Some(input) = &ui.input else {
                     return;
                 };
-                let text = input.read(cx).value().trim().to_owned();
+                let text = input.field.read(cx).value().trim().to_owned();
                 if text.is_empty() {
                     return;
                 }
                 QuizResponse::Text(text)
             }
         };
-        self.answer_quiz(message_id, response, window, cx);
-    }
 
-    fn answer_quiz(
-        &mut self,
-        message_id: &str,
-        response: QuizResponse,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(quiz) = self.pending_quiz(message_id) else {
-            return;
-        };
         let verdict = judge_quiz(&quiz.question, &response);
         if let Some(location) = self.reply_location(message_id) {
             self.patch_quiz(
                 location,
-                "attempt",
-                json!(QuizAttempt { response, verdict }),
+                QuizEdit::Attempt(QuizAttempt { response, verdict }),
                 window,
                 cx,
             );
@@ -561,13 +562,15 @@ impl Workspace {
             && !quiz.hint_shown
             && let Some(location) = self.reply_location(message_id)
         {
-            self.patch_quiz(location, "hintShown", json!(true), window, cx);
+            self.patch_quiz(location, QuizEdit::ShowHint, window, cx);
         }
     }
 
-    fn pending_quiz(&self, message_id: &str) -> Option<Quiz> {
-        let quiz: Quiz = serde_json::from_value(self.find_reply(message_id)?).ok()?;
-        (quiz.attempt.is_none() && !quiz.superseded).then_some(quiz)
+    fn pending_quiz(&self, message_id: &str) -> Option<&Quiz> {
+        self.find_reply(message_id)?
+            .quiz()?
+            .decoded()
+            .filter(|quiz| is_pending_quiz(quiz))
     }
 
     fn reply_location(&self, message_id: &str) -> Option<ReplyLocation> {
@@ -581,27 +584,28 @@ impl Workspace {
         &mut self,
         location: &ReplyLocation,
         updated_at: i64,
-        edit: impl FnOnce(&mut Value),
+        edit: impl FnOnce(&mut Reply),
     ) {
         if let Some(file) = self
             .session
             .as_mut()
             .filter(|file| file.id == location.session_id)
         {
-            file.edit_reply(&location.message_id, updated_at, edit);
+            let _ = file.edit_reply(&location.message_id, updated_at, edit);
         }
     }
 
     fn patch_quiz(
         &mut self,
         location: ReplyLocation,
-        field: &'static str,
-        value: Value,
+        edit: QuizEdit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let updated_at = now_millis();
-        self.apply_reply_edit(&location, updated_at, |reply| reply[field] = value.clone());
+        self.apply_reply_edit(&location, updated_at, |reply| {
+            reply.apply_quiz_edit(&edit);
+        });
         let runtime = self.services.runtime.clone();
         let store = self.services.sessions.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -610,20 +614,16 @@ impl Workspace {
                 store,
                 location.clone(),
                 updated_at,
-                move |reply| {
-                    if field != "attempt" || reply[field].is_null() {
-                        reply[field] = value;
-                    }
-                    reply[field].clone()
-                },
+                move |reply| reply.apply_quiz_edit(&edit),
             )
-            .await;
+            .await
+            .map(Option::flatten);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.finish_reply_save(
                     &location,
                     updated_at,
                     saved,
-                    |reply, value| reply[field] = value,
+                    |reply, saved| reply.apply_saved_quiz_edit(&saved),
                     window,
                     cx,
                 );
@@ -638,7 +638,7 @@ impl Workspace {
         location: &ReplyLocation,
         updated_at: i64,
         saved: Result<Option<T>, String>,
-        edit: impl FnOnce(&mut Value, T),
+        edit: impl FnOnce(&mut Reply, T),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -657,17 +657,14 @@ impl Workspace {
         cx.notify();
     }
 
-    fn verify_back(
-        &mut self,
-        message_id: String,
-        reply: Value,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn verify_back(&mut self, message_id: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.back_busy.contains(&message_id) {
             return;
         }
         let Some(location) = self.reply_location(&message_id) else {
+            return;
+        };
+        let Some(reply) = self.find_reply(&message_id).and_then(Reply::translation) else {
             return;
         };
         let model = self
@@ -687,13 +684,10 @@ impl Workspace {
                     .find(|model| model.reference == reference)
                     .cloned()
             });
-        self.back_busy.insert(message_id.clone());
-        cx.notify();
-
-        let source_lang = reply["source"].as_str().unwrap_or(AUTO_SOURCE).to_owned();
-        let target_lang = reply["target"].as_str().unwrap_or("日本語").to_owned();
-        let detected = reply["detectedLanguage"]
-            .as_str()
+        let source_lang = reply.source().unwrap_or(AUTO_SOURCE).to_owned();
+        let target_lang = reply.target().unwrap_or("日本語").to_owned();
+        let detected = reply
+            .detected_language()
             .filter(|name| !name.is_empty())
             .map(str::to_owned);
         let back_language = if source_lang == AUTO_SOURCE {
@@ -712,8 +706,8 @@ impl Workspace {
                 crate::i18n::current_locale_id(),
             ),
             provider: model.target,
-            source_text: self.back_source_text(&message_id, &reply),
-            translation_text: reply["text"].as_str().unwrap_or_default().to_owned(),
+            source_text: self.back_source_text(&message_id, reply),
+            translation_text: reply.text().unwrap_or_default().to_owned(),
             source_lang: source_lang.clone(),
             source_lang_eng: english(&source_lang),
             back_lang_code: find_language(back_language).map(|language| language.code.to_owned()),
@@ -722,16 +716,15 @@ impl Workspace {
             detected_language: detected.clone(),
             detected_language_eng: detected.as_ref().map(|name| english(name)),
         });
+        self.back_busy.insert(message_id.clone());
+        cx.notify();
         let paths = self.services.paths.clone();
         let store = self.services.sessions.clone();
         let runtime = self.services.runtime.clone();
         let task = runtime.spawn(async move {
             match input {
                 Some(input) => byok_verify_back(&paths, input).await,
-                None => Err(ui_text!(
-                    "workspace.reply.verify_back.translation_model_back_translation"
-                )
-                .into()),
+                None => Err(ui_text!("workspace.reply.back_translation.model_missing").into()),
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -739,23 +732,7 @@ impl Workspace {
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
-            let edit = move |reply: &mut Value| {
-                if let Some(object) = reply.as_object_mut() {
-                    match &outcome {
-                        Ok(output) => {
-                            object.insert("back".into(), json!(output.back));
-                            object.remove("backError");
-                            object.remove("check");
-                            if let Some(check) = &output.check {
-                                object.insert("check".into(), json!(check));
-                            }
-                        }
-                        Err(error) => {
-                            object.insert("backError".into(), json!(error));
-                        }
-                    }
-                }
-            };
+            let edit = move |reply: &mut Reply| reply.apply_back_translation(&outcome);
             let updated_at = now_millis();
             let saved =
                 save_reply(&runtime, store, location.clone(), updated_at, edit.clone()).await;
@@ -774,9 +751,9 @@ impl Workspace {
         .detach();
     }
 
-    fn back_source_text(&self, message_id: &str, reply: &Value) -> String {
-        if let Some(text) = reply["sourceText"]
-            .as_str()
+    fn back_source_text(&self, message_id: &str, reply: TranslationReply<'_>) -> String {
+        if let Some(text) = reply
+            .source_text()
             .map(str::trim)
             .filter(|text| !text.is_empty())
         {
@@ -794,7 +771,7 @@ impl Workspace {
                 }
             }
         }
-        reply["text"].as_str().unwrap_or_default().to_owned()
+        reply.text().unwrap_or_default().to_owned()
     }
 
     fn quote_message(
@@ -822,10 +799,7 @@ impl Workspace {
 }
 
 fn history_save_error(error: &str) -> String {
-    ui_fmt!(
-        "workspace.reply.finish_reply_save.history_save_error",
-        error = error
-    )
+    ui_fmt!("workspace.reply.history_save_failed", error = error)
 }
 
 async fn save_document_pages(
@@ -834,14 +808,10 @@ async fn save_document_pages(
     location: &ReplyLocation,
     updated_at: i64,
     snapshot: &DocumentReply,
-) -> Result<Value, String> {
-    let pages = serde_json::to_value(&snapshot.pages).map_err(|error| error.to_string())?;
+) -> Result<StoredDocumentPages, String> {
+    let pages = StoredDocumentPages::encode(&snapshot.pages).map_err(|error| error.to_string())?;
     save_reply(runtime, store, location.clone(), updated_at, move |reply| {
-        if reply["type"] != "document" {
-            return None;
-        }
-        reply["pages"] = pages;
-        Some(reply["pages"].clone())
+        reply.update_document_pages(&pages).then_some(pages)
     })
     .await?
     .flatten()
@@ -853,7 +823,7 @@ async fn save_reply<T: Send + 'static>(
     store: SessionStore,
     location: ReplyLocation,
     updated_at: i64,
-    edit: impl FnOnce(&mut Value) -> T + Send + 'static,
+    edit: impl FnOnce(&mut Reply) -> T + Send + 'static,
 ) -> Result<Option<T>, String> {
     runtime
         .spawn_blocking(move || {
@@ -864,13 +834,9 @@ async fn save_reply<T: Send + 'static>(
         .map_err(|error| error.to_string())
 }
 
-fn make_quiz_input(
-    id: &str,
-    window: &mut Window,
-    cx: &mut Context<Workspace>,
-) -> (Entity<InputState>, Subscription) {
+fn make_quiz_input(id: &str, window: &mut Window, cx: &mut Context<Workspace>) -> QuizInput {
     let state = cx.new(|cx| {
-        InputState::new(window, cx).placeholder(ui_text!("workspace.reply.make_quiz_input.input"))
+        InputState::new(window, cx).placeholder(ui_text!("workspace.reply.quiz_answer_placeholder"))
     });
     let message_id = id.to_owned();
     let events = cx.subscribe_in(
@@ -884,7 +850,10 @@ fn make_quiz_input(
             _ => {}
         },
     );
-    (state, events)
+    QuizInput {
+        field: state,
+        _events: events,
+    }
 }
 
 fn pdf_location(attachment: Option<&Value>, session_id: &str, user_id: &str) -> PdfLocation {

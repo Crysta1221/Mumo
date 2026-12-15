@@ -8,7 +8,7 @@ const FILLET_PX: f32 = 10.0;
 // Quarter-circle cubic Bezier handle factor: 4 * (sqrt(2) - 1) / 3.
 const CIRCLE_KAPPA: f32 = 0.552_284_8;
 
-/// Mumo `ResultCard` matching `backup/src/features/chat/cards/result-card.tsx`:
+/// Mumo `ResultCard` container:
 /// `rounded-[1.125rem] bg-secondary` with optional top-left tab strip and a `10x10px` concave inverse fillet.
 #[derive(IntoElement)]
 pub struct ResultCard {

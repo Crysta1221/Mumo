@@ -1,5 +1,5 @@
 {
-  "render.chat_delete": "Delete this chat?",
-  "render.chat_delete_history": "This will delete \"{title}\" and all messages and attachments in this chat. This action can’t be undone.",
-  "render.settings": "{} settings"
+  "chat_delete": "Delete this chat?",
+  "chat_delete_history": "This will delete \"{title}\" and all messages and attachments in this chat. This action can’t be undone.",
+  "settings": "{} settings"
 }

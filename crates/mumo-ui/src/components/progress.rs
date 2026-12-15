@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled, Window,
@@ -121,6 +121,3 @@ impl RenderOnce for MumoProgress {
             .into_any_element()
     }
 }
-
-#[allow(dead_code)]
-const _DURATION_CHECK: Duration = Duration::from_millis(1600);

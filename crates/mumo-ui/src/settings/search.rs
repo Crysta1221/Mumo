@@ -4,6 +4,7 @@ use super::{
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::button::row_button,
+    providers::{OTHER_PRESETS, ProviderPreset},
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Focusable as _, Hsla, IntoElement, ParentElement, Styled,
@@ -11,13 +12,20 @@ use gpui_kit::{
     base::input::{Input, InputAccessibility, InputEvent, InputState},
     div, px, rgb,
 };
+use mumo_core::{
+    byok::MANAGED_LOCAL_PROVIDER_ID,
+    tts::{EngineInfo, tts_engines},
+};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SearchTarget {
     Section(SettingsSection),
     LocalModels,
     Provider(&'static str),
+    LocalServers,
     OtherProviders,
+    SpeechEngines,
 }
 
 #[derive(Clone, Copy)]
@@ -39,7 +47,40 @@ impl SearchEntry {
                 .into_iter()
                 .chain(self.keywords.iter().copied())
                 .any(|text| text.to_lowercase().contains(word))
+                || self.target.matches_catalog(word)
         })
+    }
+}
+
+impl SearchTarget {
+    fn matches_catalog(self, word: &str) -> bool {
+        let matches_preset = |preset: ProviderPreset| {
+            [preset.preset_id, (preset.name)()]
+                .into_iter()
+                .chain(preset.search_keywords.iter().copied())
+                .any(|term| term.to_lowercase().contains(word))
+        };
+        match self {
+            Self::Provider(id) => ProviderPreset::by_id(id).is_some_and(matches_preset),
+            Self::LocalModels => {
+                ProviderPreset::by_id(MANAGED_LOCAL_PROVIDER_ID).is_some_and(matches_preset)
+            }
+            Self::LocalServers | Self::OtherProviders => OTHER_PRESETS
+                .iter()
+                .copied()
+                .filter(|preset| preset.is_local_server == (self == Self::LocalServers))
+                .any(matches_preset),
+            Self::SpeechEngines => {
+                static ENGINES: OnceLock<Vec<EngineInfo>> = OnceLock::new();
+                ENGINES.get_or_init(tts_engines).iter().any(|engine| {
+                    [engine.kind.id(), engine.settings.label]
+                        .into_iter()
+                        .chain(engine.settings.presets.iter().map(|preset| preset.name))
+                        .any(|term| term.to_lowercase().contains(word))
+                })
+            }
+            Self::Section(_) => false,
+        }
     }
 }
 
@@ -49,92 +90,42 @@ static SEARCH_ENTRIES: [SearchEntry; 19] = [
         section: SettingsSection::Providers,
         target: SearchTarget::Provider("gemini"),
         label: || ui_text!("settings.navigation.search_item.provider_gemini"),
-        keywords: &[
-            "gemini",
-            "google",
-            "ai studio",
-            "api key",
-            "apiキー",
-            "接続先",
-            "プロバイダー",
-        ],
+        keywords: &[],
     },
     SearchEntry {
         id: "provider-chatgpt",
         section: SettingsSection::Providers,
         target: SearchTarget::Provider("chatgpt-oauth"),
         label: || ui_text!("settings.navigation.search_item.provider_chatgpt"),
-        keywords: &[
-            "chatgpt",
-            "openai",
-            "oauth",
-            "サインイン",
-            "ログイン",
-            "gpt",
-            "接続先",
-            "プロバイダー",
-        ],
+        keywords: &[],
     },
     SearchEntry {
         id: "provider-local-models",
         section: SettingsSection::Providers,
         target: SearchTarget::LocalModels,
         label: || ui_text!("settings.navigation.search_item.local_models"),
-        keywords: &[
-            "plamo",
-            "plamo 3",
-            "量子化",
-            "quantization",
-            "q4_k_m",
-            "gguf",
-            "hugging face",
-            "ローカル",
-            "ローカルモデル",
-            "ローカルllm",
-            "このpcで翻訳",
-            "オフライン",
-            "llama",
-            "qwen",
-            "hy-mt",
-        ],
+        keywords: &[],
     },
     SearchEntry {
         id: "provider-local-servers",
         section: SettingsSection::Providers,
-        target: SearchTarget::OtherProviders,
+        target: SearchTarget::LocalServers,
         label: || ui_text!("settings.navigation.search_item.provider_local_servers"),
-        keywords: &[
-            "ollama",
-            "lm studio",
-            "lmstudio",
-            "ローカル",
-            "localhost",
-            "接続先",
-        ],
+        keywords: &[],
     },
     SearchEntry {
         id: "provider-anthropic",
         section: SettingsSection::Providers,
         target: SearchTarget::Provider("anthropic"),
         label: || ui_text!("settings.navigation.search_item.provider_anthropic"),
-        keywords: &["anthropic", "claude", "api key", "apiキー", "接続先"],
+        keywords: &[],
     },
     SearchEntry {
         id: "provider-other",
         section: SettingsSection::Providers,
         target: SearchTarget::OtherProviders,
         label: || ui_text!("settings.navigation.search_item.provider_other"),
-        keywords: &[
-            "groq",
-            "xai",
-            "grok",
-            "カスタム",
-            "gateway",
-            "openai互換",
-            "base url",
-            "ヘッダー",
-            "ほかの接続方法",
-        ],
+        keywords: &[],
     },
     SearchEntry {
         id: "models-roles",
@@ -207,18 +198,9 @@ static SEARCH_ENTRIES: [SearchEntry; 19] = [
     SearchEntry {
         id: "speech-engines",
         section: SettingsSection::Speech,
-        target: SearchTarget::Section(SettingsSection::Speech),
+        target: SearchTarget::SpeechEngines,
         label: || ui_text!("settings.navigation.search_item.speech_engines"),
-        keywords: &[
-            "読み上げエンジン",
-            "外部",
-            "voicevox",
-            "irodori",
-            "coeiroink",
-            "gemini tts",
-            "音声 api",
-            "tts",
-        ],
+        keywords: &["読み上げエンジン", "外部", "音声 api", "tts"],
     },
     SearchEntry {
         id: "appearance-colors",
@@ -499,52 +481,42 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.navigate(result.section(), true, window, cx) {
+            return;
+        }
         if let Some(input) = &self.search_input {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
-        self.navigate(result.section(), true, window, cx);
         self.focus.focus(window, cx);
         if let SearchResult::Entry(entry) = result {
             match entry.target {
                 SearchTarget::LocalModels => self.open_local_models(window, cx),
                 SearchTarget::Provider(id) => self.open_matching_provider(id, window, cx),
-                SearchTarget::OtherProviders => {
+                SearchTarget::LocalServers | SearchTarget::OtherProviders => {
                     self.providers.choosing_preset = true;
                     self.providers.other_presets_open = true;
                 }
-                SearchTarget::Section(_) => {}
+                SearchTarget::Section(_) | SearchTarget::SpeechEngines => {}
             }
         }
         self.search_item = match result {
             SearchResult::Item(item) => Some(item.id),
-            SearchResult::Entry(entry) => Some(entry.id),
-            SearchResult::Section(_) => None,
+            SearchResult::Entry(_) | SearchResult::Section(_) => None,
         };
     }
 
     fn open_matching_provider(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        use super::pages::providers::{OTHER_PRESETS, PRIMARY_PRESETS};
         let store = mumo_core::storage::ProviderStore::new(&self.paths);
         let mut saved = crate::turn_config::merged_provider_ids(&store, &self.store.snapshot())
             .into_iter()
             .filter_map(|key| store.load(&key).ok())
-            .filter(|file| {
-                file.extra
-                    .get("presetId")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(&file.id)
-                    == id
-            });
+            .filter(|file| file.preset_id().unwrap_or(&file.id) == id);
         if let Some(file) = saved.next() {
             // Leave the list visible when the user has several matching accounts.
             if saved.next().is_none() {
                 self.open_provider_editor(Some(file), None, window, cx);
             }
-        } else if let Some(preset) = PRIMARY_PRESETS
-            .into_iter()
-            .chain(OTHER_PRESETS)
-            .find(|preset| preset.preset_id == id)
-        {
+        } else if let Some(preset) = ProviderPreset::by_id(id) {
             self.open_provider_preset(preset, window, cx);
         }
     }

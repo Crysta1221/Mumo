@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{grouped_card::GroupedCardRow, local_models::installed_count};
+use crate::components::grouped_card::GroupedCardRow;
 use crate::{components::button::row_button, settings::parts::SETTINGS_CARD_RADIUS};
 use gpui_kit::Hsla;
 
@@ -19,28 +19,22 @@ impl SettingsView {
         let p = self.palette;
         let scheme = self.scheme;
         let active = crate::motion::hover_strong_bg(&p);
-        let store = ProviderStore::new(&self.paths);
-        let ids = merged_provider_ids(&store, settings);
-        let mut saved: Vec<ProviderFile> = ids
-            .iter()
-            .filter_map(|id| store.load(id).ok())
-            .filter(|file| parse_kind(&file.kind) != ProviderKind::ManagedLocal)
-            .collect();
+        let Some(catalog) = self.settings_catalog(cx) else {
+            return empty_note(ui_text!("settings.providers.loading"), &p).into_any_element();
+        };
+        let saved = &catalog.files;
         if self.providers.choosing_preset {
-            return self.preset_chooser_subpage(&saved, window, cx);
+            return self.preset_chooser_subpage(saved, window, cx);
         }
-        let local_count = installed_count(&self.paths);
+        let local_count = catalog.local_count;
         let show_local = local_count != Some(0);
         if saved.is_empty() && !show_local {
-            return self.preset_choices(&saved, window, cx).into_any_element();
+            return self.preset_choices(saved, window, cx).into_any_element();
         }
 
-        saved.sort_by_cached_key(|provider| {
-            crate::turn_config::provider_display_name(provider).to_lowercase()
-        });
         let heading = section_heading()
             .child(row_copy(
-                ui_text!("settings.providers.providers_page.provider"),
+                ui_text!("settings.providers.list.title"),
                 None,
                 &p,
             ))
@@ -63,28 +57,23 @@ impl SettingsView {
         let mut card = group_surface(&p);
 
         let saved_count = saved.len();
-        for (index, provider) in saved.into_iter().enumerate() {
-            let kind = parse_kind(&provider.kind);
-            let logo_id = provider
-                .extra
-                .get("presetId")
-                .and_then(Value::as_str)
-                .unwrap_or(&provider.id)
-                .to_owned();
-            let (status_text, tone) = provider_status(&provider, &self.providers);
+        for (index, provider) in saved.iter().enumerate() {
+            let kind = provider.kind().unwrap_or(ProviderKind::OpenaiCompat);
+            let logo_id = provider.preset_id().unwrap_or(&provider.id).to_owned();
+            let (status_text, tone) = provider_status(provider, &self.providers);
             let status_color = match tone {
                 StatusTone::Muted => rgb(p.muted_foreground.rgb()),
                 StatusTone::Connected => rgb(p.primary.rgb()),
                 StatusTone::Warn => rgb(p.status.warn.color.rgb()),
             };
             let k_label = kind_label(kind);
-            let display_name = crate::turn_config::provider_display_name(&provider);
-            let show_kind = k_label != display_name
-                && parse_auth_mode(provider.extra.get("authMode")) != AuthMode::OAuth;
+            let display_name = crate::turn_config::provider_display_name(provider);
+            let show_kind =
+                k_label != display_name && provider.auth_mode() != Some(AuthMode::OAuth);
             let pid_toggle = provider.id.clone();
             let row_id = SharedString::from(format!("provider-row-{}", provider.id));
             let toggle_id = SharedString::from(format!("provider-enable-{}", provider.id));
-            let edit_file = provider.clone();
+            let edit_catalog = Arc::clone(&catalog);
 
             let row = row_button(
                 row_id,
@@ -105,7 +94,12 @@ impl SettingsView {
             .cursor_pointer()
             .active(move |style| style.bg(active))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_provider_editor(Some(edit_file.clone()), None, window, cx);
+                this.open_provider_editor(
+                    Some(edit_catalog.files[index].clone()),
+                    None,
+                    window,
+                    cx,
+                );
             }))
             .child(logo_tile(&logo_id, kind, &p))
             .child(
@@ -156,7 +150,9 @@ impl SettingsView {
             card = card.child(
                 div()
                     .relative()
-                    .when(index > 0, |row| row.border_t_1().border_color(rgb(p.border.rgb())))
+                    .when(index > 0, |row| {
+                        row.border_t_1().border_color(rgb(p.border.rgb()))
+                    })
                     .child(row)
                     .child(
                         div()
@@ -169,7 +165,7 @@ impl SettingsView {
                             .child(
                                 mumo_switch(toggle_id, provider.enabled, &p, scheme)
                                     .accessibility_label(ui_fmt!(
-                                        "settings.providers.provider_editor_subpage.accessible_name",
+                                        "settings.providers.form.toggle_accessible_name",
                                         display_name
                                     ))
                                     .on_toggle(cx.listener(move |this, &next, _, cx| {
@@ -183,12 +179,10 @@ impl SettingsView {
         let card = card.when(show_local, |card| {
             let subtitle = match local_count {
                 Some(count) => ui_fmt!(
-                    "settings.providers.providers_page.model",
+                    "settings.providers.list.local_model_count",
                     local_count = count
                 ),
-                None => {
-                    ui_text!("settings.providers.local_models_subpage.list_unavailable").to_owned()
-                }
+                None => ui_text!("settings.providers.local_models.list_unavailable").to_owned(),
             };
             card.child(
                 div()
@@ -248,7 +242,7 @@ impl SettingsView {
             .grid_cols(if narrow { 1 } else { 3 })
             .gap(px(12.))
             .w_full()
-            .children(PRIMARY_PRESETS.into_iter().map(|preset| {
+            .children(PRIMARY_PRESETS.iter().copied().map(|preset| {
                 let added = preset.existing(saved).is_some();
                 row_button(
                     SharedString::from(format!("preset-primary-card-{}", preset.preset_id)),
@@ -305,7 +299,10 @@ impl SettingsView {
             }));
 
         let other_open = self.providers.other_presets_open;
-        let added = OTHER_PRESETS.map(|preset| preset.existing(saved).is_some());
+        let added: Vec<_> = OTHER_PRESETS
+            .iter()
+            .map(|preset| preset.existing(saved).is_some())
+            .collect();
         let weak = cx.entity().downgrade();
         let other_list =
             reveal_lazy(
@@ -316,7 +313,7 @@ impl SettingsView {
                         let p = this.palette;
                         let muted = rgb(p.muted_foreground.rgb());
                         group_surface(&p)
-                            .children(OTHER_PRESETS.into_iter().enumerate().map(
+                            .children(OTHER_PRESETS.iter().copied().enumerate().map(
                                 |(position, preset)| {
                                     let added = added[position];
                                     let row = row_button(

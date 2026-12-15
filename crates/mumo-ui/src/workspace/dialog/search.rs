@@ -1,4 +1,7 @@
+mod index;
 mod view;
+
+use index::{BodyCache, BodyMatch};
 
 use super::super::Workspace;
 use super::{Dialog, Page};
@@ -20,30 +23,12 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, rgb,
 };
-use mumo_core::{
-    storage::{ChatMessage, Session, SessionFile},
-    theme::mode_palette,
-};
+use mumo_core::{storage::Session, theme::mode_palette};
 
 use std::collections::HashMap;
 
 const SEARCH_READ_BATCH: usize = 32;
 const SEARCH_RESULT_PAGE: usize = 30;
-const CONTEXT_BEFORE_CHARS: usize = 16;
-const CONTEXT_AFTER_CHARS: usize = 60;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct BodyMatch {
-    pub(super) message_id: String,
-    pub(super) excerpt: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct IndexedMessageText {
-    message_id: String,
-    text: String,
-}
-
 pub(super) struct SearchState {
     scroll: ScrollHandle,
     selected: Option<String>,
@@ -105,62 +90,6 @@ fn search_empty_state(sessions_empty: bool, failed_count: usize, query: &str) ->
     }
 }
 
-// Reuse recent history across keystrokes, but never retain the entire archive.
-const BODY_CACHE_BYTES: usize = 4 * 1024 * 1024;
-
-#[derive(Default)]
-struct BodyCache {
-    lines: HashMap<String, Vec<IndexedMessageText>>,
-    bytes: usize,
-}
-
-impl BodyCache {
-    fn search<E>(
-        &mut self,
-        id: &str,
-        query: &str,
-        lower: &str,
-        load: impl FnOnce() -> Result<Vec<IndexedMessageText>, E>,
-    ) -> Result<Option<BodyMatch>, E> {
-        if let Some(lines) = self.lines.get(id) {
-            return Ok(find_match(lines, query, lower));
-        }
-        let lines = load()?;
-        let found = find_match(&lines, query, lower);
-        let cost = lines.capacity() * size_of::<IndexedMessageText>()
-            + lines
-                .iter()
-                .map(|entry| entry.message_id.capacity() + entry.text.capacity())
-                .sum::<usize>()
-            + id.len();
-        if cost <= BODY_CACHE_BYTES - self.bytes {
-            self.bytes += cost;
-            self.lines.insert(id.to_owned(), lines);
-        }
-        Ok(found)
-    }
-}
-
-fn find_match(lines: &[IndexedMessageText], query: &str, lower: &str) -> Option<BodyMatch> {
-    lines.iter().find_map(|entry| {
-        if let Some(first) = first_match_byte_range(&entry.text, query).first() {
-            return Some(BodyMatch {
-                message_id: entry.message_id.clone(),
-                excerpt: slice_context(&entry.text, first.start, first.end),
-            });
-        }
-        // String lowercasing also handles contextual forms such as Greek final sigma.
-        entry
-            .text
-            .to_lowercase()
-            .contains(lower)
-            .then(|| BodyMatch {
-                message_id: entry.message_id.clone(),
-                excerpt: slice_context(&entry.text, 0, entry.text.len().min(60)),
-            })
-    })
-}
-
 impl Workspace {
     pub(super) fn load_search_bodies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self
@@ -196,23 +125,7 @@ impl Workspace {
                 let store = store.clone();
                 let needle = query.clone();
                 let batch_result = runtime
-                    .spawn_blocking(move || {
-                        let lower = needle.to_lowercase();
-                        let mut hits = Vec::new();
-                        let mut failed = 0usize;
-                        for id in batch {
-                            match cache.search(&id, &needle, &lower, || {
-                                store
-                                    .load_for_search(&id)
-                                    .map(|file| extract_session_texts(&file))
-                            }) {
-                                Ok(Some(matched)) => hits.push((id, matched)),
-                                Ok(None) => {}
-                                Err(_) => failed += 1,
-                            }
-                        }
-                        (cache, hits, failed)
-                    })
+                    .spawn_blocking(move || index::read_batch(cache, &store, batch, &needle))
                     .await;
                 let (returned, hits, failed) = match batch_result {
                     Ok(output) => output,
@@ -310,161 +223,6 @@ impl Dialog {
         }
         results
     }
-}
-
-fn slice_context(text: &str, match_start_byte: usize, match_end_byte: usize) -> String {
-    let start_byte = text[..text.ceil_char_boundary(match_start_byte)]
-        .char_indices()
-        .rev()
-        .nth(CONTEXT_BEFORE_CHARS - 1)
-        .map_or(0, |(offset, _)| offset);
-    let end = text.ceil_char_boundary(match_end_byte);
-    let end_byte = text[end..]
-        .char_indices()
-        .nth(CONTEXT_AFTER_CHARS)
-        .map_or(text.len(), |(offset, _)| end + offset);
-    let mut out = String::new();
-    if start_byte > 0 {
-        out.push('…');
-    }
-    out.push_str(&text[start_byte..end_byte]);
-    if end_byte < text.len() {
-        out.push('…');
-    }
-    out
-}
-
-fn extract_session_texts(file: &SessionFile) -> Vec<IndexedMessageText> {
-    let mut out = Vec::new();
-    for msg in &file.messages {
-        let message_id = msg.id().to_owned();
-        match msg {
-            ChatMessage::User {
-                text, attachment, ..
-            } => {
-                if !text.trim().is_empty() {
-                    out.push(IndexedMessageText {
-                        message_id,
-                        text: text.clone(),
-                    });
-                } else if let Some(name) = attachment.as_ref().and_then(|a| a["name"].as_str())
-                    && !name.trim().is_empty()
-                {
-                    out.push(IndexedMessageText {
-                        message_id,
-                        text: name.to_owned(),
-                    });
-                }
-            }
-            ChatMessage::Assistant {
-                reply: Some(reply), ..
-            } => {
-                let mut buf = Vec::new();
-                match reply["type"].as_str() {
-                    Some("document") => {
-                        for page in reply["pages"].as_array().into_iter().flatten() {
-                            for block in page["blocks"].as_array().into_iter().flatten() {
-                                if let Some(t) = block["translation"].as_str() {
-                                    buf.push(t.to_owned());
-                                }
-                            }
-                        }
-                    }
-                    Some("translation") => {
-                        if let Some(t) = reply["text"].as_str() {
-                            buf.push(t.to_owned());
-                        }
-                        if let Some(b) = reply["back"].as_str() {
-                            buf.push(b.to_owned());
-                        }
-                        for note in reply["notes"].as_array().into_iter().flatten() {
-                            let term = note["term"].as_str().unwrap_or("");
-                            let txt = note["text"].as_str().unwrap_or("");
-                            if !term.is_empty() || !txt.is_empty() {
-                                buf.push(format!("{term}{txt}"));
-                            }
-                        }
-                    }
-                    Some("answer") => {
-                        if let Some(md) = reply["markdown"].as_str() {
-                            buf.push(md.to_owned());
-                        }
-                    }
-                    Some("correction") => {
-                        if let Some(l) = reply["levelLabel"].as_str() {
-                            buf.push(l.to_owned());
-                        }
-                        if let Some(v) = reply["verdict"].as_str() {
-                            buf.push(v.to_owned());
-                        }
-                        for fb in reply["feedback"].as_array().into_iter().flatten() {
-                            let lead = fb["lead"].as_str().unwrap_or("");
-                            let txt = fb["text"].as_str().unwrap_or("");
-                            buf.push(format!("{lead} {txt}"));
-                        }
-                        for card in reply["cards"].as_array().into_iter().flatten() {
-                            if let Some(c) = card["cleanText"].as_str() {
-                                buf.push(c.to_owned());
-                            }
-                            for note in card["notes"].as_array().into_iter().flatten() {
-                                let term = note["term"].as_str().unwrap_or("");
-                                let txt = note["text"].as_str().unwrap_or("");
-                                buf.push(format!("{term}{txt}"));
-                            }
-                        }
-                    }
-                    Some("quiz") => {
-                        if let Some(p) = reply["prompt"].as_str() {
-                            buf.push(p.to_owned());
-                        }
-                        for ch in reply["choices"].as_array().into_iter().flatten() {
-                            if let Some(c) = ch.as_str() {
-                                buf.push(c.to_owned());
-                            }
-                        }
-                        if let Some(exp) = reply["explain"].as_str() {
-                            buf.push(exp.to_owned());
-                        }
-                    }
-                    Some("error") => {
-                        if let Some(m) = reply["message"]
-                            .as_str()
-                            .or_else(|| reply["error"].as_str())
-                        {
-                            buf.push(m.to_owned());
-                        }
-                    }
-                    _ => {}
-                }
-                let joined = buf
-                    .into_iter()
-                    .filter(|s| !s.trim().is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                if !joined.is_empty() {
-                    out.push(IndexedMessageText {
-                        message_id,
-                        text: joined,
-                    });
-                }
-            }
-            ChatMessage::Assistant { reply: None, .. } => {}
-        }
-    }
-    for entry in &mut out {
-        if !entry.text.contains(char::is_whitespace) {
-            continue;
-        }
-        let mut normalized = String::with_capacity(entry.text.len());
-        for word in entry.text.split_whitespace() {
-            if !normalized.is_empty() {
-                normalized.push(' ');
-            }
-            normalized.push_str(word);
-        }
-        entry.text = normalized;
-    }
-    out
 }
 
 #[cfg(test)]

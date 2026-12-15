@@ -9,14 +9,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::byok::ollama_template::plamo_target_language;
 use crate::byok::managed_local::Profile;
+use crate::byok::ollama_template::plamo_target_language;
 use crate::byok::{
     EMPTY_RESPONSE, PreparedTarget, ProviderTarget, build_completion_client, prepare_target,
 };
 
 use super::json::{run_json_task, strip_think_blocks};
-use super::local_translation::{LocalTranslationHints, plamo_form};
+use super::local_translation::{LocalTranslationHints, build_local_profile_prompt, plamo_form};
 use super::prompt::{build_glossary_block, xml_block};
 pub use super::types::GlossaryEntryInput;
 
@@ -30,7 +30,7 @@ const CANCELLED_ERROR: &str = "翻訳をキャンセルしました。";
 const CAPTURE_SCHEMA: &str = r#"{"translations":[{"id":0,"text":"string"}]}"#;
 
 /// Coarse layout role for a captured block so translation length stays proportional to its container.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CaptureBlockRole {
     Label,
@@ -508,42 +508,23 @@ fn build_plamo_settings(
     source_text: &str,
 ) -> Result<String, String> {
     let target_code = plamo_lang_arg(target_lang, target_lang_code)?;
-    let mut settings = format!("[plamo-translate]\ntarget_lang={target_code}");
-    if let Some(src) = normalized_source(source_lang)
-        && let Ok(src_code) = plamo_lang_arg(src, source_lang_code)
-    {
-        settings.push_str(&format!("\nsource_lang={src_code}"));
-    }
-    if let Some(style) = style_line {
-        let form = if style.contains("丁寧体") {
+    let source_code =
+        normalized_source(source_lang).and_then(|src| plamo_lang_arg(src, source_lang_code).ok());
+    let form = style_line.and_then(|style| {
+        if style.contains("丁寧体") {
             plamo_form("丁寧体", &target_code)
         } else if style.contains("常体") {
             plamo_form("常体", &target_code)
         } else {
             None
-        };
-        if let Some(form) = form {
-            settings.push_str("\nform=");
-            settings.push_str(form);
         }
-    }
-    let lower = source_text.to_lowercase();
-    for entry in glossary.iter().take(12) {
-        let term = entry.source.trim();
-        let translation = entry.target.trim();
-        if term.is_empty()
-            || translation.is_empty()
-            || [term, translation]
-                .iter()
-                .any(|v| v.contains(['\r', '\n']) || v.contains("=>"))
-        {
-            continue;
-        }
-        if lower.contains(&term.to_lowercase()) {
-            settings.push_str(&format!("\nglossary={term} => {translation}"));
-        }
-    }
-    Ok(settings)
+    });
+    LocalTranslationHints::for_capture(None, glossary).plamo_system_prompt(
+        source_text,
+        Some(&target_code),
+        source_code.as_deref(),
+        form,
+    )
 }
 
 fn is_plamo_target(prepared: &PreparedTarget) -> bool {
@@ -627,8 +608,8 @@ async fn complete_translation_only_text(
     glossary: &[GlossaryEntryInput],
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<String, String> {
-    let (system_prompt, user_prompt) = match prepared.local_profile {
-        Some(Profile::Plamo) => (
+    let local_prompt = if matches!(prepared.local_profile, Some(Profile::Plamo)) {
+        Some((
             build_plamo_settings(
                 source_lang,
                 source_lang_code,
@@ -639,39 +620,43 @@ async fn complete_translation_only_text(
                 plain,
             )?,
             plain.to_string(),
-        ),
-        Some(Profile::Hunyuan) => {
-            let mut hints = LocalTranslationHints::default();
-            hints.style = clean_style.map(str::to_string);
-            (String::new(), hints.hunyuan_prompt(target_lang, plain))
-        }
-        Some(Profile::TranslateGemma) => (
-            String::new(),
-            format!(
-                "Translate the following text into {target_lang}. Reply with ONLY the translation.\n\nText:\n{plain}"
-            ),
-        ),
-        Some(Profile::Index) => {
-            let mut hints = LocalTranslationHints::default();
-            hints.style = clean_style.map(str::to_string);
-            (String::new(), hints.index_prompt(target_lang, plain))
-        }
-        _ if prepared.uses_plamo_ollama_template() => (
+        ))
+    } else if prepared
+        .local_profile
+        .is_some_and(Profile::translation_only)
+    {
+        let hints = LocalTranslationHints::for_capture(clean_style, glossary);
+        build_local_profile_prompt(
+            prepared.local_profile,
+            plain,
+            target_lang,
+            None,
+            None,
+            None,
+            &hints,
+        )?
+        .map(|prompt| (prompt.system, prompt.user))
+    } else {
+        None
+    };
+    let (system_prompt, user_prompt) = if let Some(pair) = local_prompt {
+        pair
+    } else if prepared.uses_plamo_ollama_template() {
+        (
             plamo_target_language(normalized_source(source_lang), target_lang)?.to_string(),
             plain.to_string(),
-        ),
-        _ => {
-            let source_clause = match normalized_source(source_lang) {
-                Some(src) => format!("from {src} "),
-                None => String::new(),
-            };
-            (
-                format!(
-                    "Translate the user's text {source_clause}into {target_lang}. Output ONLY the translation."
-                ),
-                plain.to_string(),
-            )
-        }
+        )
+    } else {
+        let source_clause = match normalized_source(source_lang) {
+            Some(src) => format!("from {src} "),
+            None => String::new(),
+        };
+        (
+            format!(
+                "Translate the user's text {source_clause}into {target_lang}. Output ONLY the translation."
+            ),
+            plain.to_string(),
+        )
     };
 
     let reply = run_cancellable(

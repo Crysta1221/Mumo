@@ -7,9 +7,9 @@ use gpui_kit::{
 use mumo_core::{
     byok::managed_local::{self, format_size},
     paths::AppPaths,
-    storage::SettingsFile,
+    storage::{SettingsFile, config::ModelRole},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::runtime::Handle as TokioHandle;
 
 use crate::{
@@ -55,24 +55,17 @@ impl LocalModelHost for SettingsView {
         let needs_translation_model = self
             .store
             .snapshot()
-            .extra
-            .get("roleModels")
-            .and_then(|roles| roles.get("translate"))
-            .and_then(Value::as_str)
+            .model_settings()
+            .pin(ModelRole::Translate)
             .is_none_or(str::is_empty);
         let assignment = if needs_translation_model {
             self.store.patch(|settings| {
-                let roles = settings
-                    .extra
-                    .entry("roleModels".into())
-                    .or_insert_with(|| json!({}));
-                if let Some(map) = roles.as_object_mut() {
-                    map.insert("translate".into(), json!(format!("mumo-local:{id}")));
-                }
+                settings.set_role_pin(ModelRole::Translate, Some(format!("mumo-local:{id}")))
             })
         } else {
             Ok(())
         };
+        self.providers.invalidate_catalog();
         cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
         cx.emit(SettingsEvent::Changed(SettingsChange::Models));
         assignment
@@ -152,14 +145,12 @@ impl SettingsView {
                     reload = state.reload(&this.paths);
                 }
                 if result.is_ok() {
+                    this.providers.invalidate_catalog();
                     cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
                     cx.emit(SettingsEvent::Changed(SettingsChange::Models));
                 }
                 match result.and(reload) {
-                    Ok(()) => this.status(
-                        ui_text!("settings.providers.remove_local_model.model_delete_done"),
-                        cx,
-                    ),
+                    Ok(()) => this.status(ui_text!("settings.providers.local_models.deleted"), cx),
                     Err(err) => this.error(err, cx),
                 }
                 cx.notify();
@@ -221,9 +212,7 @@ impl SettingsView {
                         div()
                             .text_size(px(14.))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(ui_text!(
-                                "settings.providers.local_models_subpage.add_model"
-                            )),
+                            .child(ui_text!("settings.providers.local_models.installed_title")),
                     )
                     .child(
                         div()
@@ -239,7 +228,7 @@ impl SettingsView {
 
             if installed.is_empty() {
                 list_card = list_card.child(empty_note(
-                    ui_text!("settings.providers.local_models_subpage.add_model_2"),
+                    ui_text!("settings.providers.local_models.empty"),
                     &p,
                 ));
             } else {
@@ -264,38 +253,38 @@ impl SettingsView {
                             .child(row_copy(label, Some(&desc), &p))
                             .when(!fixed_trans_only, |row| {
                                 row.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .text_color(rgb(p.muted_foreground.rgb()))
-                                            .child(ui_text!("common.translation_only")),
-                                    )
-                                    .child(
-                                        mumo_switch(
-                                            SharedString::from(format!("local-to-{index}")),
-                                            is_trans_only,
-                                            &p,
-                                            self.scheme,
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(p.muted_foreground.rgb()))
+                                                .child(ui_text!("common.translation_only")),
                                         )
-                                        .disabled(busy)
-                                        .accessibility_label(ui_text!(
-                                            "settings.providers.local_models_subpage.translation"
-                                        ))
-                                        .on_toggle(
-                                            cx.listener(move |this, &checked, _, cx| {
-                                                this.toggle_local_translation_only(
-                                                    toggle_id.clone(),
-                                                    checked,
-                                                    cx,
-                                                );
-                                            }),
+                                        .child(
+                                            mumo_switch(
+                                                SharedString::from(format!("local-to-{index}")),
+                                                is_trans_only,
+                                                &p,
+                                                self.scheme,
+                                            )
+                                            .disabled(busy)
+                                            .accessibility_label(ui_text!(
+                                                "settings.providers.local_models.translation"
+                                            ))
+                                            .on_toggle(cx.listener(
+                                                move |this, &checked, _, cx| {
+                                                    this.toggle_local_translation_only(
+                                                        toggle_id.clone(),
+                                                        checked,
+                                                        cx,
+                                                    );
+                                                },
+                                            )),
                                         ),
-                                    ),
-                            )
+                                )
                             })
                             .child(crate::components::with_tooltip(
                                 mumo_button(
@@ -332,7 +321,7 @@ impl SettingsView {
                 "local-back",
                 busy,
                 &p,
-                cx.listener(|this, _, window, cx| this.close_local_models(window, cx)),
+                cx.listener(|this, _, window, cx| this.back(window, cx)),
             ))
             .child(
                 div()

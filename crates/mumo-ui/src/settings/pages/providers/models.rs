@@ -36,10 +36,9 @@ struct ModelFlags {
 
 impl ModelFlags {
     fn new(provider: &ProviderFile) -> Self {
-        let ids = |key| str_array(provider.extra.get(key)).into_iter().collect();
         Self {
-            enabled: ids("enabledModelIds"),
-            disabled: ids("disabledModelIds"),
+            enabled: provider.enabled_model_ids().map(str::to_owned).collect(),
+            disabled: provider.disabled_model_ids().map(str::to_owned).collect(),
         }
     }
 
@@ -61,26 +60,23 @@ impl ModelCatalog {
             .iter()
             .zip(classify_provider_models(provider))
             .map(|(model, modalities)| {
-                let modalities = modalities.as_ref().unwrap_or(&model["modalities"]);
-                let id = model["id"].as_str().unwrap_or_default();
-                let name = model["name"].as_str().unwrap_or(id);
-                let unverified = modalities["unverified"] == true;
-                let manual = model["manual"] == true;
+                let modalities = modalities.as_deref().or_else(|| model.modalities());
+                let id = model.id().unwrap_or_default();
+                let name = model.name().unwrap_or(id);
+                let unverified = modalities.is_some_and(|m| m.unverified());
+                let manual = model.manual();
                 let opt_in = unverified && !manual;
-                let speech = modalities["speechSynthesis"] == true;
-                let lifecycle = modalities["lifecycle"].as_str();
-                let known_chat = !modalities["source"].is_null() && modalities["textChat"] == true;
+                let speech = modalities.is_some_and(|m| m.speech_synthesis());
+                let lifecycle = modalities.and_then(|m| m.lifecycle());
+                let known_chat = modalities.is_some_and(|m| m.known_chat());
                 let usable =
                     lifecycle != Some("retired") && (known_chat || unverified || manual || speech);
                 ModelRow {
                     id: id.to_owned().into(),
                     name: name.to_owned().into(),
                     element_id: format!("provider-model-{id}").into(),
-                    enable_label: ui_fmt!(
-                        "settings.providers.provider_editor_subpage.accessible_name",
-                        name,
-                    )
-                    .into(),
+                    enable_label: ui_fmt!("settings.providers.form.toggle_accessible_name", name,)
+                        .into(),
                     search_id: id.to_lowercase(),
                     search_name: name.to_lowercase(),
                     usable,
@@ -89,8 +85,7 @@ impl ModelCatalog {
                 }
             })
             .collect();
-        let preserve_server_order =
-            parse_auth_mode(provider.extra.get("authMode")) == AuthMode::OAuth;
+        let preserve_server_order = provider.auth_mode() == Some(AuthMode::OAuth);
         let rank = |row: &ModelRow| {
             if !row.usable {
                 2
@@ -165,10 +160,7 @@ impl SettingsView {
             Ok(file) => file,
             Err(err) => {
                 self.error(
-                    ui_fmt!(
-                        "settings.providers.save_provider_editor.save_error",
-                        err = err
-                    ),
+                    ui_fmt!("settings.providers.validation.save_error", err = err),
                     cx,
                 );
                 return None;
@@ -181,14 +173,12 @@ impl SettingsView {
         }
         if let Err(err) = store.save_if_current(&file, &previous) {
             self.error(
-                ui_fmt!(
-                    "settings.providers.save_provider_editor.save_error",
-                    err = err
-                ),
+                ui_fmt!("settings.providers.validation.save_error", err = err),
                 cx,
             );
             return None;
         }
+        self.providers.invalidate_catalog();
         cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
         Some(file)
     }
@@ -204,11 +194,15 @@ impl SettingsView {
         let Some(file) = self.edit_provider_models(
             &id,
             |file| {
-                if file.models.iter().any(|model| model["id"] == model_id) {
+                if file
+                    .models
+                    .iter()
+                    .any(|model| model.id() == Some(model_id.as_str()))
+                {
                     return Err(ui_text!("settings.providers.manual_model.duplicate"));
                 }
                 file.models
-                    .push(json!({"id": model_id, "name": model_id, "manual": true}));
+                    .push(ProviderModel::manual_model(model_id.clone()));
                 Ok(())
             },
             cx,
@@ -233,16 +227,8 @@ impl SettingsView {
             provider_id,
             |file| {
                 file.models
-                    .retain(|m| m["id"] != model_id || m["manual"] != true);
-                for field in [
-                    "disabledModelIds",
-                    "enabledModelIds",
-                    "translationOnlyModelIds",
-                ] {
-                    if let Some(ids) = file.extra.get_mut(field).and_then(Value::as_array_mut) {
-                        ids.retain(|id| id != model_id);
-                    }
-                }
+                    .retain(|m| m.id() != Some(model_id) || !m.manual());
+                file.clear_model_flags(model_id);
                 Ok(())
             },
             cx,
@@ -258,7 +244,7 @@ impl SettingsView {
         }
         self.status(
             ui_fmt!(
-                "settings.providers.remove_manual_model.delete_done",
+                "settings.providers.models.manual_deleted",
                 model_id = model_id
             ),
             cx,
@@ -275,9 +261,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let field = if unverified_opt_in {
-            "enabledModelIds"
+            ModelFlag::Enabled
         } else {
-            "disabledModelIds"
+            ModelFlag::Disabled
         };
         self.set_model_flag(
             provider_id,
@@ -292,19 +278,14 @@ impl SettingsView {
         &mut self,
         provider_id: &str,
         model_id: &str,
-        field: &str,
+        field: ModelFlag,
         present: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(file) = self.edit_provider_models(
             provider_id,
             |file| {
-                let mut ids = str_array(file.extra.get(field));
-                ids.retain(|id| id != model_id);
-                if present {
-                    ids.push(model_id.to_owned());
-                }
-                file.extra.insert(field.into(), json!(ids));
+                file.set_model_flag(field, model_id, present);
                 Ok(())
             },
             cx,

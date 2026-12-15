@@ -316,7 +316,7 @@ impl SettingsView {
                         this.open_theme_editor(
                             Some(edit.id.clone()),
                             ui_fmt!(
-                                "settings.appearance.appearance_page.edit",
+                                "settings.appearance.customization.edit",
                                 edit_name = edit.name
                             ),
                             ui_text!("common.save"),

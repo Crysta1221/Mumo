@@ -23,8 +23,8 @@ impl SettingsView {
             Some(confirm_delete_dialog(
                 "provider-del-confirm",
                 true,
-                ui_text!("settings.providers.provider_confirmation.provider_delete"),
-                ui_text!("settings.providers.provider_confirmation.api_connection_settings_save"),
+                ui_text!("settings.providers.confirmations.provider_delete"),
+                ui_text!("settings.providers.confirmations.api_connection_settings_save"),
                 ui_text!("common.delete"),
                 busy,
                 &p,
@@ -41,8 +41,8 @@ impl SettingsView {
             Some(confirm_delete_dialog(
                 "provider-key-del-confirm",
                 true,
-                ui_text!("settings.providers.provider_confirmation.api_key_delete"),
-                ui_text!("settings.providers.provider_confirmation.api_key_delete_2"),
+                ui_text!("settings.providers.confirmations.api_key_delete"),
+                ui_text!("settings.providers.confirmations.delete_key_description"),
                 ui_text!("common.delete"),
                 busy,
                 &p,
@@ -62,9 +62,9 @@ impl SettingsView {
             Some(confirm_delete_dialog(
                 "provider-model-del-confirm",
                 true,
-                ui_text!("settings.providers.provider_confirmation.model_delete"),
+                ui_text!("settings.providers.confirmations.model_delete"),
                 ui_fmt!(
-                    "settings.providers.provider_confirmation.add_delete",
+                    "settings.providers.confirmations.add_delete",
                     mid = mid
                 ),
                 ui_text!("common.delete"),

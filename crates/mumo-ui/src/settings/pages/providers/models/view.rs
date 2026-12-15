@@ -27,7 +27,7 @@ impl SettingsView {
 
         let heading = section_heading()
             .child(row_copy(
-                ui_text!("settings.providers.provider_models_card.model"),
+                ui_text!("settings.providers.models.title"),
                 Some(&ui_fmt!(
                     "settings.providers.model_count",
                     provider.models.len()
@@ -58,7 +58,7 @@ impl SettingsView {
                         } else {
                             icon(I::ArrowsClockwise, 14.).into_any_element()
                         })
-                        .child(ui_text!("settings.providers.provider_models_card.update"))
+                        .child(ui_text!("settings.providers.models.update"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.refresh_provider(&pid_refresh, cx);
                         })),
@@ -155,9 +155,9 @@ impl SettingsView {
         if matching.is_empty() {
             card = card.child(empty_note(
                 if provider.models.is_empty() {
-                    ui_text!("settings.providers.provider_models_card.model_update_add_error")
+                    ui_text!("settings.providers.models.empty")
                 } else {
-                    ui_text!("settings.providers.provider_models_card.model_2")
+                    ui_text!("settings.providers.models.no_matches")
                 },
                 p,
             ));
@@ -395,7 +395,7 @@ impl ModelRow {
                 row.child(with_tooltip(
                     mumo_button("remove", ButtonVariant::Destructive, ButtonSize::Icon, p)
                         .accessibility_label(ui_text!(
-                            "settings.providers.provider_models_card.model_delete"
+                            "settings.providers.models.model_delete"
                         ))
                         .child(icon(I::Trash, 16.))
                         .disabled(busy)

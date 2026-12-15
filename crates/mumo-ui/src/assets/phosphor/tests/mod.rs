@@ -10,7 +10,7 @@ fn renders_every_catalog_icon_in_each_bundled_weight() {
             let code = entry["properties"]["code"].as_u64().unwrap();
             let path = format!("{weight}/{code:x}.svg");
             let data = super::load(&path).unwrap_or_else(|| panic!("missing {path}"));
-            let tree = resvg::usvg::Tree::from_data(&data, &options, &Default::default())
+            let tree = resvg::usvg::Tree::from_data(&data, &options)
                 .unwrap_or_else(|error| panic!("invalid {path}: {error}"));
             assert!(!tree.root().children().is_empty(), "empty {path}");
         }

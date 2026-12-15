@@ -1,5 +1,5 @@
 {
-  "render.chat_delete": "チャットを削除しますか？",
-  "render.chat_delete_history": "「{title}」と、そのチャットに含まれるすべてのメッセージと添付ファイルを削除します。この操作は取り消せません。",
-  "render.settings": "{}の設定"
+  "chat_delete": "チャットを削除しますか？",
+  "chat_delete_history": "「{title}」と、そのチャットに含まれるすべてのメッセージと添付ファイルを削除します。この操作は取り消せません。",
+  "settings": "{}の設定"
 }

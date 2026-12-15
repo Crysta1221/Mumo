@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 #[test]
 fn model_rows_cover_the_viewport_without_growing_with_the_catalog() {
@@ -18,23 +19,28 @@ fn oauth_provider_preserves_server_model_order() {
         "openai".into(),
         OPENAI_OFFICIAL_BASE_URL.into(),
     );
-    provider.extra.insert("authMode".into(), json!("oauth"));
+    let mut transport = mumo_core::byok::types::ProviderTransport::from_file(&provider).unwrap();
+    transport.auth_mode = AuthMode::OAuth;
+    transport.write_to(&mut provider);
     provider.models = vec![
         json!({
             "id": "gpt-5.4",
             "name": "GPT-5.4",
             "modalities": { "textChat": true, "source": "siwc", "unverified": false }
-        }),
+        })
+        .into(),
         json!({
             "id": "gpt-5.4-mini",
             "name": "GPT-5.4 Mini",
             "modalities": { "textChat": true, "source": "siwc", "unverified": false }
-        }),
+        })
+        .into(),
         json!({
             "id": "gpt-4o",
             "name": "GPT-4o",
             "modalities": { "textChat": true, "source": "siwc", "unverified": false }
-        }),
+        })
+        .into(),
     ];
     let catalog = ModelCatalog::new(&provider, &HashMap::new());
     let ids: Vec<&str> = catalog.rows.iter().map(|r| r.id.as_ref()).collect();

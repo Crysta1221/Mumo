@@ -1,6 +1,13 @@
 use super::*;
 
 #[test]
+fn edit_key_rejects_invalid_ids_before_accessing_the_credential_store() {
+    let id = "../provider";
+    let error = validate_id(id).unwrap_err();
+    assert_eq!(tts_read_key(id.into()).err(), Some(error));
+}
+
+#[test]
 fn stopped_id_cannot_start_after_ipc_reordering() {
     let service = Service::default();
     service.stop("first".into());

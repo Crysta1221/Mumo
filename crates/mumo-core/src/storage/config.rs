@@ -10,6 +10,12 @@ use std::{
 
 use super::atomic;
 
+mod preferences;
+pub use preferences::{
+    CommonSettings, LanguagePair, ModeOption, ModeSettings, ModelRole, ModelSettings,
+    SnapshotSettings, values,
+};
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SettingsFile {

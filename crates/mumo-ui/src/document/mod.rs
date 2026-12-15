@@ -37,6 +37,8 @@ use images::Images;
 pub(crate) use images::bitmap_image;
 use pages::{MAX_ZOOM, MIN_ZOOM};
 
+const EDITOR_DRAWER_BREAKPOINT: f32 = 740.;
+
 pub enum DocumentEvent {
     Changed(DocumentReply),
     Close,
@@ -367,7 +369,7 @@ impl Render for DocumentView {
                     .child(icon(I::DownloadSimple, 16.))
                     .child(match self.save_progress {
                         Some((done, total)) => {
-                            ui_fmt!("pdf.render.export", done = done, total = total)
+                            ui_fmt!("pdf.export.progress", done = done, total = total)
                         }
                         None if self.save.is_some() => ui_text!("pdf.exporting").into(),
                         None => ui_text!("pdf.export").into(),
@@ -447,7 +449,7 @@ impl Render for DocumentView {
                         mumo_button("fit", ButtonVariant::Ghost, ButtonSize::Sm, &p)
                             .min_w(px(if compact { 44. } else { 52. }))
                             .px(px(6.))
-                            .accessibility_label(ui_text!("pdf.render.accessible_name"))
+                            .accessibility_label(ui_text!("pdf.zoom_reset"))
                             .child(format!("{}%", (self.zoom * 100.).round() as u32))
                             .on_click(cx.listener(|this, _, _, cx| this.change_zoom(1., None, cx))),
                     )
@@ -512,10 +514,10 @@ impl Render for DocumentView {
                     .bottom(px(12.))
                     .left(px(rail_width))
                     .right_0()
-                    .when(editing && width >= 740., |bar| {
+                    .when(editing && width >= EDITOR_DRAWER_BREAKPOINT, |bar| {
                         bar.right(px(if width >= 1024. { 384. } else { 320. }))
                     })
-                    .when(editing && width < 640., |bar| {
+                    .when(editing && width < EDITOR_DRAWER_BREAKPOINT, |bar| {
                         bar.bottom(gpui_kit::relative(0.48)).pb(px(12.))
                     })
                     .flex()

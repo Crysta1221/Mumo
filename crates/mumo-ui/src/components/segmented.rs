@@ -8,7 +8,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
     prelude::FluentBuilder as _, px, rgb,
 };
-use mumo_core::theme::{Oklch, ThemePalette};
+use mumo_core::theme::ThemePalette;
 
 use crate::{
     assets::{PhosphorIcon, icon},
@@ -52,7 +52,7 @@ struct SegmentedState {
     initialized: bool,
 }
 
-/// Animated pill segmented control matching `backup/src/components/ui/segmented.tsx`.
+/// Animated pill segmented control.
 #[derive(IntoElement)]
 pub struct SegmentedControl {
     id: ElementId,
@@ -122,7 +122,7 @@ impl RenderOnce for SegmentedControl {
         let selected = self.selected.min(count.saturating_sub(1));
         let now = Instant::now();
         let reduce_motion = cx.reduce_motion();
-        let dark = Oklch::from_color(self.palette.background).l < 0.5;
+        let dark = self.palette.is_dark();
 
         let state = window.use_keyed_state(
             crate::components::keyed_id("mumo-segmented", &self.id),

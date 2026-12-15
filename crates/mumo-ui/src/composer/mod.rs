@@ -68,8 +68,8 @@ impl PickerKind {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Source => ui_text!("composer.translation"),
-            Self::Target => ui_text!("composer.translation_2"),
+            Self::Source => ui_text!("composer.languages.source"),
+            Self::Target => ui_text!("composer.languages.target"),
             Self::Style => ui_text!("common.writing_style"),
             Self::Model => ui_text!("composer.model"),
             Self::LearnKind => ui_text!("composer.kind"),
@@ -79,11 +79,11 @@ impl PickerKind {
 
     fn title_for_mode(self, mode: Mode) -> &'static str {
         match (self, mode) {
-            (Self::Source, Mode::Translate) => ui_text!("composer.translation"),
-            (Self::Source, _) => ui_text!("composer.title_for_mode.input_language"),
-            (Self::Target, Mode::Translate) => ui_text!("composer.translation_2"),
-            (Self::Target, Mode::Talk) => ui_text!("composer.title_for_mode.language"),
-            (Self::Target, Mode::Learn) => ui_text!("composer.title_for_mode.language_2"),
+            (Self::Source, Mode::Translate) => ui_text!("composer.languages.source"),
+            (Self::Source, _) => ui_text!("composer.languages.input"),
+            (Self::Target, Mode::Translate) => ui_text!("composer.languages.target"),
+            (Self::Target, Mode::Talk) => ui_text!("composer.languages.target_title"),
+            (Self::Target, Mode::Learn) => ui_text!("composer.languages.study"),
             _ => self.title(),
         }
     }
@@ -97,14 +97,14 @@ impl PickerKind {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub id: String,
     pub label: String,
     pub keywords: String,
     pub leading: Option<PopoverLeading>,
     pub group: Option<String>,
-    pub badge: Option<String>,
+    pub translation_only: bool,
 }
 
 impl Choice {
@@ -115,8 +115,25 @@ impl Choice {
             keywords: String::new(),
             leading: None,
             group: None,
-            badge: None,
+            translation_only: false,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AttachmentSupport {
+    pub image: bool,
+    pub pdf: bool,
+}
+
+impl AttachmentSupport {
+    pub const NONE: Self = Self {
+        image: false,
+        pdf: false,
+    };
+
+    pub fn any(self) -> bool {
+        self.image || self.pdf
     }
 }
 
@@ -327,8 +344,16 @@ impl Composer {
         if let Some(q) = &display.quote_text {
             self.last_quote_preview = q.clone();
         }
+        let pickers_changed = locale_changed
+            || display.choices != self.display.choices
+            || display.labels != self.display.labels
+            || display.selected_ids != self.display.selected_ids
+            || display.style_manage_footer != self.display.style_manage_footer
+            || display.palette != self.display.palette;
         self.display = display;
-        self.sync_pickers(cx);
+        if pickers_changed {
+            self.sync_pickers(cx);
+        }
         cx.notify();
     }
 
@@ -339,10 +364,8 @@ impl Composer {
             let items: Vec<PopoverItem> = self.display.choices[i]
                 .iter()
                 .map(|c| {
-                    let translation_only =
-                        c.badge.as_deref() == Some(ui_text!("common.translation_only"));
-                    let label = if is_model && translation_only {
-                        ui_fmt!("composer.sync_pickers.translation", c.label)
+                    let label = if is_model && c.translation_only {
+                        ui_fmt!("composer.model_picker.translation_only", c.label)
                     } else {
                         c.label.clone()
                     };
@@ -353,9 +376,6 @@ impl Composer {
                     }
                     if let Some(group) = &c.group {
                         item = item.with_group(group);
-                    }
-                    if !is_model && let Some(badge) = &c.badge {
-                        item = item.with_badge(badge);
                     }
                     item
                 })
@@ -369,14 +389,14 @@ impl Composer {
             });
             let (footer, footer_icon, hide_empty_search, fixed_height, empty_label) = match kind {
                 PickerKind::Model => (
-                    Some(ui_text!("composer.sync_pickers.model").to_owned()),
+                    Some(ui_text!("composer.model_picker.manage").to_owned()),
                     Some(I::Gear),
                     true,
                     Some(256.0),
-                    ui_text!("composer.sync_pickers.model_2"),
+                    ui_text!("composer.model_picker.empty"),
                 ),
                 PickerKind::Style if self.display.style_manage_footer => (
-                    Some(ui_text!("composer.sync_pickers.style").to_owned()),
+                    Some(ui_text!("composer.style_picker.manage").to_owned()),
                     Some(I::Gear),
                     false,
                     None,
@@ -419,13 +439,6 @@ impl Composer {
         self.focus(window, cx);
         cx.emit(ComposerEvent::DraftChanged);
         cx.notify();
-    }
-
-    pub fn attachment_support(&self) -> (bool, bool) {
-        (
-            self.display.can_attach_image && !self.display.reading_attachment,
-            self.display.can_attach_pdf && !self.display.reading_attachment,
-        )
     }
 
     pub fn is_composing(&self, cx: &gpui_kit::App) -> bool {
@@ -508,9 +521,9 @@ pub fn mode_label(mode: Mode) -> &'static str {
 
 fn prompt_for(display: &ComposerDisplay) -> &'static str {
     if display.quote_hidden_pickers {
-        ui_text!("composer.prompt_for.label")
+        ui_text!("composer.adjustment.ask_prompt")
     } else if display.quote_text.is_some() {
-        ui_text!("composer.prompt_for.label_2")
+        ui_text!("composer.adjustment.edit_prompt")
     } else {
         placeholder(display.mode)
     }

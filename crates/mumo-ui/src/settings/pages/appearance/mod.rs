@@ -359,6 +359,22 @@ impl AppearanceState {
         }
     }
 
+    pub(in crate::settings) fn is_composing(
+        &self,
+        composing: impl Fn(&Entity<InputState>) -> bool,
+    ) -> bool {
+        (self.theme_page_open && composing(&self.theme_filter))
+            || composing(&self.opacity_input)
+            || self
+                .import_dialog
+                .as_ref()
+                .and_then(marketplace::ImportDialog::input)
+                .is_some_and(&composing)
+            || self.editor.as_ref().is_some_and(|editor| {
+                composing(&editor.name_input) || editor.colors.inputs().any(composing)
+            })
+    }
+
     pub(in crate::settings) fn clear_import(&mut self) {
         self.import_dialog = None;
     }
@@ -420,7 +436,12 @@ impl SettingsView {
             };
             let path_str = path.to_string_lossy().into_owned();
             let _ = weak.update(cx, |this, cx| {
-                this.set_extra(SettingsChange::Theme, "backgroundImage", path_str, cx);
+                this.set_extra(
+                    SettingsChange::BackgroundImage,
+                    "backgroundImage",
+                    path_str,
+                    cx,
+                );
             });
         })
         .detach();

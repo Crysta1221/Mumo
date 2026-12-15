@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use gpui_kit::{
@@ -16,21 +16,91 @@ use serde_json::Value;
 use crate::assets::decode_file_image;
 
 const DEFAULT_OPACITY: f32 = 0.15;
+const IMAGE_CHECK_INTERVAL: Duration = Duration::from_secs(15);
+const INITIAL_RETRY_DELAY: Duration = Duration::from_secs(2);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 
-#[derive(PartialEq, Eq)]
-struct ImageKey {
-    path: PathBuf,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ImageVersion {
     modified: Option<SystemTime>,
     len: u64,
+}
+
+impl ImageVersion {
+    fn read(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        metadata.is_file().then(|| Self {
+            modified: metadata.modified().ok(),
+            len: metadata.len(),
+        })
+    }
+
+    fn decode(self, path: &Path) -> Option<Arc<RenderImage>> {
+        let image = decode_file_image(path)?;
+        // The file can be replaced while the background task is reading it.
+        (Self::read(path) == Some(self)).then_some(image)
+    }
+}
+
+enum ImageProbe {
+    Unchanged,
+    Updated(ImageVersion, Arc<RenderImage>),
+    Unavailable,
+}
+
+fn probe_image(path: &Path, loaded: Option<ImageVersion>) -> ImageProbe {
+    let Some(version) = ImageVersion::read(path) else {
+        return ImageProbe::Unavailable;
+    };
+    if Some(version) == loaded {
+        return ImageProbe::Unchanged;
+    }
+    match version.decode(path) {
+        Some(image) => ImageProbe::Updated(version, image),
+        None => ImageProbe::Unavailable,
+    }
+}
+
+#[derive(Default)]
+struct WallpaperSource {
+    wallpaper: Option<Wallpaper>,
+    loaded: Option<ImageVersion>,
+    // None while the background probe (including any delayed retry) is running.
+    check_after: Option<Instant>,
+}
+
+impl WallpaperSource {
+    fn begin_probe(&mut self, now: Instant) -> bool {
+        if self
+            .check_after
+            .is_some_and(|check_after| now >= check_after)
+        {
+            self.check_after = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn end_probe(&mut self, now: Instant) {
+        self.check_after = Some(now + IMAGE_CHECK_INTERVAL);
+    }
 }
 
 /// Retains only the decoded image currently used by the workspace.
 #[derive(Default)]
 pub(crate) struct BackgroundLayer {
-    current: Option<(ImageKey, Option<Wallpaper>)>,
+    path: Option<PathBuf>,
+    source: Rc<RefCell<WallpaperSource>>,
+    load: Option<Task<()>>,
+    reload_requested: bool,
 }
 
 impl BackgroundLayer {
+    pub(crate) fn reload(&mut self) {
+        self.reload_requested = true;
+    }
+
     pub(crate) fn render(
         &mut self,
         settings: &SettingsFile,
@@ -48,36 +118,51 @@ impl BackgroundLayer {
             .get("backgroundImageEnabled")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let key = if enabled && opacity > 0.001 {
+        let path = if enabled && opacity > 0.001 {
             settings
                 .extra
                 .get("backgroundImage")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|path| !path.is_empty())
-                .map(Path::new)
-                .and_then(|path| {
-                    let metadata = std::fs::metadata(path).ok()?;
-                    Some(ImageKey {
-                        path: path.into(),
-                        modified: metadata.modified().ok(),
-                        len: metadata.len(),
-                    })
-                })
+                .map(PathBuf::from)
         } else {
             None
         };
-        if self.current.as_ref().map(|(key, _)| key) != key.as_ref() {
-            if let Some((_, Some(image))) = self.current.take() {
-                cx.drop_image(image.pixels.borrow().clone(), Some(window));
-            }
-            self.current = key.map(|key| {
-                let image = decode_file_image(&key.path).map(Wallpaper::new);
-                (key, image)
-            });
+        let reload = std::mem::take(&mut self.reload_requested);
+        let path_changed = self.path != path;
+        if path_changed || reload {
+            // Cancel the previous load and give the replacement its own result slot.
+            self.load = None;
+            let wallpaper = self.source.borrow_mut().wallpaper.take();
+            let wallpaper = if path_changed {
+                if let Some(old) = wallpaper {
+                    cx.drop_image(old.pixels.borrow().clone(), Some(window));
+                }
+                None
+            } else {
+                // Reselecting the same file refreshes it without blanking a usable image.
+                wallpaper
+            };
+            self.path = path;
+            self.source = Rc::new(RefCell::new(WallpaperSource {
+                wallpaper,
+                loaded: None,
+                check_after: Some(Instant::now()),
+            }));
         }
-        let (key, wallpaper) = self.current.as_mut()?;
-        let wallpaper = wallpaper.as_mut()?;
+        let path = self.path.as_deref()?;
+        let mut source = self.source.borrow_mut();
+        if source.begin_probe(Instant::now()) {
+            self.load = Some(spawn_image_probe(
+                path.to_owned(),
+                source.loaded,
+                self.source.clone(),
+                window,
+                cx,
+            ));
+        }
+        let wallpaper = source.wallpaper.as_mut()?;
         let mode = match settings
             .extra
             .get("backgroundImageMode")
@@ -94,7 +179,7 @@ impl BackgroundLayer {
             (f32::from(viewport.height) * scale).ceil() as u32,
         );
         wallpaper.fit(
-            &key.path,
+            path,
             fitted_size(wallpaper.original, bounds, mode),
             window,
             cx,
@@ -108,9 +193,54 @@ impl BackgroundLayer {
     }
 }
 
+fn spawn_image_probe(
+    path: PathBuf,
+    mut loaded: Option<ImageVersion>,
+    source: Rc<RefCell<WallpaperSource>>,
+    window: &Window,
+    cx: &App,
+) -> Task<()> {
+    window.spawn(cx, async move |cx| {
+        let mut retry_delay = INITIAL_RETRY_DELAY;
+        loop {
+            let path = path.clone();
+            let probe = cx
+                .background_executor()
+                .spawn(async move { probe_image(&path, loaded) })
+                .await;
+            match probe {
+                ImageProbe::Unavailable => {
+                    // Keep the last good image and retry without refreshing the UI.
+                    loaded = None;
+                    cx.background_executor().timer(retry_delay).await;
+                    retry_delay = (retry_delay * 2).min(MAX_RETRY_DELAY);
+                }
+                ImageProbe::Unchanged => {
+                    source.borrow_mut().end_probe(Instant::now());
+                    break;
+                }
+                ImageProbe::Updated(version, image) => {
+                    let _ = cx.update(|window, cx| {
+                        let mut source = source.borrow_mut();
+                        source.loaded = Some(version);
+                        source.end_probe(Instant::now());
+                        let old = source.wallpaper.replace(Wallpaper::new(version, image));
+                        if let Some(old) = old {
+                            cx.drop_image(old.pixels.borrow().clone(), Some(window));
+                        }
+                        window.refresh();
+                    });
+                    break;
+                }
+            }
+        }
+    })
+}
+
 type Dimensions = (u32, u32);
 
 struct Wallpaper {
+    version: ImageVersion,
     original: Dimensions,
     requested: Dimensions,
     pixels: Rc<RefCell<Arc<RenderImage>>>,
@@ -118,9 +248,10 @@ struct Wallpaper {
 }
 
 impl Wallpaper {
-    fn new(image: Arc<RenderImage>) -> Self {
+    fn new(version: ImageVersion, image: Arc<RenderImage>) -> Self {
         let original = dimensions(&image);
         Self {
+            version,
             original,
             requested: original,
             pixels: Rc::new(RefCell::new(image)),
@@ -143,6 +274,7 @@ impl Wallpaper {
         // Never resample a reduced copy. Only the initial fit can reuse the decoded source.
         let source = (dimensions(&current) == self.original).then(|| current.clone());
         let path = path.to_owned();
+        let version = self.version;
         let pixels = self.pixels.clone();
         self.resize = Some(window.spawn(cx, async move |cx| {
             cx.background_executor()
@@ -151,7 +283,11 @@ impl Wallpaper {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let source = source.or_else(|| decode_file_image(&path))?;
+                    let source = source.or_else(|| {
+                        (ImageVersion::read(&path) == Some(version))
+                            .then(|| version.decode(&path))
+                            .flatten()
+                    })?;
                     resample(source, target)
                 })
                 .await;

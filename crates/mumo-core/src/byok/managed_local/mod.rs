@@ -31,7 +31,7 @@ pub use hub::{
 pub(crate) use runtime::Server;
 pub use runtime::shutdown;
 
-pub(crate) const PROVIDER_ID: &str = "mumo-local";
+pub const PROVIDER_ID: &str = "mumo-local";
 const DISK_SPACE_SAFETY_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
 const RUNTIME_EXTRACTED_OVERHEAD_FACTOR: u64 = 3;
 static CHANGES: Mutex<()> = Mutex::const_new(());

@@ -14,9 +14,9 @@ use gpui_kit::{
 };
 use mumo_core::{
     quiz::{Quiz, QuizQuestion, QuizResponse, QuizVerdict},
+    storage::reply::QuizReply,
     theme::ThemePalette,
 };
-use serde_json::Value;
 
 use super::markdown::markdown_view;
 use super::translation::status_tint;
@@ -25,25 +25,22 @@ const LETTERS: &str = "ABCDEF";
 const DIGITS: &str = "123456";
 
 pub(super) fn quiz_card(
-    reply: &Value,
+    reply: QuizReply<'_>,
     palette: &ThemePalette,
-    state: &QuizState,
+    state: &QuizState<'_>,
     message: &super::MessageState,
     cx: &App,
 ) -> AnyElement {
     let key = state.key.as_str();
-    let quiz = serde_json::from_value::<Quiz>(reply.clone()).ok();
-    let attempt = quiz.as_ref().and_then(|quiz| quiz.attempt.clone());
-    let superseded = quiz.as_ref().is_some_and(|quiz| quiz.superseded);
+    let quiz = state.quiz;
+    let attempt = quiz.and_then(|quiz| quiz.attempt.as_ref());
+    let superseded = quiz.is_some_and(|quiz| quiz.superseded);
     let locked = attempt.is_some() || superseded;
-    let can_hint = !locked
-        && quiz
-            .as_ref()
-            .is_some_and(|quiz| quiz.hint.is_some() && !quiz.hint_shown);
-    let question = quiz.as_ref().map(|quiz| quiz.question.clone());
+    let can_hint = !locked && quiz.is_some_and(|quiz| quiz.hint.is_some() && !quiz.hint_shown);
+    let question = quiz.map(|quiz| &quiz.question);
     let actions = state.actions.clone();
 
-    let topic = reply["topic"].as_str().unwrap_or("");
+    let topic = reply.topic().unwrap_or("");
     let mut card = div()
         .id(SharedString::from(format!("{key}-quiz")))
         .flex()
@@ -64,7 +61,7 @@ pub(super) fn quiz_card(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.primary.rgb()))
                 .child(icon(I::Question, 14.))
-                .child(ui_text!("messages.quiz.quiz_card.label"))
+                .child(ui_text!("messages.quiz.title"))
                 .when(!topic.is_empty(), |row| {
                     row.child(
                         div()
@@ -75,7 +72,7 @@ pub(super) fn quiz_card(
                 }),
         );
 
-    let attempt_choice = match (&attempt, &question) {
+    let attempt_choice = match (attempt, question) {
         (Some(attempt), Some(QuizQuestion::Choice { .. })) => match attempt.response {
             QuizResponse::Choice(index) => usize::try_from(index).ok(),
             QuizResponse::Text(_) => None,
@@ -87,15 +84,15 @@ pub(super) fn quiz_card(
     } else {
         state.picked
     };
-    let blank = match (&question, picked) {
+    let blank = match (question, picked) {
         (Some(QuizQuestion::Choice { choices, .. }), Some(index)) => {
             choices.get(index).cloned().unwrap_or_default()
         }
         _ => String::new(),
     };
-    card = card.child(quiz_prompt(quiz.as_ref(), &blank, key, palette));
+    card = card.child(quiz_prompt(quiz, &blank, key, palette));
 
-    match &question {
+    match question {
         Some(QuizQuestion::Choice { choices, answer }) => {
             let mut list = div().flex().flex_col().gap(px(8.));
             for (index, label) in choices.iter().enumerate() {
@@ -157,7 +154,12 @@ pub(super) fn quiz_card(
                             .border_color(Hsla { a: 0.4, ..text })
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(SharedString::from(LETTERS[index..=index].to_owned())),
+                            .child(SharedString::from(
+                                LETTERS
+                                    .get(index..=index)
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| (index + 1).to_string()),
+                            )),
                     )
                     .child(div().min_w_0().flex_1().child(label.clone()))
                     .when(state == "right", |button| {
@@ -188,7 +190,7 @@ pub(super) fn quiz_card(
             card = card.child(list);
         }
         Some(QuizQuestion::Fill { .. }) => {
-            if let (Some(attempt), true) = (&attempt, locked) {
+            if let Some(attempt) = attempt {
                 let status = match attempt.verdict {
                     QuizVerdict::Correct => palette.status.good,
                     QuizVerdict::Near => palette.status.warn,
@@ -219,9 +221,8 @@ pub(super) fn quiz_card(
     }
 
     if let Some(hint) = quiz
-        .as_ref()
+        .filter(|quiz| quiz.hint_shown)
         .and_then(|quiz| quiz.hint.as_ref())
-        .filter(|_| quiz.as_ref().is_some_and(|quiz| quiz.hint_shown))
     {
         let (color, tint) = status_tint(palette.status.warn);
         card = card.child(
@@ -247,7 +248,7 @@ pub(super) fn quiz_card(
                 .pt(px(3.))
                 .text_size(px(12.))
                 .text_color(rgb(palette.muted_foreground.rgb()))
-                .child(ui_text!("messages.quiz.quiz_card.done")),
+                .child(ui_text!("messages.quiz.hint_regenerated")),
         )
     } else if let Some(attempt) = attempt {
         let (color, tint) = status_tint(match attempt.verdict {
@@ -261,22 +262,23 @@ pub(super) fn quiz_card(
             QuizVerdict::Wrong => I::XCircle,
         };
         let answer_text = question
-            .as_ref()
-            .and_then(|question| question.answer_text())
+            .and_then(QuizQuestion::answer_text)
             .unwrap_or_default();
-        let prefix = match &question {
+        let prefix = match question {
             Some(QuizQuestion::Choice { answer, .. }) if *answer < LETTERS.len() => {
                 format!("{}：", &LETTERS[*answer..=*answer])
             }
             _ => String::new(),
         };
         let headline = match attempt.verdict {
-            QuizVerdict::Correct => ui_text!("messages.quiz.quiz_card.label_2").to_owned(),
-            QuizVerdict::Near => ui_fmt!("messages.quiz.quiz_card.label_3",
+            QuizVerdict::Correct => ui_text!("messages.quiz.correct").to_owned(),
+            QuizVerdict::Near => ui_fmt!(
+                "messages.quiz.one_character_off",
                 prefix = prefix,
                 answer_text = answer_text
             ),
-            QuizVerdict::Wrong => ui_fmt!("messages.quiz.quiz_card.label_4",
+            QuizVerdict::Wrong => ui_fmt!(
+                "messages.quiz.incorrect",
                 prefix = prefix,
                 answer_text = answer_text
             ),
@@ -301,10 +303,7 @@ pub(super) fn quiz_card(
                     .child(headline),
             )
             .child(markdown_view(
-                &quiz
-                    .as_ref()
-                    .map(|quiz| quiz.explain.clone())
-                    .unwrap_or_default(),
+                quiz.map(|quiz| quiz.explain.as_str()).unwrap_or_default(),
                 Some(message),
                 palette,
                 message.scheme,
@@ -317,7 +316,7 @@ pub(super) fn quiz_card(
                 ButtonSize::Sm,
                 palette,
             )
-            .child(ui_text!("messages.quiz.quiz_card.label_5"))
+            .child(ui_text!("messages.quiz.next_question"))
             .child(icon(I::ArrowRight, 15.))
             .on_click(move |_, window, cx| actions(CardAction::QuizNext, window, cx)),
         );
@@ -328,7 +327,7 @@ pub(super) fn quiz_card(
             .as_ref()
             .map(|input| input.read(cx).value().trim().is_empty())
             .unwrap_or(true);
-        let can_submit = match &question {
+        let can_submit = match question {
             Some(QuizQuestion::Choice { .. }) => state.picked.is_some(),
             Some(QuizQuestion::Fill { .. }) => state.input.is_some() && !value_empty,
             None => false,
@@ -349,7 +348,7 @@ pub(super) fn quiz_card(
                     palette,
                 )
                 .child(icon(I::Lightbulb, 16.))
-                .child(ui_text!("messages.quiz.quiz_card.label_6"))
+                .child(ui_text!("messages.quiz.hint"))
                 .on_click(move |_, window, cx| actions(CardAction::QuizHint, window, cx)),
             );
         } else {
@@ -368,7 +367,7 @@ pub(super) fn quiz_card(
                 palette,
             )
             .disabled(!can_submit)
-            .child(ui_text!("messages.quiz.quiz_card.label_7"))
+            .child(ui_text!("messages.quiz.submit"))
             .on_click(move |_, window, cx| actions(CardAction::QuizSubmit, window, cx)),
         );
         card.child(row)
@@ -380,7 +379,10 @@ pub(super) fn quiz_card(
     })
     .on_key_down({
         let actions = actions.clone();
-        let question = question.clone();
+        let choice_count = match question {
+            Some(QuizQuestion::Choice { choices, .. }) => Some(choices.len()),
+            _ => None,
+        };
         let input = state.input.clone();
         move |event: &KeyDownEvent, window, cx| {
             if locked {
@@ -404,11 +406,11 @@ pub(super) fn quiz_card(
                 return;
             }
             let upper = key.to_ascii_uppercase();
-            if let Some(QuizQuestion::Choice { choices, .. }) = &question {
+            if let Some(choice_count) = choice_count {
                 let index = LETTERS
                     .find(upper.as_str())
                     .or_else(|| DIGITS.find(upper.as_str()));
-                if let Some(index) = index.filter(|index| *index < choices.len()) {
+                if let Some(index) = index.filter(|index| *index < choice_count) {
                     actions(CardAction::QuizPick(index), window, cx);
                     window.prevent_default();
                     cx.stop_propagation();
@@ -474,10 +476,4 @@ fn quiz_prompt(quiz: Option<&Quiz>, blank: &str, key: &str, palette: &ThemePalet
         .text_size(px(17.))
         .line_height(px(30.))
         .child(content)
-}
-
-pub fn quiz_history_text(reply: &Value) -> Option<String> {
-    serde_json::from_value::<Quiz>(reply.clone())
-        .ok()
-        .map(|quiz| quiz.history_text())
 }

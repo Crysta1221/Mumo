@@ -21,7 +21,7 @@ impl SettingsView {
         let task = self.runtime.spawn_blocking(move || {
             let path = rfd::FileDialog::new()
                 .add_filter(
-                    ui_text!("settings.appearance.import_theme_file.theme_file"),
+                    ui_text!("settings.appearance.theme_import.theme_file"),
                     &["json", "jsonc"],
                 )
                 .pick_file()?;
@@ -33,7 +33,7 @@ impl SettingsView {
                 .to_owned();
             let parsed = match fs::read_to_string(&path) {
                 Ok(text) => parse_theme(&text, Some(&file_name)),
-                Err(err) => Err(ui_fmt!("settings.appearance.import_theme_file.file_error",
+                Err(err) => Err(ui_fmt!("settings.appearance.theme_import.file_error",
                     err = err
                 )),
             };
@@ -63,7 +63,7 @@ impl SettingsView {
                     Ok(Some((_, Ok(imported)))) => {
                         this.open_theme_editor(
                             None,
-                            ui_text!("settings.appearance.flush_pending_theme_import.theme_import")
+                            ui_text!("settings.appearance.theme_import.action")
                                 .into(),
                             ui_text!("common.add"),
                             imported.theme,
@@ -76,7 +76,7 @@ impl SettingsView {
                             format!(
                                 "{}\n{}",
                                 ui_fmt!(
-                                    "settings.appearance.appearance_page.load_error",
+                                    "settings.appearance.customization.load_error",
                                     file_name = file_name
                                 ),
                                 err
@@ -86,7 +86,7 @@ impl SettingsView {
                     }
                     Ok(None) => cx.notify(),
                     Err(err) => this.error(
-                        ui_fmt!("settings.appearance.import_theme_file.file_error",
+                        ui_fmt!("settings.appearance.theme_import.file_error",
                             err = err
                         ),
                         cx,
@@ -107,7 +107,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let name_input = cx.new(|cx| {
-            let label = ui_text!("settings.appearance.open_theme_editor.theme");
+            let label = ui_text!("settings.appearance.theme_editor.theme");
             let mut field = InputState::new(window, cx)
                 .placeholder(label)
                 .default_value(theme.name.clone());
@@ -140,7 +140,7 @@ impl SettingsView {
         let clean_name = draft.name_input.read(cx).value().trim().to_owned();
         if clean_name.is_empty() {
             self.error(
-                ui_text!("settings.appearance.save_theme_editor.theme_input_required"),
+                ui_text!("settings.appearance.theme_validation.theme_input_required"),
                 cx,
             );
             return;
@@ -151,7 +151,7 @@ impl SettingsView {
         });
         if duplicate {
             self.error(
-                ui_text!("settings.appearance.save_theme_editor.name_theme"),
+                ui_text!("settings.appearance.theme_validation.name_theme"),
                 cx,
             );
             return;
@@ -210,7 +210,7 @@ impl SettingsView {
             st.editor = None;
         }
         self.status(
-            ui_text!("settings.appearance.save_theme_editor.theme_save_done"),
+            ui_text!("settings.appearance.theme_validation.theme_save_done"),
             cx,
         );
         cx.notify();
@@ -316,7 +316,7 @@ impl SettingsView {
                 .flex_col()
                 .gap(px(6.))
                 .child(field_label(
-                    ui_text!("settings.appearance.open_theme_editor.theme"),
+                    ui_text!("settings.appearance.theme_editor.theme"),
                     &p,
                 ))
                 .child(input_shell(&p, Input::new(&ed.name_input)))
@@ -370,12 +370,7 @@ impl SettingsView {
                 "theme-ed-back",
                 false,
                 &p,
-                cx.listener(|this, _, _, cx| {
-                    if let Some(s) = &mut this.appearance {
-                        s.editor = None;
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|this, _, window, cx| this.back(window, cx)),
             ))
             .child(
                 div()
@@ -406,7 +401,7 @@ impl SettingsView {
                     {
                         ui_text!("common.copied")
                     } else {
-                        ui_text!("settings.appearance.appearance_page.json_copy")
+                        ui_text!("settings.appearance.customization.json_copy")
                     },
                 )
                 .on_click(cx.listener({
@@ -422,12 +417,7 @@ impl SettingsView {
                     &p,
                 )
                 .child(ui_text!("common.cancel"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(s) = &mut this.appearance {
-                        s.editor = None;
-                        cx.notify();
-                    }
-                })),
+                .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
             )
             .child(
                 mumo_button(

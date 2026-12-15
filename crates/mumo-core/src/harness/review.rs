@@ -2,13 +2,12 @@ use crate::paths::AppPaths;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::byok::managed_local::Profile;
 use crate::byok::ollama_template::plamo_target_language;
 use crate::byok::{ProviderTarget, build_completion_client, prepare_target};
 
 use super::guardrails;
 use super::json::{parse_err, run_json_task, strip_think_blocks};
-use super::local_translation::LocalTranslationHints;
+use super::local_translation::{LocalTranslationHints, build_local_profile_prompt};
 use super::prompt::{
     build_glossary_block, detail_notes_instruction, resolve_style_line, xml_block,
 };
@@ -102,15 +101,6 @@ const MQM_CHECK_SCHEMA: &str = r#"{
   "points": ["string (2-3 concise {language} bullet items citing specific phrases)"]
 }"#;
 
-fn language_code(code: Option<&str>) -> Option<&str> {
-    code.filter(|code| {
-        !code.is_empty()
-            && code
-                .bytes()
-                .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
-    })
-}
-
 fn back_text(raw: &str) -> String {
     let text = strip_think_blocks(raw);
     const OPEN: &str = "<TARGET_TEXT>";
@@ -151,34 +141,23 @@ pub async fn byok_verify_back(
     let source = input.translation_text.trim();
     let plain_back = prepared.translation_only || prepared.is_local();
     let hints = LocalTranslationHints::default();
-    let model_prompt = match prepared.local_profile {
-        Some(Profile::Plamo) => {
-            let code = language_code(input.back_lang_code.as_deref())
-                .ok_or("翻訳先の言語コードを確認してください。")?;
-            let mut system = format!(
-                "[plamo-translate]\ntarget_lang={}",
-                code.to_ascii_lowercase()
-            );
-            if let Some(code) = language_code(input.translation_lang_code.as_deref()) {
-                system.push_str(&format!("\nsource_lang={}", code.to_ascii_lowercase()));
-            }
-            Some((system, source.to_owned()))
-        }
-        Some(Profile::Hunyuan) => {
-            Some((String::new(), hints.hunyuan_prompt(back_lang_eng, source)))
-        }
-        Some(Profile::Index) => Some((String::new(), hints.index_prompt(back_lang_eng, source))),
-        Some(Profile::TranslateGemma) => Some((
-            String::new(),
-            format!(
-                "Translate the following text into {back_lang_eng}. Reply with ONLY the translation.\n\nText:\n{source}"
-            ),
-        )),
-        _ if prepared.uses_plamo_ollama_template() => Some((
+    let model_prompt = if let Some(prompt) = build_local_profile_prompt(
+        prepared.local_profile,
+        source,
+        back_lang_eng,
+        input.back_lang_code.as_deref(),
+        input.translation_lang_code.as_deref(),
+        None,
+        &hints,
+    )? {
+        Some((prompt.system, prompt.user))
+    } else if prepared.uses_plamo_ollama_template() {
+        Some((
             plamo_target_language(None, back_lang_eng)?.to_owned(),
             source.to_owned(),
-        )),
-        _ => None,
+        ))
+    } else {
+        None
     };
     let back_res = if let Some((system, user)) = model_prompt {
         // Translation templates interpret the system field as model options or a language name.

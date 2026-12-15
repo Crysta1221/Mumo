@@ -1,16 +1,9 @@
 //! Anthropic Messages API: Anthropic and Anthropic-compatible gateways.
 
-use reqwest::Client;
-use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
-use crate::byok::completion::PreparedTarget;
-use crate::byok::http::{send_get_json, send_post_json};
-use crate::byok::stream::{StreamAttempt, StreamFormat};
-use crate::byok::types::{CompleteResult, ProviderKind};
-
-use super::RawModelItem;
-use super::openai::parse_openai_models;
+use super::{Prompt, RawModelItem, openai::parse_openai_models};
+use crate::byok::{PreparedTarget, http::ProviderClient, stream::StreamItem, types::ProviderKind};
 
 /// Anthropic's latest API version. It removes `temperature`, `top_p` and `top_k`: a request that sends one is a 400.
 pub(super) const ANTHROPIC_VERSION: &str = "2026-10-21";
@@ -18,48 +11,50 @@ pub(super) const ANTHROPIC_VERSION: &str = "2026-10-21";
 /// takes `temperature`.
 pub(super) const ANTHROPIC_COMPAT_VERSION: &str = "2023-06-01";
 
-pub(super) async fn complete(
+pub(super) fn urls(kind: ProviderKind, base: &str, path: &str) -> (String, Option<String>) {
+    let base = base.trim_end_matches('/');
+    if base.ends_with("/v1") {
+        return (format!("{base}/{path}"), None);
+    }
+    let fallback = (kind == ProviderKind::AnthropicCompat).then(|| format!("{base}/{path}"));
+    (format!("{base}/v1/{path}"), fallback)
+}
+
+pub(super) fn body(
     target: &PreparedTarget,
-    client: &Client,
-    system_prompt: &str,
-    user_prompt: &str,
+    prompt: &Prompt<'_>,
     temperature: Option<f32>,
-) -> Result<CompleteResult, String> {
+    stream: bool,
+) -> Value {
     let mut body = json!({
         "model": target.model,
         "max_tokens": 4096,
-        "messages": [{ "role": "user", "content": user_prompt }],
+        "messages": [{ "role": "user" }],
     });
-    if !system_prompt.trim().is_empty() {
-        body["system"] = json!(system_prompt);
+    body["messages"][0]["content"] = if let Some(file) = prompt.attachment {
+        json!([
+            {"type": "text", "text": prompt.user},
+            {"type": if file.is_pdf() { "document" } else { "image" }, "source": {
+                "type": "base64", "media_type": file.mime_type, "data": file.data
+            }}
+        ])
+    } else {
+        prompt.user.into()
+    };
+    if stream {
+        body["stream"] = true.into();
+    }
+    if !prompt.system.trim().is_empty() {
+        body["system"] = prompt.system.into();
     }
     if let Some(temp) = temperature {
         body["temperature"] = json!(temp);
     }
+    body
+}
 
-    let primary_url =
-        if target.kind == ProviderKind::AnthropicCompat && !target.base_url.ends_with("/v1") {
-            format!("{}/v1/messages", target.base_url)
-        } else {
-            format!("{}/messages", target.base_url)
-        };
-    let val =
-        match send_post_json(client, &primary_url, &target.headers, &target.query, &body).await {
-            Ok(v) => v,
-            Err((Some(status), _))
-                if target.kind == ProviderKind::AnthropicCompat
-                    && status == reqwest::StatusCode::NOT_FOUND
-                    && !target.base_url.ends_with("/v1") =>
-            {
-                let fallback = format!("{}/messages", target.base_url);
-                send_post_json(client, &fallback, &target.headers, &target.query, &body)
-                    .await
-                    .map_err(|(_, msg)| msg)?
-            }
-            Err((_, msg)) => return Err(msg),
-        };
-    let text = val
-        .get("content")
+pub(super) fn text(val: &Value) -> Result<String, String> {
+    val.get("content")
         .and_then(Value::as_array)
         .map(|parts| {
             parts
@@ -70,95 +65,39 @@ pub(super) async fn complete(
                 .join("")
         })
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Anthropic の応答テキストが見つかりませんでした。".to_string())?;
-    let model = val
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or(&target.model)
-        .to_string();
-    Ok(CompleteResult { text, model })
+        .ok_or_else(|| "Anthropic の応答テキストが見つかりませんでした。".to_string())
 }
 
-pub(super) fn stream_attempts(
-    target: &PreparedTarget,
-    system_prompt: &str,
-    user_prompt: &str,
-    temperature: Option<f32>,
-) -> Vec<StreamAttempt> {
-    let mut body = json!({
-        "model": target.model,
-        "max_tokens": 4096,
-        "stream": true,
-        "messages": [{ "role": "user", "content": user_prompt }],
-    });
-    if !system_prompt.trim().is_empty() {
-        body["system"] = json!(system_prompt);
+pub(super) fn stream_item(val: &Value) -> StreamItem {
+    match val.get("type").and_then(Value::as_str) {
+        Some("message_stop") => StreamItem::Done,
+        Some("content_block_delta")
+            if val.pointer("/delta/type").and_then(Value::as_str) == Some("text_delta") =>
+        {
+            StreamItem::text(
+                val.pointer("/delta/text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        }
+        _ => StreamItem::Skip,
     }
-    if let Some(temp) = temperature {
-        body["temperature"] = json!(temp);
-    }
-    let compat_without_v1 =
-        target.kind == ProviderKind::AnthropicCompat && !target.base_url.ends_with("/v1");
-    let primary = if compat_without_v1 {
-        format!("{}/v1/messages", target.base_url)
-    } else {
-        format!("{}/messages", target.base_url)
-    };
-    let mut attempts = vec![StreamAttempt {
-        url: primary,
-        format: StreamFormat::Anthropic,
-        body: body.clone(),
-        extra_query: Vec::new(),
-    }];
-    if compat_without_v1 {
-        attempts.push(StreamAttempt {
-            url: format!("{}/messages", target.base_url),
-            format: StreamFormat::Anthropic,
-            body,
-            extra_query: Vec::new(),
-        });
-    }
-    attempts
 }
 
 pub(super) async fn list_models(
     kind: ProviderKind,
-    client: &Client,
+    client: ProviderClient<'_>,
     base_url: &str,
-    headers: &HeaderMap,
-    query: &[(String, String)],
 ) -> Result<Vec<RawModelItem>, String> {
-    Ok(match kind {
-        ProviderKind::AnthropicCompat => {
-            // Anthropic-compatible gateways typically take a root URL without `/v1` and expose `/v1/models`,
-            // while some proxies expect `/v1` in the base URL. Try `/v1/models` first when `/v1` is omitted.
-            let url = if base_url.ends_with("/v1") {
-                format!("{base_url}/models?limit=100")
-            } else {
-                format!("{base_url}/v1/models?limit=100")
-            };
-            let val = match send_get_json(client, &url, headers, query).await {
-                Ok(v) => v,
-                Err((Some(status), _))
-                    if status == reqwest::StatusCode::NOT_FOUND && !base_url.ends_with("/v1") =>
-                {
-                    let fallback_url = format!("{base_url}/models?limit=100");
-                    send_get_json(client, &fallback_url, headers, query)
-                        .await
-                        .map_err(|(_, msg)| msg)?
-                }
-                Err((_, msg)) => return Err(msg),
-            };
-            parse_anthropic_models(&val).or_else(|_| parse_openai_models(&val))?
-        }
-        _ => {
-            let url = format!("{base_url}/models?limit=100");
-            let val = send_get_json(client, &url, headers, query)
-                .await
-                .map_err(|(_, msg)| msg)?;
-            parse_anthropic_models(&val)?
-        }
-    })
+    let (url, fallback) = urls(kind, base_url, "models?limit=100");
+    let value = client.models_json(&url, fallback.as_deref()).await?;
+    let models = parse_anthropic_models(&value);
+    if kind == ProviderKind::AnthropicCompat {
+        models.or_else(|_| parse_openai_models(&value))
+    } else {
+        models
+    }
 }
 
 pub(in crate::byok) fn parse_anthropic_models(val: &Value) -> Result<Vec<RawModelItem>, String> {

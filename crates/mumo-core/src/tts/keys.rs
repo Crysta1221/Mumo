@@ -20,6 +20,12 @@ pub fn tts_has_key(connection_id: String) -> Result<bool, String> {
     Ok(read_key(&connection_id)?.is_some())
 }
 
+/// Restore the masked field only when the user opens the key editor.
+/// Background status checks should use `tts_has_key`.
+pub fn tts_read_key(connection_id: String) -> Result<Option<String>, String> {
+    read_key(&connection_id)
+}
+
 pub fn tts_store_key(connection_id: String, key: Option<String>) -> Result<(), String> {
     let entry = key_entry(&connection_id)?;
     let key = key

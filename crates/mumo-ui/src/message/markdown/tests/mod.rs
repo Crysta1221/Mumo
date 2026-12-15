@@ -15,6 +15,8 @@ fn example_playback_is_independent_for_each_language_card_and_message() {
     let cards = Examples {
         message: None,
         next: std::cell::Cell::new(0),
+        next_inline: std::cell::Cell::new(0),
+        scope: "test".into(),
     };
     let slot = example_slot("a", cards.next_card(), 0);
     assert_ne!(slot, example_slot("a", 0, 1));

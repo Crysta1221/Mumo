@@ -1,7 +1,7 @@
 use super::about;
 use crate::components::SelectOption;
 use crate::settings::{
-    SettingsChange, SettingsSection, SettingsView, flag,
+    SettingsChange, SettingsSection, SettingsView, empty_headline_animation_enabled, flag,
     items::{SettingChoice, SettingControl, SettingItem},
     parts,
 };
@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, Context, IntoElement, ParentElement};
 use mumo_core::storage::SettingsFile;
 use serde_json::json;
 
-pub(in crate::settings) static GENERAL_ITEMS: [SettingItem; 5] = [
+pub(in crate::settings) static GENERAL_ITEMS: [SettingItem; 6] = [
     SettingItem {
         id: "uiLocale",
         section: SettingsSection::General,
@@ -27,6 +27,21 @@ pub(in crate::settings) static GENERAL_ITEMS: [SettingItem; 5] = [
             write: |settings, value| {
                 settings.extra.insert("uiLocale".into(), json!(value));
                 crate::i18n::set_locale(value);
+            },
+        },
+    },
+    SettingItem {
+        id: "emptyHeadlineAnimation",
+        section: SettingsSection::General,
+        label: || ui_text!("settings.general.empty_headline_animation.label"),
+        description: || ui_text!("settings.general.empty_headline_animation.description"),
+        change: SettingsChange::General,
+        control: SettingControl::Toggle {
+            read: empty_headline_animation_enabled,
+            write: |settings, value| {
+                settings
+                    .extra
+                    .insert("emptyHeadlineAnimation".into(), json!(value));
             },
         },
     },
@@ -66,10 +81,8 @@ pub(in crate::settings) static GENERAL_ITEMS: [SettingItem; 5] = [
         description: || ui_text!("settings.general.auto_copy.description"),
         change: SettingsChange::General,
         control: SettingControl::Toggle {
-            read: |settings| flag(settings, "autoCopy"),
-            write: |settings, value| {
-                settings.extra.insert("autoCopy".into(), json!(value));
-            },
+            read: SettingsFile::auto_copy,
+            write: SettingsFile::set_auto_copy,
         },
     },
     SettingItem {

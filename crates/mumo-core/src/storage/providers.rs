@@ -1,43 +1,17 @@
+mod file;
+mod model;
+
 use crate::paths::AppPaths;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
-    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
+pub use file::{ModelFlag, ProviderConnectionStatus, ProviderFile};
+pub use model::{ProviderModalities, ProviderModel};
+
 use super::{atomic, invalid_data};
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderFile {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub base_url: String,
-    pub enabled: bool,
-    pub models: Vec<Value>,
-    // The legacy provider format writes `apiKey: null`; credentials stay in the keyring.
-    #[serde(default, skip_deserializing)]
-    api_key: Option<()>,
-    #[serde(flatten)]
-    pub extra: BTreeMap<String, Value>,
-}
-
-impl ProviderFile {
-    pub fn new(id: String, name: String, kind: String, base_url: String) -> Self {
-        Self {
-            id,
-            name,
-            kind,
-            base_url,
-            enabled: true,
-            ..Self::default()
-        }
-    }
-}
 
 // ProviderStore handles for the same data directory can be opened independently.
 static PROVIDER_WRITES: Mutex<()> = Mutex::new(());
@@ -172,7 +146,7 @@ impl ProviderStore {
     pub fn replace_models_if_unchanged(
         &self,
         previous: &ProviderFile,
-        models: Vec<Value>,
+        models: Vec<ProviderModel>,
     ) -> io::Result<bool> {
         let _guard = PROVIDER_WRITES
             .lock()
@@ -215,7 +189,9 @@ impl ProviderStore {
         let file = self.load_locked(id)?;
         fs::remove_file(self.path(id)?)?;
         if let Err(error) = cleanup() {
-            self.save_locked(&file)?;
+            if let Err(restore) = self.save_locked(&file) {
+                return Err(io::Error::other(format!("{error} (rollback: {restore})")));
+            }
             return Err(error);
         }
         Ok(())

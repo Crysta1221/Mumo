@@ -12,7 +12,10 @@ use mumo_core::{
         types::{LearnKind, ModeId, QuoteInput},
     },
     language::find_language,
-    storage::{ChatMessage, Mode, SessionFile, session_pdfs::PdfLocation},
+    storage::{
+        ChatMessage, Mode, Reply, SessionFile, SessionIndex, config::ModeOption,
+        session_pdfs::PdfLocation,
+    },
     style::AUTO_STYLE,
 };
 use serde_json::{Value, json};
@@ -35,7 +38,7 @@ struct CompletedTurn {
     messages: [ChatMessage; 2],
     updated_at: i64,
     switch_mode: Option<Mode>,
-    save_error: Option<String>,
+    saved: Result<SessionIndex, String>,
     retrying: bool,
 }
 
@@ -95,13 +98,15 @@ impl Workspace {
         // A staged image can outlive the model or mode it was attached under.
         if drill.is_none()
             && let Some(file) = &self.attachment
-            && let attachment::AttachmentDispatch::Blocked(reason) =
+            && let attachment::AttachmentDispatch::Blocked(reason) = {
+                let setup = self.setup_state(turn_mode);
                 attachment::decide_attachment_dispatch(
                     turn_mode,
                     file.is_pdf(),
-                    &self.setup_state(turn_mode),
-                    self.composer.read(cx).attachment_support(),
+                    &setup,
+                    self.attachment_support_for(turn_mode, &setup),
                 )
+            }
         {
             self.handle_blocked_attachment(reason, window, cx);
             return;
@@ -143,8 +148,7 @@ impl Workspace {
                         .to_owned(),
                 );
             }
-            let current_style =
-                turn_config::string(self.settings.extra.get("translate"), "style", AUTO_STYLE);
+            let current_style = self.settings.mode_settings(Mode::Translate).style();
             if current_style != AUTO_STYLE && q.style.as_deref() != Some(current_style) {
                 input.change_style_name = Some(current_style.to_owned());
                 input.change_style_instruction = turn_config::style_instruction(
@@ -198,11 +202,10 @@ impl Workspace {
                 Some(LearnKind::Drill) => preferences::DRILL,
                 Some(LearnKind::Explain) => preferences::EXPLAIN,
                 Some(LearnKind::Correction) => preferences::CORRECTION,
-                None => turn_config::string(
-                    self.settings.extra.get("learn"),
-                    "kind",
-                    preferences::CORRECTION,
-                ),
+                None => self
+                    .settings
+                    .mode_settings(Mode::Learn)
+                    .option(ModeOption::LearnKind),
             };
             user_extra.insert("learnKind".into(), json!(kind_str));
         }
@@ -258,7 +261,7 @@ impl Workspace {
         if let ChatMessage::Assistant {
             reply: Some(reply), ..
         } = &session.messages[answer_index]
-            && reply["code"] == "pdf_open_failed"
+            && reply.error_body().and_then(|error| error.code()) == Some("pdf_open_failed")
         {
             self.switch_mode(Mode::Translate, window, cx);
             self.pick_attachment(attachment::Picker::Pdf, window, cx);
@@ -278,10 +281,7 @@ impl Workspace {
             return;
         };
         let Some(model) = self.active_model(*mode) else {
-            self.show_chat_error(
-                ui_text!("workspace.turn.retry_message.retry_model_select_required"),
-                cx,
-            );
+            self.show_chat_error(ui_text!("workspace.turn.retry_model_required"), cx);
             return;
         };
         let history = &session.messages[..user_index];
@@ -429,12 +429,7 @@ impl Workspace {
                 ),
                 Err(error) => {
                     let (code, message) = classify_turn_error(&error);
-                    (
-                        original_mode,
-                        json!({ "type": "error", "code": code, "message": message }),
-                        false,
-                        reference,
-                    )
+                    (original_mode, Reply::error(code, message), false, reference)
                 }
             };
             let mut pending_user = Arc::unwrap_or_clone(pending_user);
@@ -463,17 +458,13 @@ impl Workspace {
                         updated_at,
                     )
                 };
-                let save_error = saved.err().map(|error| {
-                    ui_fmt!(
-                        "workspace.turn.start_turn.history_save_error",
-                        error = error
-                    )
-                });
+                let saved = saved
+                    .map_err(|error| ui_fmt!("workspace.turn.history_save_failed", error = error));
                 CompletedTurn {
                     messages,
                     updated_at,
                     switch_mode: switch.then_some(reply_mode),
-                    save_error,
+                    saved,
                     retrying,
                 }
             })
@@ -552,9 +543,9 @@ impl Workspace {
             return;
         };
         let streamed = job.stream.read(cx).has_text();
-        match result {
+        let saved = match result {
             Ok(turn) => {
-                if turn.save_error.is_none() {
+                if turn.saved.is_ok() {
                     self.refresh_pending_session(&session_id, window, cx);
                 }
                 if self
@@ -564,25 +555,26 @@ impl Workspace {
                     && let ChatMessage::Assistant {
                         reply: Some(reply), ..
                     } = &turn.messages[1]
-                    && reply["type"] == "error"
-                    && reply["code"] == "oauth_reauth_required"
+                    && reply.error_body().and_then(|error| error.code())
+                        == Some("oauth_reauth_required")
                 {
                     self.reload_models(window, cx);
                 }
                 if let Some(file) = self.session.as_mut().filter(|file| file.id == session_id) {
-                    self.session_needs_creation &= turn.save_error.is_some();
+                    self.session_needs_creation &= turn.saved.is_err();
                     if near_bottom(&self.chat_scroll) {
                         self.chat_scroll.scroll_to_bottom();
                     }
                     if let Some(mode) = turn.switch_mode {
                         self.mode = mode;
                     }
-                    if self.settings.extra.get("autoCopy").and_then(Value::as_bool) == Some(true)
+                    if self.settings.auto_copy()
                         && let ChatMessage::Assistant {
                             reply: Some(reply), ..
                         } = &turn.messages[1]
-                        && reply["type"] == "translation"
-                        && let Some(text) = reply["text"].as_str()
+                        && let Some(text) = reply
+                            .translation()
+                            .and_then(|translation| translation.text())
                     {
                         cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                     }
@@ -592,18 +584,23 @@ impl Workspace {
                     }
                     if turn.retrying {
                         let [_, reply] = turn.messages;
+                        self.quiz_ui.remove(reply.id());
                         file.replace_assistant(reply, turn.updated_at);
                     } else {
                         file.append_turn(turn.messages, turn.updated_at);
                     }
                 }
-                if let Some(err) = turn.save_error {
-                    self.record_chat_error(Some(session_id), err);
-                }
+                turn.saved
             }
-            Err(error) => self.record_chat_error(Some(session_id), error),
+            Err(error) => Err(error),
+        };
+        match saved {
+            Ok(index) => self.apply_saved_history(index, window, cx),
+            Err(error) => {
+                self.record_chat_error(Some(session_id), error);
+                self.reload_history(window, cx);
+            }
         }
-        self.reload_history(window, cx);
         self.refresh_composer(window, cx);
     }
 }

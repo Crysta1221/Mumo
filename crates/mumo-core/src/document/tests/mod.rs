@@ -1,5 +1,11 @@
 use super::*;
+use crate::{
+    harness::types::RunTurnInput,
+    paths::AppPaths,
+    test_http::{Response, serve},
+};
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 fn fixture(rotated: bool) -> Vec<u8> {
@@ -51,6 +57,103 @@ fn fixture(rotated: bool) -> Vec<u8> {
     let mut out = Vec::new();
     doc.save_to(&mut out).unwrap();
     out
+}
+
+fn document_input(base: &str) -> RunTurnInput {
+    let config = json!({
+        "provider": {"providerId": "test", "kind": "openai_compat", "authMode": "none",
+            "baseUrl": format!("{base}/v1"), "model": "pdf-test"},
+        "sourceLang": "英語", "sourceLangEng": "English", "targetLang": "日本語",
+        "targetLangEng": "Japanese", "targetLangCode": "ja", "styleName": "お任せ",
+        "showNotes": true
+    });
+    serde_json::from_value(json!({
+        "currentMode": "talk", "autoMode": true, "approach": "自然", "detail": "標準",
+        "glossaryEnabled": true, "glossaryEntries": [{"source": "Project", "target": "計画"}],
+        "text": "Unrelated draft", "quote": {"intent": "adjust", "text": "Unrelated quote"},
+        "modeTargets": {"translate": config, "talk": config, "learn": config},
+        "knownLanguages": []
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn pdf_translation_shares_context_safely_and_retries_only_the_unchanged_chunk() {
+    let stream = |text| {
+        let delta = json!({"choices": [{"delta": {"content": text}}]});
+        Response {
+            status: "200 OK",
+            content_type: "text/event-stream",
+            extra_headers: String::new(),
+            body: format!("data: {delta}\n\ndata: [DONE]\n\n").into_bytes(),
+        }
+    };
+    let (base, server) = serve(vec![stream("Project"), stream("計画"), stream("概要")]).await;
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(root.path(), root.path());
+    let mut pdf = PdfDocument::open(fixture(false)).unwrap();
+    pdf.pages[0].blocks[0].source = "Project".into();
+    let duplicate = pdf.pages[0].blocks[0].clone();
+    pdf.pages[0].blocks.push(duplicate);
+    pdf.pages[1].blocks[0].source = "Summary".into();
+    let mut progress = Vec::new();
+    let reply = translate(
+        &pdf,
+        &paths,
+        document_input(&base),
+        &CancellationToken::new(),
+        |completed, total| progress.push((completed, total)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(progress, [(0, 2), (1, 2), (2, 2)]);
+    assert_eq!(reply.pages[0].blocks[0].translation, "計画");
+    assert_eq!(reply.pages[0].blocks[1].translation, "計画");
+    assert_eq!(reply.pages[1].blocks[0].translation, "概要");
+    let requests = server.await.unwrap();
+    let prompts: Vec<Value> = requests
+        .iter()
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    for (i, prompt) in prompts.iter().enumerate() {
+        let system = prompt["messages"][0]["content"].as_str().unwrap();
+        let user = prompt["messages"][1]["content"].as_str().unwrap();
+        assert_eq!(system.contains("short headings"), i == 1);
+        assert!(user.contains("<GLOSSARY>"));
+        assert!(user.contains("計画"));
+        assert_eq!(user.contains("Summary"), i == 2);
+        assert_eq!(user.contains("<DOCUMENT_CONTEXT>"), i == 2);
+        assert!(!user.contains("Unrelated"));
+    }
+}
+
+#[tokio::test]
+async fn alternative_pdf_translation_removes_reasoning_and_rejects_prompt_echoes() {
+    let answer = |text| {
+        Response::json(
+            "200 OK",
+            json!({
+                "choices": [{"message": {"role": "assistant", "content": text}}]
+            }),
+        )
+    };
+    let (base, server) = serve(vec![
+        answer("<think>private notes</think>別の訳"),
+        answer("Produce a distinct, concise alternative translation of Source into Target."),
+    ])
+    .await;
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(root.path(), root.path());
+    let pdf = PdfDocument::open(fixture(false)).unwrap();
+    let alternative = || translate_passage(&paths, document_input(&base), pdf.pages(), 0, 0, true);
+    assert_eq!(alternative().await.unwrap(), "別の訳");
+    assert!(
+        alternative()
+            .await
+            .unwrap_err()
+            .starts_with("HARNESS_RESPONSE_BLOCKED:")
+    );
+    assert_eq!(server.await.unwrap().len(), 2);
 }
 
 #[test]
@@ -210,6 +313,35 @@ fn translated_preview_matches_the_exported_page_at_different_sizes() {
         let expected_original = pdf.render_page(1, width).unwrap();
         assert_eq!(fast_original.pixels, expected_original.pixels);
     }
+}
+
+#[test]
+fn both_preview_paths_use_the_requested_page_when_isolation_is_unavailable() {
+    let mut source = Document::load_mem(&fixture(false)).unwrap();
+    let root = source.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    source
+        .get_dictionary_mut(root)
+        .unwrap()
+        .set("AcroForm", dictionary! {"Fields" => Vec::<Object>::new()});
+    let mut bytes = Vec::new();
+    source.save_to(&mut bytes).unwrap();
+    let pdf = PdfDocument::open(bytes.clone()).unwrap();
+    let mut reply = DocumentReply::new("en".into(), pdf.pages().to_vec());
+    reply.pages[1].blocks[0].translation = "Revised".into();
+    let cancel = CancellationToken::new();
+    let preview = pdf
+        .prepare_translated_page(1, &reply.pages[1], &reply.target, &cancel)
+        .unwrap()
+        .render(300)
+        .unwrap();
+    let fast =
+        PdfDocument::render_page_preview(bytes, 1, 300, &reply.pages[1], &reply.target, &cancel)
+            .unwrap();
+    let exported = parse(Arc::new(pdf.export(&reply, &cancel, |_, _| {}).unwrap())).unwrap();
+    let expected = render(&exported, 1, 300).unwrap();
+    assert_ne!(pdf.render_page(1, 300).unwrap().pixels, expected.pixels);
+    assert_eq!(preview.pixels, expected.pixels);
+    assert_eq!(fast.pixels, expected.pixels);
 }
 
 fn layout_fixture(operations: &[u8]) -> Vec<u8> {

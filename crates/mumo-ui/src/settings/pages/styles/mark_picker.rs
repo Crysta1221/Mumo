@@ -57,16 +57,16 @@ const REVEAL_MARGIN: f32 = 180.;
 // Emojibase's group order is fixed; "component" (skin tones, hair) is left out because its
 // entries are parts, not marks.
 const EMOJI_GROUPS: [Option<usize>; 10] = [
-    Some(ui_key!("settings.styles.labels.label")),
-    Some(ui_key!("settings.styles.labels.label_2")),
+    Some(ui_key!("settings.styles.emoji_category.smileys_and_emotion")),
+    Some(ui_key!("settings.styles.emoji_category.people_and_body")),
     None,
-    Some(ui_key!("settings.styles.labels.label_3")),
-    Some(ui_key!("settings.styles.labels.label_4")),
-    Some(ui_key!("settings.styles.labels.label_5")),
-    Some(ui_key!("settings.styles.labels.label_6")),
-    Some(ui_key!("settings.styles.labels.label_7")),
-    Some(ui_key!("settings.styles.labels.label_8")),
-    Some(ui_key!("settings.styles.labels.label_9")),
+    Some(ui_key!("settings.styles.emoji_category.animals_and_nature")),
+    Some(ui_key!("settings.styles.emoji_category.food_and_drink")),
+    Some(ui_key!("settings.styles.emoji_category.travel_and_places")),
+    Some(ui_key!("settings.styles.emoji_category.activities")),
+    Some(ui_key!("settings.styles.emoji_category.objects")),
+    Some(ui_key!("settings.styles.emoji_category.symbols")),
+    Some(ui_key!("settings.styles.emoji_category.flags")),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -284,6 +284,71 @@ struct Grid {
     more: bool,
 }
 
+struct CachedSearch {
+    tab: Tab,
+    query: String,
+    found: Found,
+    total: usize,
+}
+
+fn grid_from(tab: Tab, limit: usize, found: &Found, query: &str) -> Grid {
+    let (cut, more) = cut(found, limit);
+    let mut keys: Vec<Key> = Vec::new();
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut y = 0.;
+    // A typed or pasted emoji that is not in the grid gets its own row; the icon tab has none.
+    let free = if tab == Tab::Emoji {
+        single_emoji(query).filter(|free| {
+            !found
+                .iter()
+                .any(|(_, cells)| cells.iter().any(|cell| &cell.mark == free))
+        })
+    } else {
+        None
+    };
+    if let Some(free) = free {
+        keys.push(Key {
+            mark: free.to_owned(),
+            label: ui_text!("settings.styles.icon_picker.use_emoji").to_owned(),
+            icon: None,
+        });
+        blocks.push(Block::Free {
+            index: keys.len() - 1,
+            y,
+        });
+        y += ROW_PITCH;
+    }
+    for (section, cells) in &cut {
+        if let Some(label) = section.label {
+            blocks.push(Block::Label {
+                text: crate::i18n::lookup(label),
+            });
+            y += LABEL_PITCH;
+        }
+        for chunk in cells.chunks(COLUMNS) {
+            let indices: Vec<usize> = chunk
+                .iter()
+                .map(|cell| {
+                    keys.push(Key {
+                        mark: cell.mark.clone(),
+                        label: cell.label.clone(),
+                        icon: cell.icon,
+                    });
+                    keys.len() - 1
+                })
+                .collect();
+            blocks.push(Block::Cells { indices, y });
+            y += ROW_PITCH;
+        }
+    }
+    Grid {
+        keys,
+        blocks,
+        height: y,
+        more,
+    }
+}
+
 pub(in crate::settings) struct MarkPicker {
     settings: WeakEntity<SettingsView>,
     value: String,
@@ -292,6 +357,7 @@ pub(in crate::settings) struct MarkPicker {
     /// The flat index in `Grid::keys` the keyboard is on, told apart from the pointer.
     selected: Option<usize>,
     limit: usize,
+    cache: Option<CachedSearch>,
     palette: Option<ThemePalette>,
     scroll: ScrollHandle,
     popover: Option<WeakEntity<PopoverState>>,
@@ -323,6 +389,7 @@ impl MarkPicker {
             tab: Tab::Emoji,
             selected: None,
             limit: CHUNK,
+            cache: None,
             palette: None,
             scroll: ScrollHandle::new(),
             popover: None,
@@ -376,101 +443,59 @@ impl MarkPicker {
         cx.notify();
     }
 
-    fn found(&self, cx: &App) -> Found {
+    fn ensure_cache(&mut self, cx: &App) -> &CachedSearch {
         let query = self.search.read(cx).value().trim().to_lowercase();
-        let source: &'static [MarkSection] = match self.tab {
-            Tab::Emoji => &EMOJI,
-            Tab::Icon => &ICONS,
+        let tab = self.tab;
+        let needs_rebuild = match &self.cache {
+            Some(cached) => cached.tab != tab || cached.query != query,
+            None => true,
         };
-        source
-            .iter()
-            .filter_map(|section| {
-                let cells: Vec<&'static MarkCell> = section
-                    .cells
-                    .iter()
-                    .filter(|cell| matches_query(cell, &query))
-                    .collect();
-                (!cells.is_empty()).then_some((section, cells))
-            })
-            .collect()
+        if needs_rebuild {
+            let source: &'static [MarkSection] = match tab {
+                Tab::Emoji => &EMOJI,
+                Tab::Icon => &ICONS,
+            };
+            let found: Found = source
+                .iter()
+                .filter_map(|section| {
+                    let cells: Vec<&'static MarkCell> = section
+                        .cells
+                        .iter()
+                        .filter(|cell| matches_query(cell, &query))
+                        .collect();
+                    (!cells.is_empty()).then_some((section, cells))
+                })
+                .collect();
+            let total = section_total(&found);
+            self.cache = Some(CachedSearch {
+                tab,
+                query,
+                found,
+                total,
+            });
+        }
+        self.cache.as_ref().expect("search cache populated")
     }
 
     /// Reveals the next chunk when the scroll end is near, so a long drag or a scrollbar pull
-    /// never stalls.
-    fn reveal(&mut self, total: usize, cx: &mut Context<Self>) {
+    /// never stalls. Returns true when `limit` grew.
+    fn reveal(&mut self, total: usize) -> bool {
         if total <= self.limit {
-            return;
+            return false;
         }
         let max = self.scroll.max_offset().y;
         if max <= px(0.) || -self.scroll.offset().y < max - px(REVEAL_MARGIN) {
-            return;
+            return false;
         }
         self.limit += CHUNK;
-        cx.notify();
+        true
     }
 
-    fn grid_from(&self, found: &Found, query: &str) -> Grid {
-        let (cut, more) = cut(found, self.limit);
-        let mut keys: Vec<Key> = Vec::new();
-        let mut blocks: Vec<Block> = Vec::new();
-        let mut y = 0.;
-        // A typed or pasted emoji that is not in the grid gets its own row; the icon tab has none.
-        let free = if self.tab == Tab::Emoji {
-            single_emoji(query).filter(|free| {
-                !found
-                    .iter()
-                    .any(|(_, cells)| cells.iter().any(|cell| &cell.mark == free))
-            })
-        } else {
-            None
-        };
-        if let Some(free) = free {
-            keys.push(Key {
-                mark: free.to_owned(),
-                label: ui_text!("settings.styles.grid_from.label").to_owned(),
-                icon: None,
-            });
-            blocks.push(Block::Free {
-                index: keys.len() - 1,
-                y,
-            });
-            y += ROW_PITCH;
-        }
-        for (section, cells) in &cut {
-            if let Some(label) = section.label {
-                blocks.push(Block::Label {
-                    text: crate::i18n::lookup(label),
-                });
-                y += LABEL_PITCH;
-            }
-            for chunk in cells.chunks(COLUMNS) {
-                let indices: Vec<usize> = chunk
-                    .iter()
-                    .map(|cell| {
-                        keys.push(Key {
-                            mark: cell.mark.clone(),
-                            label: cell.label.clone(),
-                            icon: cell.icon,
-                        });
-                        keys.len() - 1
-                    })
-                    .collect();
-                blocks.push(Block::Cells { indices, y });
-                y += ROW_PITCH;
-            }
-        }
-        Grid {
-            keys,
-            blocks,
-            height: y,
-            more,
-        }
-    }
-
-    fn grid(&self, cx: &App) -> Grid {
-        let found = self.found(cx);
+    fn grid(&mut self, cx: &App) -> Grid {
         let query = self.search.read(cx).value().trim().to_owned();
-        self.grid_from(&found, &query)
+        self.ensure_cache(cx);
+        let cached = self.cache.as_ref().expect("search cache populated");
+        grid_from(self.tab, self.limit, &cached.found, &query)
     }
 
     /// Where a key takes the keyboard's cell in the rows as drawn; up and down keep the column
@@ -589,11 +614,14 @@ impl Render for MarkPicker {
         let Some(p) = self.palette else {
             return div().into_any_element();
         };
-        // A scrollbar drag re-renders without a wheel event, so the reveal check also runs here.
-        let found = self.found(cx);
-        self.reveal(section_total(&found), cx);
         let query = self.search.read(cx).value().trim().to_owned();
-        let grid = self.grid_from(&found, &query);
+        let total = self.ensure_cache(cx).total;
+        // A scrollbar drag re-renders without a wheel event, so the reveal check also runs here.
+        self.reveal(total);
+        let grid = {
+            let cached = self.cache.as_ref().expect("search cache populated");
+            grid_from(self.tab, self.limit, &cached.found, &query)
+        };
         let selected = self.selected;
         let scroll = self.scroll.clone();
         let tabs = div().flex().gap(px(4.)).children(
@@ -601,12 +629,12 @@ impl Render for MarkPicker {
                 (
                     Tab::Emoji,
                     "mark-tab-emoji",
-                    ui_text!("settings.styles.render.label"),
+                    ui_text!("settings.styles.icon_picker.emoji_tab"),
                 ),
                 (
                     Tab::Icon,
                     "mark-tab-icon",
-                    ui_text!("settings.styles.render.label_2"),
+                    ui_text!("settings.styles.icon_picker.icon_tab"),
                 ),
             ]
             .into_iter()
@@ -634,8 +662,10 @@ impl Render for MarkPicker {
             .overflow_y_scroll()
             .smooth_scroll(&scroll)
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
-                let found = this.found(cx);
-                this.reveal(section_total(&found), cx);
+                let total = this.ensure_cache(cx).total;
+                if this.reveal(total) {
+                    cx.notify();
+                }
             }));
         if grid.keys.is_empty() {
             area = area.child(
@@ -684,7 +714,7 @@ impl Render for MarkPicker {
                                     .line_height(px(20.))
                                     .child(mark.clone()),
                             )
-                            .child(ui_text!("settings.styles.grid_from.label"))
+                            .child(ui_text!("settings.styles.icon_picker.use_emoji"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.pick(mark.clone(), window, cx)
                             })),
@@ -699,6 +729,7 @@ impl Render for MarkPicker {
                         .children(indices.iter().map(|&index| {
                             let key = &grid.keys[index];
                             let mark = key.mark.clone();
+                            let pick_mark = mark.clone();
                             let label = key.label.clone();
                             let chosen = mark == self.value;
                             let keyed = selected == Some(index);
@@ -727,8 +758,7 @@ impl Render for MarkPicker {
                                         .into_any_element(),
                                 })
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    let mark = this.grid(cx).keys[index].mark.clone();
-                                    this.pick(mark, window, cx);
+                                    this.pick(pick_mark.clone(), window, cx);
                                 }))
                         })),
                 ),

@@ -1,9 +1,9 @@
-use crate::components::provider_options::{GATEWAY_KINDS, ProviderOptions, ProviderValues};
+use crate::components::provider_options::{
+    GATEWAY_KINDS, ProviderOptions, ProviderValues, requires_api_key,
+};
 mod fields;
 mod oauth;
 mod view;
-
-use std::sync::Arc;
 
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight,
@@ -15,18 +15,13 @@ use gpui_kit::{
 };
 use mumo_core::{
     byok::{
-        keys::byok_store_api_key,
-        models::{byok_fetch_models, byok_test_connection},
-        oauth::{OAuthStatus, sign_out_chatgpt_oauth, start_chatgpt_oauth},
-        types::{
-            AuthMode, ByokErrorKind, FetchModelsInput, OPENAI_OFFICIAL_BASE_URL, ProviderKind,
-        },
+        models::byok_test_connection,
+        oauth::{OAuthStatus, sign_out_chatgpt_oauth},
+        types::{AuthMode, ByokErrorKind, ProviderKind},
     },
     paths::AppPaths,
-    storage::{ProviderFile, ProviderStore},
+    storage::{ProviderConnectionStatus, ProviderFile, ProviderStore},
 };
-use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::{
     assets::{PhosphorIcon as I, icon},
@@ -34,35 +29,28 @@ use crate::{
         ButtonSize, ButtonVariant, SelectOption,
         button::row_button,
         grouped_card::GroupedCardRow,
-        local_models::{LocalModelHost, LocalModelsState, LocalPage, installed_count},
+        local_models::{LocalModelHost, LocalModelsState, LocalPage},
         mumo_button, mumo_select,
         reveal::reveal_lazy,
     },
     motion::rgba_alpha,
+    providers::{
+        Draft, MissingField, OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, SetupMode,
+        api_key_guide, format_byok_error, key_placeholder, mark_chatgpt_welcome, option_values,
+        refresh_models, register_provider_id, render_api_key_guide, render_chatgpt_sign_in_button,
+        render_chatgpt_usage_banner, render_chatgpt_welcome, save_edit, sign_in,
+    },
     settings::{
-        OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, SettingsChange, api_key_guide,
-        format_byok_error, mark_chatgpt_welcome,
+        SettingsChange,
         parts::{
             SETTINGS_CARD_RADIUS, field_label, group_row, group_surface, input_shell, logo_tile,
             row_copy, surface_border,
         },
-        render_api_key_guide, render_chatgpt_sign_in_button, render_chatgpt_usage_banner,
-        render_chatgpt_welcome, requires_api_key,
     },
-    turn_config::{fetch_models_input, local_model_label, merge_discovered_models},
+    turn_config::local_model_label,
 };
 
 use super::{OnboardingView, Step};
-
-fn kind_key(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::OpenaiCompat => "openai_compat",
-        ProviderKind::AnthropicCompat => "anthropic_compat",
-        ProviderKind::Gemini => "gemini",
-        ProviderKind::Ollama => "ollama",
-        _ => "openai_compat",
-    }
-}
 
 pub(super) struct OnboardingProviderEditor {
     pub(super) preset_id: String,
@@ -99,7 +87,7 @@ impl OnboardingProviderEditor {
     }
 
     fn is_local_server(&self) -> bool {
-        self.preset_id == "ollama" || self.preset_id == "lmstudio"
+        ProviderPreset::by_id(&self.preset_id).is_some_and(|preset| preset.is_local_server)
     }
 
     pub(super) fn set_inputs_disabled(&self, disabled: bool, cx: &mut Context<OnboardingView>) {
@@ -132,10 +120,13 @@ impl LocalModelHost for OnboardingView {
     }
 
     fn local_model_installed(&mut self, _id: &str, cx: &mut Context<Self>) -> std::io::Result<()> {
-        let assignment = self.save_default_roles(true);
+        let local = self
+            .local_setup
+            .as_ref()
+            .map(|state| state.installed.clone());
+        self.refresh_catalog(local, true, cx);
         cx.emit(super::OnboardingEvent::Changed(SettingsChange::Providers));
-        cx.emit(super::OnboardingEvent::Changed(SettingsChange::Models));
-        assignment.map(|_| ())
+        Ok(())
     }
 
     fn navigate_local(&mut self, page: LocalPage, window: &mut Window, cx: &mut Context<Self>) {
@@ -166,43 +157,10 @@ enum OnboardingSaveOutcome {
     },
 }
 
-enum OnboardingOAuthOutcome {
-    Success {
-        provider_id: String,
-        status: OAuthStatus,
-    },
-    SignedInModelFetchFailed {
-        provider_id: String,
-        status: OAuthStatus,
-        err: String,
-        usage_limit: bool,
-    },
-    Failed(String),
-}
-
 fn preset_is_ready(provider: &ProviderFile) -> bool {
     provider.enabled
         && !provider.models.is_empty()
-        && provider
-            .extra
-            .get("lastConnectionStatus")
-            .and_then(Value::as_str)
-            != Some("failed")
-}
-
-fn register_provider_id(settings: &mut mumo_core::storage::SettingsFile, provider_id: &str) {
-    let mut ids: Vec<String> = settings
-        .extra
-        .get("providerIds")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect();
-    if !ids.iter().any(|x| x == provider_id) {
-        ids.push(provider_id.to_owned());
-        settings.extra.insert("providerIds".into(), json!(ids));
-    }
+        && provider.connection_status() != Some(ProviderConnectionStatus::Failed)
 }
 
 impl OnboardingView {
@@ -219,20 +177,6 @@ impl OnboardingView {
         })
     }
 
-    pub(super) fn refresh_chatgpt_connection(&mut self) {
-        let saved = super::list_providers(&self.paths);
-        self.chatgpt_connected = PRIMARY_PRESETS
-            .iter()
-            .find(|preset| preset.default_auth_mode == AuthMode::OAuth)
-            .and_then(|preset| preset.existing(&saved))
-            .and_then(|provider| {
-                mumo_core::byok::oauth::oauth_status(&provider.id)
-                    .ok()
-                    .flatten()
-            })
-            .is_some_and(|status| status.connected && !status.needs_reauth);
-    }
-
     pub(super) fn open_preset_editor(
         &mut self,
         preset: ProviderPreset,
@@ -246,8 +190,10 @@ impl OnboardingView {
             self.open_local_setup(window, cx);
             return;
         }
-        let saved = super::list_providers(&self.paths);
-        let existing = preset.existing(&saved);
+        let Some(catalog) = &self.catalog else {
+            return;
+        };
+        let existing = preset.existing(&catalog.providers);
         if existing.is_some_and(preset_is_ready) && preset.default_auth_mode != AuthMode::OAuth {
             return;
         }
@@ -256,19 +202,21 @@ impl OnboardingView {
         let url = existing.map_or(preset.default_url, |file| file.base_url.as_str());
         let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name.clone()));
         let url_input = cx.new(|cx| InputState::new(window, cx).default_value(url.to_owned()));
-        let key_input = crate::components::SecretInput::new("", window, cx);
-        let options = ProviderOptions::new(
-            preset.default_auth_mode,
-            ProviderValues::default(),
-            window,
-            cx,
-        );
-        let is_local_server = preset.preset_id == "ollama" || preset.preset_id == "lmstudio";
+        let key_input =
+            crate::components::SecretInput::new(key_placeholder(preset.kind), window, cx);
+        let (auth_mode, values) = existing
+            .filter(|_| preset.default_auth_mode != AuthMode::OAuth)
+            .and_then(option_values)
+            .unwrap_or_else(|| (preset.default_auth_mode, ProviderValues::default()));
+        let advanced_open = !matches!(auth_mode, AuthMode::Default | AuthMode::OAuth)
+            || !values.custom_headers.is_empty()
+            || !values.query_params.is_empty();
+        let options = ProviderOptions::new(auth_mode, values, window, cx);
         if preset.is_gateway {
             name_input.focus_handle(cx).focus(window, cx);
-        } else if is_local_server {
+        } else if preset.is_local_server {
             url_input.focus_handle(cx).focus(window, cx);
-        } else if !matches!(preset.default_auth_mode, AuthMode::None | AuthMode::OAuth) {
+        } else if !matches!(auth_mode, AuthMode::None | AuthMode::OAuth) {
             key_input.field().focus_handle(cx).focus(window, cx);
         }
 
@@ -279,11 +227,7 @@ impl OnboardingView {
             && let Some(existing) = existing
         {
             models_fetch_failed = existing.models.is_empty()
-                || existing
-                    .extra
-                    .get("lastConnectionStatus")
-                    .and_then(Value::as_str)
-                    == Some("failed");
+                || existing.connection_status() == Some(ProviderConnectionStatus::Failed);
             if let Ok(Some(status)) = mumo_core::byok::oauth::oauth_status(&existing.id) {
                 oauth_status = status;
             }
@@ -299,7 +243,7 @@ impl OnboardingView {
             url_input,
             key_input,
             options,
-            advanced_open: false,
+            advanced_open,
             key_guide_open: false,
             testing: false,
             saving: false,
@@ -314,11 +258,19 @@ impl OnboardingView {
     }
 
     pub(super) fn open_local_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let state = match LocalModelsState::new(&self.paths, window, cx) {
-            Ok(state) => state,
-            Err(error) => {
-                self.show_error(error, cx);
-                return;
+        let state = if let Some(local) = self
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.local.as_ref())
+        {
+            LocalModelsState::from_installed(local.clone(), window, cx)
+        } else {
+            match LocalModelsState::new(&self.paths, window, cx) {
+                Ok(state) => state,
+                Err(error) => {
+                    self.show_error(error, cx);
+                    return;
+                }
             }
         };
         self.local_setup = Some(state);
@@ -358,44 +310,15 @@ impl OnboardingView {
         if ed.is_busy() {
             return;
         }
-        let kind = ed.kind;
-        let base_url = ed.url_input.read(cx).value().trim().to_owned();
-        let typed_key = ed.key_input.field().read(cx).value().trim().to_owned();
-        let auth_mode = ed.options.auth_mode;
-        let ProviderValues {
-            auth_header_name,
-            auth_header_prefix,
-            custom_headers,
-            query_params,
-        } = ed.options.values(cx);
-
-        if base_url.is_empty() {
+        let draft = Draft::read(ed.kind, &ed.url_input, &ed.key_input, &ed.options, cx);
+        let Some(input) = draft.test_input(ed.saved_provider_id.as_deref()) else {
             self.show_error(ui_text!("onboarding.providers.url_required"), cx);
             return;
-        }
-
-        let provider_id = ed
-            .saved_provider_id
-            .clone()
-            .unwrap_or_else(|| format!("draft-{}", Uuid::new_v4()));
-
+        };
         ed.testing = true;
-        if let Some(ed) = &self.editor {
-            ed.set_inputs_disabled(true, cx);
-        }
+        ed.set_inputs_disabled(true, cx);
         cx.notify();
 
-        let input = FetchModelsInput {
-            provider_id,
-            kind,
-            base_url,
-            api_key_override: (!typed_key.is_empty()).then_some(typed_key),
-            auth_mode,
-            auth_header_name,
-            auth_header_prefix,
-            custom_headers,
-            query_params,
-        };
         let request_screen = self.toast.screen;
         let task = self
             .runtime
@@ -441,36 +364,24 @@ impl OnboardingView {
                 s
             }
         };
-        let clean_url = ed.url_input.read(cx).value().trim().to_owned();
-        if clean_url.is_empty() {
-            ed.url_input.focus_handle(cx).focus(window, cx);
-            self.show_error(ui_text!("onboarding.providers.url_required"), cx);
+        let draft = Draft::read(ed.kind, &ed.url_input, &ed.key_input, &ed.options, cx);
+        if let Err(missing) = draft.validate(ed.key_saved) {
+            let (field, message) = match missing {
+                MissingField::Url => (&ed.url_input, ui_text!("onboarding.providers.url_required")),
+                MissingField::ApiKey => (
+                    ed.key_input.field(),
+                    ui_text!("settings.providers.validation.api_key_input_required"),
+                ),
+            };
+            field.focus_handle(cx).focus(window, cx);
+            self.show_error(message, cx);
             return;
         }
         if ed.options.auth_mode == AuthMode::OAuth && !ed.oauth_status.connected {
             self.show_error(ui_text!("onboarding.providers.sign_in_required"), cx);
             return;
         }
-        let typed_key = ed.key_input.field().read(cx).value().trim().to_owned();
-        if requires_api_key(ed.kind, ed.options.auth_mode) && typed_key.is_empty() && !ed.key_saved
-        {
-            ed.key_input.field().focus_handle(cx).focus(window, cx);
-            self.show_error(
-                ui_text!("settings.providers.save_provider_editor.api_key_input_required"),
-                cx,
-            );
-            return;
-        }
-
-        let auth_mode = ed.options.auth_mode;
-        let kind = ed.kind;
         let preset_id = ed.preset_id.clone();
-        let ProviderValues {
-            auth_header_name,
-            auth_header_prefix,
-            custom_headers,
-            query_params,
-        } = ed.options.values(cx);
         let existing_id = ed.saved_provider_id.clone();
         let existing = existing_id.is_some();
         let already_key_saved = ed.key_saved;
@@ -484,124 +395,51 @@ impl OnboardingView {
             }
         };
 
-        let previous = match existing.then(|| store.load(&provider_id)).transpose() {
-            Ok(value) => value,
-            Err(err) => {
-                self.show_error(ui_fmt!("onboarding.providers.save_failed", err = err), cx);
-                return;
-            }
-        };
-        let mut file = previous.clone().unwrap_or_else(|| {
-            ProviderFile::new(
-                provider_id.clone(),
-                clean_name.clone(),
-                String::new(),
-                String::new(),
-            )
-        });
-        file.name = clean_name;
-        file.kind = serde_json::to_value(kind)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "openai_compat".into());
-        file.base_url = clean_url;
-        file.enabled = true;
-        file.extra
-            .insert("presetId".into(), Value::String(preset_id));
-        file.extra.insert(
-            "authMode".into(),
-            serde_json::to_value(auth_mode).unwrap_or_else(|_| json!("default")),
-        );
-        match auth_header_name {
-            Some(v) => {
-                file.extra.insert("authHeaderName".into(), Value::String(v));
-            }
-            None => {
-                file.extra.remove("authHeaderName");
-            }
-        }
-        match auth_header_prefix {
-            Some(v) => {
-                file.extra
-                    .insert("authHeaderPrefix".into(), Value::String(v));
-            }
-            None => {
-                file.extra.remove("authHeaderPrefix");
-            }
-        }
-        file.extra
-            .insert("customHeaders".into(), json!(custom_headers));
-        file.extra.insert("queryParams".into(), json!(query_params));
-
         ed.saving = true;
-        if let Some(ed) = &self.editor {
-            ed.set_inputs_disabled(true, cx);
-        }
+        ed.set_inputs_disabled(true, cx);
         cx.notify();
 
         let settings = self.store.clone();
-        let key_id = provider_id.clone();
         let task = self.runtime.spawn(async move {
-            let key_saved = already_key_saved || !typed_key.is_empty();
-            if let Err(err) = store.save_edit(&file, previous.as_ref(), false, || {
-                settings.patch_with_cleanup(
-                    |settings| register_provider_id(settings, &key_id),
-                    || {
-                        if !typed_key.is_empty() {
-                            byok_store_api_key(&key_id, Some(&typed_key))
-                                .map_err(std::io::Error::other)?;
-                        }
-                        Ok(())
-                    },
-                )
-            }) {
+            let previous = match existing.then(|| store.load(&provider_id)).transpose() {
+                Ok(value) => value,
+                Err(err) => {
+                    return OnboardingSaveOutcome::FailedAtSave(ui_fmt!(
+                        "onboarding.providers.save_failed",
+                        err = err
+                    ));
+                }
+            };
+            let (mut file, key) = draft.into_edit(
+                &provider_id,
+                clean_name,
+                &preset_id,
+                previous.as_ref(),
+                SetupMode::Onboarding,
+            );
+            let key_saved = already_key_saved || key.is_some();
+            if let Err(err) = save_edit(
+                &store,
+                &settings,
+                &file,
+                previous.as_ref(),
+                key,
+                SetupMode::Onboarding,
+            ) {
                 return OnboardingSaveOutcome::FailedAtSave(ui_fmt!(
                     "onboarding.providers.save_failed",
                     err = err
                 ));
             }
-            let before_fetch = file.clone();
-            let Some(input) = fetch_models_input(&file) else {
-                return OnboardingSaveOutcome::FailedAtModelFetch {
-                    provider_id: key_id,
+            match refresh_models(&store, &mut file, SetupMode::Onboarding).await {
+                Ok(()) => OnboardingSaveOutcome::Success,
+                Err(err) => OnboardingSaveOutcome::FailedAtModelFetch {
+                    provider_id,
                     key_saved,
-                    err: ui_text!("settings.providers.refresh_provider.connection_auth_error")
-                        .to_owned(),
-                    usage_limit: false,
-                };
-            };
-
-            match merge_discovered_models(&file.models, byok_fetch_models(input).await) {
-                Ok(fetched) => {
-                    file.models = fetched;
-                    file.extra
-                        .insert("lastConnectionStatus".into(), json!("verified"));
-                    if let Err(err) = store.save_if_current(&file, &before_fetch) {
-                        return OnboardingSaveOutcome::FailedAtModelFetch {
-                            provider_id: key_id,
-                            key_saved,
-                            err: err.to_string(),
-                            usage_limit: false,
-                        };
-                    }
-                    OnboardingSaveOutcome::Success
-                }
-                Err(err) => {
-                    file.extra
-                        .insert("lastConnectionStatus".into(), json!("failed"));
-                    let err = match store.save_if_current(&file, &before_fetch) {
-                        Ok(()) => err,
-                        Err(error) => ui_fmt!("onboarding.providers.save_failed", err = error),
-                    };
-                    let usage_limit =
-                        ByokErrorKind::classify(&err) == ByokErrorKind::ChatGptUsageLimitReached;
-                    OnboardingSaveOutcome::FailedAtModelFetch {
-                        provider_id: key_id,
-                        key_saved,
-                        err,
-                        usage_limit,
-                    }
-                }
+                    usage_limit: ByokErrorKind::classify(&err)
+                        == ByokErrorKind::ChatGptUsageLimitReached,
+                    err,
+                },
             }
         });
 
@@ -616,6 +454,7 @@ impl OnboardingView {
                 if let Some(ed) = &this.editor {
                     ed.set_inputs_disabled(ed.is_busy(), cx);
                 }
+                this.refresh_catalog(None, false, cx);
                 match outcome {
                     OnboardingSaveOutcome::Success => {
                         cx.emit(super::OnboardingEvent::Changed(SettingsChange::Providers));

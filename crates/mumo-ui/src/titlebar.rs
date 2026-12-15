@@ -48,6 +48,7 @@ pub fn titlebar(window: &Window, dark: bool) -> gpui_kit::Stateful<Div> {
 
 fn caption_button(id: &'static str, glyph: char, area: WindowControlArea, dark: bool) -> gpui_kit::Stateful<Div> {
     let hover = if dark { hsla(0., 0., 1., 0.06) } else { hsla(0., 0., 0., 0.04) };
+    let is_close = matches!(area, WindowControlArea::Close);
     div()
         .id(id)
         .window_control_area(area)
@@ -60,7 +61,7 @@ fn caption_button(id: &'static str, glyph: char, area: WindowControlArea, dark: 
         .font_family("Segoe Fluent Icons")
         .text_size(px(10.))
         .hover(move |style| {
-            if id == "close" {
+            if is_close {
                 style.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
             } else {
                 style.bg(hover)

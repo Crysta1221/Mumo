@@ -1,13 +1,13 @@
 {
   "dismiss_notification": "Dismiss notification",
-  "label.label": "Ghost",
-  "label.label_2": "Cloud",
-  "label.label_3": "Blob",
-  "label.label_4": "Bubble",
-  "label.label_5": "Note",
-  "label.label_6": "Star",
-  "label.label_7": "Flower",
-  "label.label_8": "Orb",
-  "mumo_select.select": "Select...",
-  "new.search": "Search {title}"
+  "avatar.ghost": "Ghost",
+  "avatar.cloud": "Cloud",
+  "avatar.blob": "Blob",
+  "avatar.bubble": "Bubble",
+  "avatar.note": "Note",
+  "avatar.star": "Star",
+  "avatar.flower": "Flower",
+  "avatar.orb": "Orb",
+  "select.placeholder": "Select...",
+  "select.search_placeholder": "Search {title}"
 }

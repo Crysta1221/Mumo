@@ -24,22 +24,34 @@ pub enum TurnEvent {
 
 #[derive(Clone)]
 pub(super) struct Sink {
-    channel: UnboundedSender<TurnEvent>,
+    channel: Option<UnboundedSender<TurnEvent>>,
     started: Instant,
 }
 
 impl Sink {
     pub(super) fn new(channel: UnboundedSender<TurnEvent>, started: Instant) -> Self {
-        Self { channel, started }
+        Self {
+            channel: Some(channel),
+            started,
+        }
+    }
+
+    pub(super) fn silent() -> Self {
+        Self {
+            channel: None,
+            started: Instant::now(),
+        }
     }
 
     fn send(&self, event: TurnEvent) {
-        let _ = self.channel.send(event);
+        if let Some(channel) = &self.channel {
+            let _ = channel.send(event);
+        }
     }
 
     /// Timings of a turn, for finding out where the time goes. Development builds only.
     pub(super) fn trace(&self, label: &str) {
-        if cfg!(debug_assertions) {
+        if self.channel.is_some() && cfg!(debug_assertions) {
             eprintln!(
                 "[harness] {label}: {} ms",
                 self.started.elapsed().as_millis()
@@ -193,7 +205,8 @@ impl TextStream {
         if !self.head_done {
             self.settle_head(true);
         }
-        (self.text.trim_end().to_string(), self.lang)
+        self.text.truncate(self.text.trim_end().len());
+        (self.text, self.lang)
     }
 }
 
@@ -239,36 +252,23 @@ pub(super) async fn stream_text(
     } else {
         guardrails::protected_prompt(system_prompt)
     };
-    let mut on_delta = |piece: &str| stream.push(piece);
-    let result = if let Some(file) = attachment {
-        target
-            .stream_with_attachment(
-                client,
-                &system,
-                user_prompt,
-                file,
-                Some(temperature),
-                &mut on_delta,
-            )
-            .await
-    } else {
-        target
-            .stream(
-                client,
-                &system,
-                user_prompt,
-                Some(temperature),
-                &mut on_delta,
-            )
-            .await
-    };
-    result.map_err(|error| guardrails::filter_provider_error(&system, error))?;
+    target
+        .stream_deltas(
+            client,
+            &system,
+            user_prompt,
+            attachment,
+            Some(temperature),
+            &mut |piece| stream.push(piece),
+        )
+        .await
+        .map_err(|error| guardrails::filter_provider_error(&system, error))?;
     let (text, lang) = stream.finish();
     guardrails::check_output(&system, &text)?;
     if let Some(lang) = &lang {
         guardrails::check_output(&system, lang)?;
     }
-    if show && !text.is_empty() {
+    if show && sink.channel.is_some() && !text.is_empty() {
         sink.send(TurnEvent::Delta { text: text.clone() });
     }
     Ok((text, lang))

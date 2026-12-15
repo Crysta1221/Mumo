@@ -25,6 +25,12 @@ use crate::{
 
 use super::{DocumentEvent, DocumentView};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PassageRequest {
+    Retranslate,
+    Alternative,
+}
+
 pub(super) struct PassageEditor {
     pub(super) selected: Option<(usize, usize)>,
     pub(super) draft: bool,
@@ -161,7 +167,13 @@ impl DocumentView {
         cx.notify();
     }
 
-    fn request_passage(&mut self, alternative: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn request_passage(
+        &mut self,
+        request: PassageRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let alternative = matches!(request, PassageRequest::Alternative);
         let Some((page, block)) = self.editor.selected else {
             return;
         };
@@ -170,7 +182,7 @@ impl DocumentView {
         }
         let Some((paths, input)) = self.editor.translation.clone() else {
             self.show_toast(
-                ui_text!("pdf.editor.request_passage.translation_model_select_required").into(),
+                ui_text!("pdf.editor.model_required").into(),
                 crate::components::ToastTone::Error,
                 cx,
             );
@@ -196,14 +208,14 @@ impl DocumentView {
                 match result {
                     Ok(text) if text == this.reply.pages[page].blocks[block].translation => {
                         this.show_toast(
-                            ui_text!("pdf.editor.request_passage.translation_result").into(),
+                            ui_text!("pdf.editor.translation_unchanged").into(),
                             crate::components::ToastTone::Info,
                             cx,
                         );
                     }
                     Ok(text) if !text.trim().is_empty() => this.editor.suggestion = Some(text),
                     Ok(_) => this.show_toast(
-                        ui_text!("pdf.editor.request_passage.translation").into(),
+                        ui_text!("pdf.editor.empty_translation").into(),
                         crate::components::ToastTone::Error,
                         cx,
                     ),
@@ -230,8 +242,6 @@ impl DocumentView {
         let (page, index) = selection;
         let block = &self.reply.pages[page].blocks[index];
         let p = self.palette;
-        let draft = self.editor.draft;
-        let working = self.editor.pending.is_some();
         let can_alternate = self
             .editor
             .translation
@@ -269,7 +279,7 @@ impl DocumentView {
                 .opacity(progress)
                 .border_color(rgb(p.input.rgb()))
                 .when_else(
-                    width >= 640.,
+                    width >= super::EDITOR_DRAWER_BREAKPOINT,
                     |panel| {
                         panel
                             .top_0()
@@ -287,29 +297,7 @@ impl DocumentView {
                             .border_t_1()
                     },
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px(px(16.))
-                        .pt(px(12.))
-                        .pb(px(4.))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(ui_text!("pdf.editor.edit_translation")))
-                        .child(
-                            mumo_icon_button(
-                                "finish-edit",
-                                I::X,
-                                ui_text!("pdf.editor.render_editor.edit"),
-                                ButtonSize::IconSm,
-                                &p,
-                            )
-                            .disabled(closing)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.close_editor(window, cx)),
-                            ),
-                        ),
-                )
+                .child(self.render_editor_header(closing, cx))
                 .child(
                     div()
                         .id("pdf-editor-body")
@@ -324,195 +312,215 @@ impl DocumentView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(16.))
-                                .child(passage(ui_text!("common.source_text"), block.source.clone(), &p))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(4.))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .child(passage_label(ui_text!("common.translation"), &p))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .gap(px(4.))
-                                                        .child(
-                                                            mumo_icon_button(
-                                                                "pdf-toggle-draft",
-                                                                if draft {
-                                                                    I::X
-                                                                } else {
-                                                                    I::PencilSimple
-                                                                },
-                                                                if draft {
-                                                                    ui_text!("pdf.editor.cancel_edit")
-                                                                } else {
-                                                                    ui_text!("pdf.editor.edit_translation_directly")
-                                                                },
-                                                                ButtonSize::IconSm,
-                                                                &p,
-                                                            )
-                                                            .disabled(working || closing)
-                                                            .on_click(cx.listener(
-                                                                |this, _, window, cx| {
-                                                                    this.toggle_draft(window, cx)
-                                                                },
-                                                            )),
-                                                        )
-                                                        .when(draft, |row| {
-                                                            row.child(
-                                                                mumo_icon_button(
-                                                                    "save-edit",
-                                                                    I::Check,
-                                                                    ui_text!("pdf.editor.apply_translation"),
-                                                                    ButtonSize::IconSm,
-                                                                    &p,
-                                                                )
-                                                                .disabled(
-                                                                    self.editor
-                                                                        .input
-                                                                        .read(cx)
-                                                                        .value()
-                                                                        .trim()
-                                                                        .is_empty(),
-                                                                )
-                                                                .on_click(cx.listener(
-                                                                    |this, _, window, cx| {
-                                                                        let text = this
-                                                                            .editor
-                                                                            .input
-                                                                            .read(cx)
-                                                                            .value()
-                                                                            .to_string();
-                                                                        this.apply_passage(
-                                                                            text, cx,
-                                                                        );
-                                                                        this.finish_draft(
-                                                                            window, cx,
-                                                                        );
-                                                                    },
-                                                                )),
-                                                            )
-                                                        }),
-                                                ),
-                                        )
-                                        .child(
-                                            passage_box()
-                                                .id("pdf-translation-field")
-                                                .min_h(px(48.))
-                                                .when_else(
-                                                    draft,
-                                                    |body| {
-                                                        body.p(px(10.))
-                                                            .border_2()
-                                                            .border_color(if focused {
-                                                                rgb(p.ring.rgb()).into()
-                                                            } else {
-                                                                rgba_alpha(p.foreground, 0.5)
-                                                            })
-                                                            .bg(rgba_alpha(p.input, 0.30))
-                                                            .child(Textarea::new(
-                                                                &self.editor.input,
-                                                            ))
-                                                    },
-                                                    |body| {
-                                                        body.p(px(12.))
-                                                            .bg(rgb(p.card.rgb()))
-                                                            .child(passage_outline(
-                                                                rgb(p.input.rgb()).into(),
-                                                            ))
-                                                            .child(SelectableText::new(
-                                                                "pdf-live-translation",
-                                                                block.translation.clone(),
-                                                            ))
-                                                    },
-                                                ),
-                                        ),
-                                )
-                                .children(
-                                    self.editor
-                                        .suggestion
-                                        .as_ref()
-                                        .map(|text| passage(ui_text!("pdf.editor.ai_suggestion"), text.clone(), &p)),
-                                ),
+                                .child(passage(
+                                    ui_text!("common.source_text"),
+                                    block.source.clone(),
+                                    &p,
+                                ))
+                                .child(self.render_translation_field(
+                                    &block.translation,
+                                    closing,
+                                    focused,
+                                    cx,
+                                ))
+                                .children(self.editor.suggestion.as_ref().map(|text| {
+                                    passage(ui_text!("pdf.editor.ai_suggestion"), text.clone(), &p)
+                                })),
                         ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .p(px(12.))
-                        .border_t_1()
-                        .border_color(rgb(p.input.rgb()))
-                        .children(working.then(|| passage_label(ui_text!("pdf.editor.render_editor.label"), &p)))
-
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(6.))
-                                .child(
-                                    mumo_button(
-                                        "pdf-retranslate",
-                                        ButtonVariant::Default,
-                                        ButtonSize::Sm,
-                                        &p,
-                                    )
-                                    .disabled(working || draft || closing)
-                                    .child(icon(I::ArrowsClockwise, 14.))
-                                    .child(ui_text!("pdf.editor.retranslate"))
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.request_passage(false, window, cx)
-                                        },
-                                    )),
-                                )
-                                .when(can_alternate, |row| {
-                                    row.child(
-                                        mumo_button(
-                                            "pdf-alternative",
-                                            ButtonVariant::Secondary,
-                                            ButtonSize::Sm,
-                                            &p,
-                                        )
-                                        .disabled(working || draft || closing)
-                                        .child(icon(I::Shuffle, 14.))
-                                        .child(ui_text!("pdf.editor.alternative_translation"))
-                                        .on_click(
-                                            cx.listener(|this, _, window, cx| {
-                                                this.request_passage(true, window, cx)
-                                            }),
-                                        ),
-                                    )
-                                })
-                                .when(self.editor.suggestion.is_some(), |row| {
-                                    row.child(
-                                        mumo_button(
-                                            "pdf-apply-suggestion",
-                                            ButtonVariant::Outline,
-                                            ButtonSize::Sm,
-                                            &p,
-                                        )
-                                        .disabled(working || draft || closing)
-                                        .child(ui_text!("pdf.editor.use_translation"))
-                                        .on_click(
-                                            cx.listener(|this, _, window, cx| {
-                                                if let Some(text) = this.editor.suggestion.take() {
-                                                    this.apply_passage(text, cx);
-                                                    this.close_editor(window, cx);
-                                                }
-                                            }),
-                                        ),
-                                    )
-                                }),
-                        ),
-                ),
+                .child(self.render_passage_actions(closing, can_alternate, cx)),
         )
+    }
+
+    fn render_editor_header(&self, closing: bool, cx: &Context<Self>) -> Div {
+        let p = self.palette;
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(16.))
+            .pt(px(12.))
+            .pb(px(4.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(ui_text!("pdf.editor.edit_translation")),
+            )
+            .child(
+                mumo_icon_button(
+                    "finish-edit",
+                    I::X,
+                    ui_text!("pdf.editor.close_panel"),
+                    ButtonSize::IconSm,
+                    &p,
+                )
+                .disabled(closing)
+                .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx))),
+            )
+    }
+
+    fn render_translation_field(
+        &self,
+        translation: &str,
+        closing: bool,
+        focused: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let p = self.palette;
+        let draft = self.editor.draft;
+        let working = self.editor.pending.is_some();
+
+        let toggle_btn = mumo_icon_button(
+            "pdf-toggle-draft",
+            if draft { I::X } else { I::PencilSimple },
+            if draft {
+                ui_text!("pdf.editor.cancel_edit")
+            } else {
+                ui_text!("pdf.editor.edit_translation_directly")
+            },
+            ButtonSize::IconSm,
+            &p,
+        )
+        .disabled(working || closing)
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_draft(window, cx)));
+
+        let controls = div()
+            .flex()
+            .gap(px(4.))
+            .child(toggle_btn)
+            .when(draft, |row| {
+                row.child(
+                    mumo_icon_button(
+                        "save-edit",
+                        I::Check,
+                        ui_text!("pdf.editor.apply_translation"),
+                        ButtonSize::IconSm,
+                        &p,
+                    )
+                    .disabled(self.editor.input.read(cx).value().trim().is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let text = this.editor.input.read(cx).value().to_string();
+                        this.apply_passage(text, cx);
+                        this.finish_draft(window, cx);
+                    })),
+                )
+            });
+
+        let field = passage_box()
+            .id("pdf-translation-field")
+            .min_h(px(48.))
+            .when_else(
+                draft,
+                |body| {
+                    body.p(px(10.))
+                        .border_2()
+                        .border_color(if focused {
+                            rgb(p.ring.rgb()).into()
+                        } else {
+                            rgba_alpha(p.foreground, 0.5)
+                        })
+                        .bg(rgba_alpha(p.input, 0.30))
+                        .child(Textarea::new(&self.editor.input))
+                },
+                |body| {
+                    body.p(px(12.))
+                        .bg(rgb(p.card.rgb()))
+                        .child(passage_outline(rgb(p.input.rgb()).into()))
+                        .child(SelectableText::new(
+                            "pdf-live-translation",
+                            translation.to_owned(),
+                        ))
+                },
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(passage_label(ui_text!("common.translation"), &p))
+                    .child(controls),
+            )
+            .child(field)
+    }
+
+    fn render_passage_actions(
+        &self,
+        closing: bool,
+        can_alternate: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let p = self.palette;
+        let draft = self.editor.draft;
+        let working = self.editor.pending.is_some();
+        let disabled = working || draft || closing;
+
+        let retranslate = mumo_button(
+            "pdf-retranslate",
+            ButtonVariant::Default,
+            ButtonSize::Sm,
+            &p,
+        )
+        .disabled(disabled)
+        .child(icon(I::ArrowsClockwise, 14.))
+        .child(ui_text!("pdf.editor.retranslate"))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.request_passage(PassageRequest::Retranslate, window, cx)
+        }));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(12.))
+            .border_t_1()
+            .border_color(rgb(p.input.rgb()))
+            .children(working.then(|| passage_label(ui_text!("pdf.editor.retranslating"), &p)))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(retranslate)
+                    .when(can_alternate, |row| {
+                        row.child(
+                            mumo_button(
+                                "pdf-alternative",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Sm,
+                                &p,
+                            )
+                            .disabled(disabled)
+                            .child(icon(I::Shuffle, 14.))
+                            .child(ui_text!("pdf.editor.alternative_translation"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.request_passage(PassageRequest::Alternative, window, cx)
+                            })),
+                        )
+                    })
+                    .when(self.editor.suggestion.is_some(), |row| {
+                        row.child(
+                            mumo_button(
+                                "pdf-apply-suggestion",
+                                ButtonVariant::Outline,
+                                ButtonSize::Sm,
+                                &p,
+                            )
+                            .disabled(disabled)
+                            .child(ui_text!("pdf.editor.use_translation"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Some(text) = this.editor.suggestion.take() {
+                                    this.apply_passage(text, cx);
+                                    this.close_editor(window, cx);
+                                }
+                            })),
+                        )
+                    }),
+            )
     }
 }
 

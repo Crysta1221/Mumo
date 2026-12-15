@@ -1,4 +1,17 @@
-use super::*;
+use mumo_core::byok::managed_local::{
+    self, InstalledModel, PLAMO_0_8B_TERMS_URL, PRIMARY_LOCAL_MODEL_REPO, Variant,
+};
+
+use super::{
+    catalog::RECOMMENDED_LOCAL_MODELS,
+    dialog::{
+        VARIANT_GAP, VARIANT_MIN_HEIGHT, download_total_summary_for_estimate, selected_index,
+        should_show_quantization_picker, variant_viewport_height,
+    },
+    installed_repo,
+    jobs::download_feedback,
+    preferred_variant_file,
+};
 
 #[test]
 fn failed_role_save_never_reports_an_install_as_fully_configured() {

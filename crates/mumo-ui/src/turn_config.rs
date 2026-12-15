@@ -1,29 +1,35 @@
+mod reply;
 pub(crate) mod roles;
-use crate::preferences;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 use mumo_core::{
     byok::{
-        ProviderTarget, is_plamo_ollama_model, managed_local,
+        MANAGED_LOCAL_PROVIDER_ID, ProviderTarget, is_plamo_ollama_model, managed_local,
         models::reconcile_saved_model_modalities,
-        types::{FetchModelsInput, FetchModelsResult, ProviderKind},
+        types::{AuthMode, FetchModelsInput, FetchModelsResult, ProviderKind, ProviderTransport},
     },
     harness::types::{
-        Approach, ConversationTurnInput, DetailLevel, GlossaryEntryInput, LanguageSpecInput,
-        LearnKind, LearnLevel, ModeExecConfig, ModeId, ModeTargetsInput, RunTurnInput,
+        ConversationTurnInput, LanguageSpecInput, ModeExecConfig, ModeId, ModeTargetsInput,
+        RunTurnInput,
     },
     language::{AUTO_SOURCE, LANGUAGES, find_language},
     paths::AppPaths,
     snapshot::state::{SnapshotModelOption, SnapshotSyncConfig},
-    storage::{ChatMessage, Mode, ProviderFile, ProviderStore, SessionFile, SettingsFile},
-    style::{AUTO_STYLE, PRESET_STYLES, custom_styles},
+    storage::{
+        ChatMessage, Mode, ProviderFile, ProviderModalities, ProviderModel, ProviderStore,
+        SessionFile, SettingsFile, config::ModelRole,
+    },
+    style::{PRESET_STYLES, custom_styles},
 };
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 pub(crate) fn provider_display_name(provider: &ProviderFile) -> &str {
     if matches!(provider.name.as_str(), "ChatGPT" | "ChatGPT (OAuth)")
-        && provider.extra.get("authMode").and_then(Value::as_str) == Some("oauth")
+        && provider.auth_mode() == Some(AuthMode::OAuth)
     {
         ui_text!("settings.providers.chatgpt_subscription")
     } else {
@@ -53,22 +59,24 @@ impl Model {
 /// Strip directory prefixes and the `.gguf` suffix from a managed-local filename for display.
 pub fn local_model_label(file: &str) -> String {
     let tail = file.rsplit(['/', '\\']).next().unwrap_or(file);
-    if tail.len() >= 5 && tail[tail.len() - 5..].eq_ignore_ascii_case(".gguf") {
-        tail[..tail.len() - 5].to_owned()
-    } else {
-        tail.to_owned()
-    }
+    tail.rsplit_once('.')
+        .filter(|(_, ext)| ext.eq_ignore_ascii_case("gguf"))
+        .map_or(tail, |(stem, _)| stem)
+        .to_owned()
 }
 
 /// Merge configured `providerIds` order with any extra provider files found on disk.
 pub fn merged_provider_ids(store: &ProviderStore, settings: &SettingsFile) -> Vec<String> {
+    ordered_provider_ids(settings, store.list_ids().unwrap_or_default())
+}
+
+pub(crate) fn ordered_provider_ids(settings: &SettingsFile, on_disk: Vec<String>) -> Vec<String> {
     let configured: Vec<String> = settings
         .extra
         .get("providerIds")
         .cloned()
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
-    let on_disk = store.list_ids().unwrap_or_default();
     let mut seen = HashSet::new();
     let mut merged = Vec::with_capacity(configured.len() + on_disk.len());
     for id in configured.into_iter().chain(on_disk) {
@@ -81,27 +89,38 @@ pub fn merged_provider_ids(store: &ProviderStore, settings: &SettingsFile) -> Ve
 
 pub fn load_models(paths: &AppPaths, settings: &SettingsFile) -> Vec<Model> {
     let store = ProviderStore::new(paths);
-    let ids = merged_provider_ids(&store, settings);
-    let local = managed_local::local_models_list(paths).unwrap_or_default();
-    let mut models: Vec<_> = ids
-        .iter()
-        .filter(|id| id.as_str() != "mumo-local")
-        .filter_map(|id| store.load(id).ok())
-        .filter(|provider| provider.enabled)
-        .flat_map(|provider| provider_models(&provider))
+    let providers: Vec<_> = merged_provider_ids(&store, settings)
+        .into_iter()
+        .filter(|id| id != MANAGED_LOCAL_PROVIDER_ID)
+        .filter_map(|id| store.load(&id).ok())
         .collect();
-    models.extend(local.into_iter().map(|model| {
+    let local = managed_local::local_models_list(paths).unwrap_or_default();
+    models_from_catalog(settings, &providers, &local)
+}
+
+/// Use the same selection rules for freshly loaded files and a view's cached catalog.
+pub(crate) fn models_from_catalog(
+    settings: &SettingsFile,
+    providers: &[ProviderFile],
+    local: &[managed_local::InstalledModel],
+) -> Vec<Model> {
+    let mut models: Vec<_> = providers
+        .iter()
+        .filter(|provider| provider.enabled && provider.id != MANAGED_LOCAL_PROVIDER_ID)
+        .flat_map(provider_models)
+        .collect();
+    models.extend(local.iter().map(|model| {
         let profile = serde_json::to_value(model.profile).unwrap_or_default();
         let translation_only = model.profile.translation_only()
             || contains(
                 settings.extra.get("localTranslationOnlyModelIds"),
                 &model.id,
             );
-        let reference = format!("mumo-local:{}", model.id);
+        let reference = format!("{MANAGED_LOCAL_PROVIDER_ID}:{}", model.id);
         let name = local_model_label(&model.file);
-        let raw_model_id = model.id;
+        let raw_model_id = model.id.clone();
         let target = ProviderTarget {
-            provider_id: "mumo-local".into(),
+            provider_id: MANAGED_LOCAL_PROVIDER_ID.into(),
             kind: ProviderKind::ManagedLocal,
             base_url: String::new(),
             model: raw_model_id.clone(),
@@ -127,157 +146,118 @@ pub fn load_models(paths: &AppPaths, settings: &SettingsFile) -> Vec<Model> {
     models
 }
 
-fn copy_transport_fields(extra: &BTreeMap<String, Value>, target: &mut Map<String, Value>) {
-    for key in [
-        "authMode",
-        "authHeaderName",
-        "authHeaderPrefix",
-        "customHeaders",
-        "queryParams",
-    ] {
-        if let Some(value) = extra.get(key).filter(|value| !value.is_null()) {
-            target.insert(key.to_owned(), value.clone());
-        }
-    }
-}
-
-/// Build a model-discovery request from a saved provider file, tolerating null optional fields.
+/// Never import an API key override or unknown fields from the saved extension map.
 pub fn fetch_models_input(provider: &ProviderFile) -> Option<FetchModelsInput> {
-    let mut map = Map::new();
-    map.insert("providerId".into(), Value::String(provider.id.clone()));
-    map.insert("kind".into(), Value::String(provider.kind.clone()));
-    map.insert("baseUrl".into(), Value::String(provider.base_url.clone()));
-    copy_transport_fields(&provider.extra, &mut map);
-    serde_json::from_value(Value::Object(map)).ok()
+    Some(ProviderTransport::from_file(provider)?.fetch_models_input(None))
 }
 
 /// Keep the provider's order and metadata without losing manual opt-ins on matching IDs.
 pub(crate) fn merge_discovered_models(
-    saved: &[Value],
+    saved: &[ProviderModel],
     fetched: Result<FetchModelsResult, String>,
-) -> Result<Vec<Value>, String> {
+) -> Result<Vec<ProviderModel>, String> {
     let fetched = fetched?;
     let mut positions = HashMap::new();
-    let mut merged = Vec::with_capacity(fetched.models.len());
-    for model in &fetched.models {
+    let mut merged: Vec<ProviderModel> = Vec::with_capacity(fetched.models.len());
+    for model in fetched.models {
         let id = model.id.trim();
         if !id.is_empty()
-            && let std::collections::hash_map::Entry::Vacant(slot) = positions.entry(id)
+            && let std::collections::hash_map::Entry::Vacant(slot) = positions.entry(id.to_owned())
         {
             slot.insert(merged.len());
-            merged.push(serde_json::to_value(model).map_err(|err| err.to_string())?);
+            merged.push(model.into());
         }
     }
 
     // A manual entry does not prove discovery succeeded. Leave the saved catalog intact.
     if merged.is_empty() {
         return Err(if saved.is_empty() {
-            ui_text!("settings.models.models_page.model")
+            ui_text!("settings.models.empty")
         } else {
-            ui_text!("settings.providers.refresh_provider.empty_unchanged")
+            ui_text!("settings.providers.refresh.empty_unchanged")
         }
         .to_owned());
     }
 
-    for manual in saved.iter().filter(|model| model["manual"] == true) {
-        let Some(id) = manual["id"]
-            .as_str()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-        else {
+    for model in saved {
+        let Some(id) = model.id().map(str::trim).filter(|id| !id.is_empty()) else {
             continue;
         };
-        let Some(&index) = positions.get(id) else {
-            positions.insert(id, merged.len());
-            merged.push(manual.clone());
-            continue;
-        };
-        if let (Some(fresh), Some(saved)) = (merged[index].as_object_mut(), manual.as_object()) {
-            for (key, value) in saved {
-                fresh.entry(key).or_insert_with(|| value.clone());
-            }
+        if let Some(&index) = positions.get(id) {
+            merged[index].keep_saved_metadata(model);
+        } else if model.manual() {
+            positions.insert(id.to_owned(), merged.len());
+            merged.push(model.clone());
         }
     }
     Ok(merged)
 }
 
 /// Reclassify a provider's stored models without losing provider-advertised modalities.
-pub fn classify_provider_models(provider: &ProviderFile) -> Vec<Option<Value>> {
-    let Ok(kind) = serde_json::from_value::<ProviderKind>(Value::String(provider.kind.clone()))
-    else {
+pub fn classify_provider_models(
+    provider: &ProviderFile,
+) -> Vec<Option<Cow<'_, ProviderModalities>>> {
+    let Some(kind) = provider.kind() else {
         return vec![None; provider.models.len()];
     };
     reconcile_saved_model_modalities(kind, &provider.base_url, &provider.models)
 }
 
 fn provider_models(provider: &ProviderFile) -> Vec<Model> {
-    let Ok(kind) = serde_json::from_value::<ProviderKind>(Value::String(provider.kind.clone()))
-    else {
+    let Some(transport) = ProviderTransport::from_file(provider) else {
         return Vec::new();
     };
+    let kind = transport.kind;
     if kind == ProviderKind::ManagedLocal {
         return Vec::new();
     }
-    let modalities_list = classify_provider_models(provider);
+    let modalities_list =
+        reconcile_saved_model_modalities(kind, &provider.base_url, &provider.models);
+    let enabled_ids: HashSet<&str> = provider.enabled_model_ids().collect();
+    let disabled_ids: HashSet<&str> = provider.disabled_model_ids().collect();
+    let translation_only_ids: HashSet<&str> = provider.translation_only_model_ids().collect();
+    let default_modalities = ProviderModalities::default();
     let mut seen = HashSet::new();
     provider
         .models
         .iter()
         .zip(modalities_list)
         .filter_map(|(model, reclassified)| {
-            let id = model["id"].as_str()?.trim();
-            if id.is_empty() || !seen.insert(id.to_owned()) {
+            let id = model.id()?.trim();
+            if id.is_empty() || !seen.insert(id) {
                 return None;
             }
-            let modalities = reclassified.as_ref().unwrap_or(&model["modalities"]);
-            let known_chat = !modalities["source"].is_null() && modalities["textChat"] == true;
-            let unverified = modalities["unverified"] == true;
-            let manual = model["manual"] == true;
+            let modalities = reclassified
+                .as_deref()
+                .or_else(|| model.modalities())
+                .unwrap_or(&default_modalities);
+            let known_chat = modalities.known_chat();
+            let unverified = modalities.unverified();
+            let manual = model.manual();
             let enabled = if unverified && !manual {
-                contains(provider.extra.get("enabledModelIds"), id)
+                enabled_ids.contains(id)
             } else {
-                !contains(provider.extra.get("disabledModelIds"), id)
+                !disabled_ids.contains(id)
             };
             if !enabled
-                || (modalities["speechSynthesis"] == true && !known_chat)
+                || (modalities.speech_synthesis() && !known_chat)
                 || !(known_chat || unverified || manual)
             {
                 return None;
             }
-            let translation_only = model["translationOnly"] == true
-                || contains(provider.extra.get("translationOnlyModelIds"), id)
+            let translation_only = model.translation_only()
+                || translation_only_ids.contains(id)
                 || (kind == ProviderKind::Ollama && is_plamo_ollama_model(id));
-            let inputs = modalities["input"].as_array();
-            let supports_image = !translation_only
-                && inputs.is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("image")));
-            let supports_pdf = !translation_only
-                && matches!(
-                    kind,
-                    ProviderKind::Gemini
-                        | ProviderKind::Anthropic
-                        | ProviderKind::AnthropicCompat
-                        | ProviderKind::Openai
-                        | ProviderKind::OpenaiCompat
-                )
-                && inputs.is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("pdf")));
-            let mut target = match json!({
-                "providerId": provider.id,
-                "kind": provider.kind,
-                "baseUrl": provider.base_url,
-                "model": id,
-                "translationOnly": translation_only,
-            }) {
-                Value::Object(map) => map,
-                _ => return None,
-            };
-            copy_transport_fields(&provider.extra, &mut target);
+            let supports_image = !translation_only && modalities.supports_input("image");
+            let supports_pdf =
+                !translation_only && kind.spec().supports_pdf && modalities.supports_input("pdf");
             Some(Model {
                 reference: format!("{}:{id}", provider.id),
-                name: model["name"].as_str().unwrap_or(id).to_owned(),
+                name: model.name().unwrap_or(id).to_owned(),
                 provider_name: provider_display_name(provider).to_owned(),
                 kind,
                 raw_model_id: id.to_owned(),
-                target: serde_json::from_value(Value::Object(target)).ok()?,
+                target: transport.clone().target(id.to_owned(), translation_only),
                 local_profile: None,
                 supports_image,
                 supports_pdf,
@@ -307,12 +287,8 @@ pub fn resolved_model<'a>(
                 _ => None,
             })
     });
-    let pin = settings
-        .extra
-        .get("roleModels")
-        .and_then(|pins| pins[mode.id()].as_str());
-    let shared = settings.extra.get("model").and_then(Value::as_str);
-    [temporary, latest, pin, shared]
+    let roles = settings.model_settings();
+    [temporary, latest, roles.pin(mode.into()), roles.shared()]
         .into_iter()
         .flatten()
         .find_map(|reference| {
@@ -339,30 +315,8 @@ pub(crate) fn mode_id(mode: Mode) -> ModeId {
 }
 
 pub fn pair(settings: &SettingsFile, mode: Mode) -> (&str, &str) {
-    let values = settings.extra.get(mode.id());
-    let source = string(values, "source", AUTO_SOURCE);
-    let target = string(
-        values,
-        "target",
-        if mode == Mode::Learn {
-            "英語"
-        } else {
-            "日本語"
-        },
-    );
-    (source, target)
-}
-
-pub fn string<'a>(value: Option<&'a Value>, key: &str, fallback: &'a str) -> &'a str {
-    value
-        .and_then(|value| value[key].as_str())
-        .unwrap_or(fallback)
-}
-
-pub fn bool_setting(value: Option<&Value>, key: &str, fallback: bool) -> bool {
-    value
-        .and_then(|value| value[key].as_bool())
-        .unwrap_or(fallback)
+    let pair = settings.mode_settings(mode).languages();
+    (pair.source, pair.target)
 }
 
 fn contains(array: Option<&Value>, needle: &str) -> bool {
@@ -382,14 +336,7 @@ fn conversation_history(messages: &[ChatMessage]) -> Vec<ConversationTurnInput> 
                     reply: Some(reply),
                     ..
                 } => {
-                    let text = if reply["type"] == "quiz" {
-                        if reply["superseded"] == true {
-                            return None;
-                        }
-                        crate::message::quiz_history_text(reply)?
-                    } else {
-                        reply_text(reply)?.to_owned()
-                    };
+                    let text = reply::history_text(reply)?.into_owned();
                     ("assistant", text, *mode)
                 }
                 ChatMessage::Assistant { reply: None, .. } => return None,
@@ -412,34 +359,17 @@ pub fn run_input(
 ) -> RunTurnInput {
     let [translate, talk, learn] =
         Mode::ALL.map(|mode| exec_config(settings, mode, get_model(mode)));
-    let common = settings.extra.get("common");
+    let common = settings.common_settings();
     RunTurnInput {
         explanation_language: mumo_core::harness::types::ExplanationLanguage::from_locale(
             crate::i18n::current_locale_id(),
         ),
         current_mode: mode_id(current),
-        auto_mode: bool_setting(common, "autoMode", true),
-        approach: if string(common, "approach", preferences::NATURAL) == preferences::LITERAL {
-            Approach::Literal
-        } else {
-            Approach::Natural
-        },
-        detail: match string(common, "detail", preferences::STANDARD) {
-            preferences::CONCISE => DetailLevel::Concise,
-            preferences::DETAILED => DetailLevel::Detailed,
-            _ => DetailLevel::Standard,
-        },
-        glossary_enabled: bool_setting(
-            settings.extra.get(current.id()),
-            "glossary",
-            bool_setting(common, "glossary", true),
-        ),
-        glossary_entries: settings
-            .extra
-            .get("glossary")
-            .cloned()
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default(),
+        auto_mode: common.auto_mode,
+        approach: common.approach,
+        detail: common.detail,
+        glossary_enabled: settings.mode_settings(current).glossary(common.glossary),
+        glossary_entries: settings.glossary_entries(),
         text,
         attachment: None,
         document_passage_retry: false,
@@ -467,9 +397,10 @@ pub fn run_input(
 }
 
 fn exec_config(settings: &SettingsFile, mode: Mode, model: Option<Model>) -> ModeExecConfig {
-    let values = settings.extra.get(mode.id());
-    let (source, target) = pair(settings, mode);
-    let style = string(values, "style", AUTO_STYLE);
+    let values = settings.mode_settings(mode);
+    let pair = values.languages();
+    let (source, target) = (pair.source, pair.target);
+    let style = values.style();
     let style_instruction = style_instruction(settings, mode, model.as_ref());
     ModeExecConfig {
         provider: model.map(|model| model.target),
@@ -486,30 +417,14 @@ fn exec_config(settings: &SettingsFile, mode: Mode, model: Option<Model>) -> Mod
             .into(),
         style_name: style.into(),
         style_instruction,
-        preserve_tokens: Some(
-            string(values, "preserveTokens", preferences::ENABLED) != preferences::DISABLED,
-        ),
-        show_notes: string(values, "notes", preferences::ENABLED) != preferences::DISABLED,
-        show_examples: Some(
-            string(values, "examples", preferences::ENABLED) != preferences::DISABLED,
-        ),
-        talk_variants: Some(string(values, "variants", preferences::STANDARD).into()),
-        learn_kind: Some(match string(values, "kind", preferences::CORRECTION) {
-            preferences::EXPLAIN => LearnKind::Explain,
-            preferences::DRILL => LearnKind::Drill,
-            _ => LearnKind::Correction,
-        }),
-        learn_level: Some(match string(values, "level", preferences::BEGINNER) {
-            preferences::INTERMEDIATE => LearnLevel::Intermediate,
-            preferences::ADVANCED => LearnLevel::Advanced,
-            _ => LearnLevel::Beginner,
-        }),
-        show_suggestion: Some(
-            string(values, "suggestion", preferences::ENABLED) != preferences::DISABLED,
-        ),
-        reading_aid: Some(
-            string(values, "readingAid", preferences::DISABLED) == preferences::ENABLED,
-        ),
+        preserve_tokens: Some(values.preserves_tokens()),
+        show_notes: values.shows_notes(),
+        show_examples: Some(values.shows_examples()),
+        talk_variants: Some(values.talk_variants().into()),
+        learn_kind: Some(values.learn_kind()),
+        learn_level: Some(values.learn_level()),
+        show_suggestion: Some(values.shows_suggestion()),
+        reading_aid: Some(values.reading_aid()),
     }
 }
 
@@ -519,9 +434,9 @@ pub fn style_instruction(
     mode: Mode,
     model: Option<&Model>,
 ) -> Option<String> {
-    let values = settings.extra.get(mode.id());
-    let style = string(values, "style", AUTO_STYLE);
-    let (_, target) = pair(settings, mode);
+    let values = settings.mode_settings(mode);
+    let style = values.style();
+    let target = values.languages().target;
     let mut instruction = PRESET_STYLES
         .iter()
         .find(|preset| preset.name == style)
@@ -537,24 +452,22 @@ pub fn style_instruction(
         && !matches!(model.local_profile.as_deref(), Some("hunyuan" | "index"))
     {
         instruction = (model.local_profile.as_deref() == Some("plamo") && target == "日本語")
-            .then(|| string(values, "japaneseForm", preferences::DEFAULT_JAPANESE_FORM).to_owned());
+            .then(|| values.japanese_form().to_owned());
     }
     instruction.filter(|instruction| !instruction.trim().is_empty())
 }
 
 /// The model Snapshot uses: its own role, then the translate role, then the shared composer model.
 pub fn snapshot_model<'a>(settings: &SettingsFile, models: &'a [Model]) -> Option<&'a Model> {
-    let roles = settings.extra.get("roleModels");
-    let pinned = |role: &str| {
-        roles
-            .and_then(|roles| roles.get(role))
-            .and_then(Value::as_str)
-    };
-    let shared = settings.extra.get("model").and_then(Value::as_str);
-    [pinned("snapshot"), pinned("translate"), shared]
-        .into_iter()
-        .flatten()
-        .find_map(|reference| models.iter().find(|model| model.reference == reference))
+    let roles = settings.model_settings();
+    [
+        roles.pin(ModelRole::Snapshot),
+        roles.pin(ModelRole::Translate),
+        roles.shared(),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|reference| models.iter().find(|model| model.reference == reference))
 }
 
 /// The configuration the Snapshot controller expects, built from the translate settings.
@@ -563,36 +476,20 @@ pub fn snapshot_config(
     models: &[Model],
     active: Option<&Model>,
 ) -> SnapshotSyncConfig {
-    let values = settings.extra.get(Mode::Translate.id());
-    let (source, target) = pair(settings, Mode::Translate);
+    let values = settings.mode_settings(Mode::Translate);
+    let pair = values.languages();
+    let (source, target) = (pair.source, pair.target);
     let source_language = find_language(source).filter(|_| source != AUTO_SOURCE);
     let target_language = find_language(target);
-    let glossary_enabled = bool_setting(
-        values,
-        "glossary",
-        bool_setting(settings.extra.get("common"), "glossary", true),
-    );
-    let glossary: Vec<GlossaryEntryInput> = if glossary_enabled {
-        settings
-            .extra
-            .get("glossary")
-            .cloned()
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default()
+    let glossary = if values.glossary(settings.common_settings().glossary) {
+        settings.glossary_entries()
     } else {
         Vec::new()
     };
+    let snapshot = settings.snapshot_settings();
     SnapshotSyncConfig {
-        enabled: settings
-            .extra
-            .get("snapshotEnabled")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        inpaint_enabled: settings
-            .extra
-            .get("snapshotInpaintEnabled")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        enabled: snapshot.enabled,
+        inpaint_enabled: snapshot.inpaint_enabled,
         target: active.map(|model| model.target.clone()),
         targets_by_ref: models
             .iter()
@@ -606,10 +503,7 @@ pub fn snapshot_config(
                 name: model.name.clone(),
                 provider_id: model.target.provider_id.clone(),
                 provider_name: model.provider_name.clone(),
-                kind: serde_json::to_value(model.target.kind)
-                    .ok()
-                    .and_then(|value| value.as_str().map(str::to_owned))
-                    .unwrap_or_default(),
+                kind: model.target.kind.id().to_owned(),
                 translation_only: model.target.translation_only,
             })
             .collect(),
@@ -623,33 +517,9 @@ pub fn snapshot_config(
             .map_or_else(|| "ja".to_owned(), |language| language.code.to_owned()),
         style_instruction: style_instruction(settings, Mode::Translate, active),
         glossary,
-        capture_hotkey: settings
-            .extra
-            .get("snapshotCaptureHotkey")
-            .and_then(Value::as_str)
-            .unwrap_or("Ctrl+Alt+T")
-            .to_owned(),
-        peek_hotkey: settings
-            .extra
-            .get("snapshotPeekHotkey")
-            .and_then(Value::as_str)
-            .unwrap_or("Ctrl+Alt+Space")
-            .to_owned(),
+        capture_hotkey: snapshot.capture_hotkey.to_owned(),
+        peek_hotkey: snapshot.peek_hotkey.to_owned(),
     }
-}
-
-pub fn reply_text(reply: &Value) -> Option<&str> {
-    [
-        "text",
-        "markdown",
-        "improvedText",
-        "cleanText",
-        "question",
-        "sourceText",
-        "error",
-    ]
-    .into_iter()
-    .find_map(|key| reply[key].as_str().filter(|text| !text.is_empty()))
 }
 
 #[cfg(test)]

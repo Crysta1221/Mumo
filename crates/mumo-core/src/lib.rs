@@ -5,6 +5,7 @@ mod download;
 pub mod harness;
 pub mod language;
 pub mod markdown;
+mod net;
 pub mod paths;
 pub mod quiz;
 pub mod snapshot;

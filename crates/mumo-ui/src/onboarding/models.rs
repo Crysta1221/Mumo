@@ -2,69 +2,39 @@ use crate::{
     components::model_picker::{ModelPicker, model_pickers},
     turn_config::roles::{Role, role_allows, role_pin, set_role_pin},
 };
-use std::collections::BTreeMap;
 
 use gpui_kit::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div,
     prelude::FluentBuilder as _, px, rgb,
 };
-use mumo_core::storage::SettingsFile;
-use serde_json::{Map, Value, json};
+use mumo_core::storage::{SettingsFile, config::ModelSettings};
 
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{ButtonSize, ButtonVariant, ListPopoverList, mumo_button, reveal::reveal_lazy},
-    motion::rgba_alpha,
-    settings::{SettingsChange, has_chatgpt_oauth_provider, parts, render_chatgpt_usage_banner},
-    turn_config::{Model, load_models},
+    providers::render_chatgpt_usage_banner,
+    settings::{RoleUi, SettingsChange, parts},
+    turn_config::Model,
 };
 
 use super::OnboardingView;
 
-impl Role {
-    pub(super) fn onboarding_label(self) -> &'static str {
-        match self {
-            Self::Translate => ui_text!("onboarding.models.role.translate"),
-            Self::Talk => ui_text!("onboarding.models.role.talk"),
-            Self::Learn => ui_text!("onboarding.models.role.learn"),
-            Self::Snapshot => ui_text!("onboarding.models.role.snapshot"),
-        }
-    }
-
-    pub(super) fn description(self) -> &'static str {
-        match self {
-            Self::Translate => ui_text!("onboarding.models.description.translate"),
-            Self::Talk => ui_text!("onboarding.models.description.talk"),
-            Self::Learn => ui_text!("onboarding.models.description.learn"),
-            Self::Snapshot => ui_text!("onboarding.models.description.snapshot"),
-        }
-    }
-}
-fn unassigned_label(role: Role) -> &'static str {
-    if role == Role::Snapshot {
-        ui_text!("onboarding.models.use_translate")
-    } else {
-        ui_text!("onboarding.models.unassigned")
-    }
-}
-
 /// Fill missing roles without changing manual choices. Snapshot inherits Translate.
-fn compute_role_assignments(
-    models: &[Model],
-    existing_roles: &Map<String, Value>,
-) -> BTreeMap<&'static str, Option<String>> {
+fn compute_role_assignments<'a>(
+    models: &'a [Model],
+    existing_roles: ModelSettings<'a>,
+) -> impl Iterator<Item = (Role, Option<String>)> + 'a {
     [Role::Translate, Role::Talk, Role::Learn]
         .into_iter()
-        .map(|role| {
-            let pinned = existing_roles.get(role.key()).and_then(Value::as_str);
+        .map(move |role| {
+            let pinned = existing_roles.pin(role);
             let mut candidates = models.iter().filter(|model| role_allows(model, role));
             let selected = candidates
                 .clone()
                 .find(|model| Some(model.reference.as_str()) == pinned)
                 .or_else(|| candidates.next());
-            (role.key(), selected.map(|model| model.reference.clone()))
+            (role, selected.map(|model| model.reference.clone()))
         })
-        .collect()
 }
 
 impl OnboardingView {
@@ -93,9 +63,9 @@ impl OnboardingView {
             cx,
         );
         if clear && role_pin(&self.store.snapshot(), role).is_none() {
-            self.cleared_roles.insert(role.key());
+            self.cleared_roles.insert(role);
         } else {
-            self.cleared_roles.remove(role.key());
+            self.cleared_roles.remove(&role);
         }
     }
 
@@ -106,41 +76,27 @@ impl OnboardingView {
     /// Report whether assignments changed; the caller owns notifications.
     pub(super) fn save_default_roles(&self, preserve_cleared: bool) -> std::io::Result<bool> {
         let settings = self.store.snapshot();
-        let models = load_models(&self.paths, &settings);
+        let Some(catalog) = &self.catalog else {
+            return Ok(false);
+        };
+        let models = catalog.models.as_slice();
         if models.is_empty() {
             return Ok(false);
         }
-        let existing_roles = settings
-            .extra
-            .get("roleModels")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let mut assignments = compute_role_assignments(&models, &existing_roles);
-        assignments.retain(|key, desired| {
-            !(preserve_cleared && self.cleared_roles.contains(*key))
-                && existing_roles.get(*key).and_then(Value::as_str) != desired.as_deref()
-        });
+        let existing_roles = settings.model_settings();
+        let assignments: Vec<_> = compute_role_assignments(models, existing_roles)
+            .filter(|(role, desired)| {
+                !(preserve_cleared && self.cleared_roles.contains(role))
+                    && existing_roles.pin(*role) != desired.as_deref()
+            })
+            .collect();
         if assignments.is_empty() {
             return Ok(false);
         }
 
         self.store.patch(|settings| {
-            let roles = settings
-                .extra
-                .entry("roleModels".into())
-                .or_insert_with(|| json!({}));
-            if let Some(roles) = roles.as_object_mut() {
-                for (key, desired) in assignments {
-                    match desired {
-                        Some(reference) => {
-                            roles.insert(key.into(), json!(reference));
-                        }
-                        None => {
-                            roles.remove(key);
-                        }
-                    }
-                }
+            for (role, desired) in assignments {
+                settings.set_role_pin(role, desired);
             }
         })?;
         Ok(true)
@@ -181,7 +137,7 @@ impl OnboardingView {
         let (control, _) = ModelPicker {
             role,
             picker,
-            unassigned: unassigned_label(role),
+            unassigned: role.unassigned_label(true),
             accessible: ui_fmt!("onboarding.models.role_accessible", role.onboarding_label()),
             stack_controls,
         }
@@ -226,8 +182,11 @@ impl OnboardingView {
     pub(super) fn render_models(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let settings = self.store.snapshot();
-        let models = load_models(&self.paths, &settings);
-        let stack_controls = window.viewport_size().width < px(640.);
+        let Some(catalog) = &self.catalog else {
+            return self.catalog_loading();
+        };
+        let models = catalog.models.as_slice();
+        let stack_controls = Role::should_stack_controls(window);
 
         if models.is_empty() {
             return parts::group_surface(&p)
@@ -235,13 +194,13 @@ impl OnboardingView {
                 .into_any_element();
         }
 
-        let has_chat_model = models.iter().any(|m| role_allows(m, Role::Talk));
+        let has_chat_model = Role::has_chat_model(models);
         let missing_role = [Role::Translate, Role::Talk, Role::Learn]
             .into_iter()
             .any(|role| {
                 role_pin(&settings, role).is_none() && models.iter().any(|m| role_allows(m, role))
             });
-        let show_chatgpt_usage = has_chatgpt_oauth_provider(&self.paths);
+        let show_chatgpt_usage = catalog.has_chatgpt_oauth;
 
         let header = div()
             .flex()
@@ -290,7 +249,7 @@ impl OnboardingView {
             Role::Translate,
             &self.model_pickers[0],
             &settings,
-            &models,
+            models,
             false,
             stack_controls,
             cx,
@@ -302,18 +261,17 @@ impl OnboardingView {
             reveal_lazy("ob-models-overrides", overrides_open, move |window, cx| {
                 weak.update(cx, |this, cx| {
                     let settings = this.store.snapshot();
-                    let models = load_models(&this.paths, &settings);
-                    let stack_controls = window.viewport_size().width < px(640.);
+                    let Some(catalog) = &this.catalog else {
+                        return this.catalog_loading();
+                    };
+                    let stack_controls = Role::should_stack_controls(window);
                     let mut card = parts::group_surface(&this.palette);
-                    for (offset, role) in [Role::Talk, Role::Learn, Role::Snapshot]
-                        .into_iter()
-                        .enumerate()
-                    {
+                    for (offset, role) in Role::OVERRIDE_ROLES.into_iter().enumerate() {
                         card = card.child(this.render_role_row(
                             role,
                             &this.model_pickers[offset + 1],
                             &settings,
-                            &models,
+                            &catalog.models,
                             offset > 0,
                             stack_controls,
                             cx,
@@ -333,33 +291,10 @@ impl OnboardingView {
             .child(translate_card);
 
         if !has_chat_model {
-            root = root.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .px(px(14.))
-                    .py(px(10.))
-                    .rounded(px(14.))
-                    .border_1()
-                    .border_color(parts::surface_border(&p))
-                    .bg(rgba_alpha(p.muted, 0.45))
-                    .child(
-                        div()
-                            .pt(px(2.))
-                            .text_color(rgb(p.muted_foreground.rgb()))
-                            .child(icon(I::Info, 15.)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.))
-                            .line_height(px(17.))
-                            .text_color(rgb(p.muted_foreground.rgb()))
-                            .child(ui_text!("onboarding.models.translation_only_notice")),
-                    ),
-            );
+            root = root.child(Role::translation_only_banner(
+                ui_text!("onboarding.models.translation_only_notice"),
+                &p,
+            ));
         }
 
         if show_chatgpt_usage {

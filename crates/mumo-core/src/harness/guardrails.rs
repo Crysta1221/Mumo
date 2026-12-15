@@ -186,14 +186,12 @@ fn words(text: &str) -> Vec<&str> {
         .collect()
 }
 
-pub(super) fn check_output(system: &str, output: &str) -> Result<(), String> {
-    const WORDS: usize = 10;
-    let system = system.to_lowercase();
+const PROTECTED_NGRAM_WORDS: usize = 10;
+
+fn check_output_against(protected: &HashSet<&[&str]>, output: &str) -> Result<(), String> {
     let output = output.to_lowercase();
-    let system_words = words(&system);
-    let protected: HashSet<_> = system_words.windows(WORDS).collect();
     if words(&output)
-        .windows(WORDS)
+        .windows(PROTECTED_NGRAM_WORDS)
         .any(|window| protected.contains(window))
     {
         return Err(RESPONSE_BLOCKED.to_string());
@@ -201,16 +199,38 @@ pub(super) fn check_output(system: &str, output: &str) -> Result<(), String> {
     Ok(())
 }
 
-// JSON escaping can separate words in the raw response, so inspect decoded string values as well.
-pub(super) fn check_json(system: &str, value: &Value) -> Result<(), String> {
+pub(super) fn check_output(system: &str, output: &str) -> Result<(), String> {
+    let system = system.to_lowercase();
+    let system_words = words(&system);
+    let protected: HashSet<&[&str]> = system_words.windows(PROTECTED_NGRAM_WORDS).collect();
+    if protected.is_empty() {
+        return Ok(());
+    }
+    check_output_against(&protected, output)
+}
+
+fn check_json_against(protected: &HashSet<&[&str]>, value: &Value) -> Result<(), String> {
     match value {
-        Value::String(text) => check_output(system, text),
-        Value::Array(items) => items.iter().try_for_each(|item| check_json(system, item)),
+        Value::String(text) => check_output_against(protected, text),
+        Value::Array(items) => items
+            .iter()
+            .try_for_each(|item| check_json_against(protected, item)),
         Value::Object(entries) => entries
             .values()
-            .try_for_each(|value| check_json(system, value)),
+            .try_for_each(|value| check_json_against(protected, value)),
         _ => Ok(()),
     }
+}
+
+// JSON escaping can separate words in the raw response, so inspect decoded string values as well.
+pub(super) fn check_json(system: &str, value: &Value) -> Result<(), String> {
+    let system = system.to_lowercase();
+    let system_words = words(&system);
+    let protected: HashSet<&[&str]> = system_words.windows(PROTECTED_NGRAM_WORDS).collect();
+    if protected.is_empty() {
+        return Ok(());
+    }
+    check_json_against(&protected, value)
 }
 
 pub(super) fn filter_provider_error(system: &str, error: String) -> String {

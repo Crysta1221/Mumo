@@ -20,14 +20,19 @@ impl OnboardingView {
             .find(|pr| pr.id == preset_id)
             .map_or("Space", |pr| pr.name);
 
-        let providers = crate::onboarding::list_providers(&self.paths);
-        let local_models =
-            mumo_core::byok::managed_local::local_models_list(&self.paths).unwrap_or_default();
-        let mut provider_names: Vec<String> = providers
+        let Some(catalog) = &self.catalog else {
+            return self.catalog_loading();
+        };
+        let mut provider_names: Vec<String> = catalog
+            .providers
             .iter()
             .map(|pr| crate::turn_config::provider_display_name(pr).to_owned())
             .collect();
-        if !local_models.is_empty() {
+        if catalog
+            .local
+            .as_ref()
+            .is_some_and(|models| !models.is_empty())
+        {
             provider_names.push(ui_text!("onboarding.providers.local_title").to_owned());
         }
         let provider_summary = if provider_names.is_empty() {
@@ -36,7 +41,7 @@ impl OnboardingView {
             provider_names.join("・")
         };
 
-        let models = load_models(&self.paths, &settings);
+        let models = &catalog.models;
         let find_model = |role: Role| -> Option<String> {
             role_pin(&settings, role)
                 .and_then(|pin| {

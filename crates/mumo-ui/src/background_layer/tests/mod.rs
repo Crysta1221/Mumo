@@ -32,3 +32,82 @@ fn samples_bgra_at_pixel_centers_and_reuses_full_size_images() {
         &[5, 20, 90, 200, 25, 20, 90, 200]
     );
 }
+
+#[test]
+fn probes_are_rate_limited_without_scheduling_duplicate_loads() {
+    let now = Instant::now();
+    let mut source = WallpaperSource {
+        check_after: Some(now),
+        ..WallpaperSource::default()
+    };
+    assert!(source.begin_probe(now));
+    assert!(!source.begin_probe(now + IMAGE_CHECK_INTERVAL));
+    source.end_probe(now);
+    assert!(!source.begin_probe(now));
+    assert!(source.begin_probe(now + IMAGE_CHECK_INTERVAL));
+}
+
+struct TestImage(PathBuf);
+
+impl TestImage {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!("mumo-wallpaper-{}.bmp", uuid::Uuid::new_v4())))
+    }
+
+    fn write(&self, width: u32) {
+        image::RgbaImage::from_pixel(width, 3, image::Rgba([50, 60, 70, 255]))
+            .save(&self.0)
+            .unwrap();
+    }
+}
+
+impl Drop for TestImage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[test]
+fn a_missing_background_recovers_and_same_path_changes_are_detected() {
+    let file = TestImage::new();
+    assert!(matches!(
+        probe_image(&file.0, None),
+        ImageProbe::Unavailable
+    ));
+    file.write(5);
+    let ImageProbe::Updated(first, image) = probe_image(&file.0, None) else {
+        panic!("restored image should load");
+    };
+    assert_eq!(dimensions(&image), (5, 3));
+    assert!(matches!(
+        probe_image(&file.0, Some(first)),
+        ImageProbe::Unchanged
+    ));
+
+    file.write(13);
+    let ImageProbe::Updated(second, image) = probe_image(&file.0, Some(first)) else {
+        panic!("same path with changed content should load");
+    };
+    assert_ne!(first, second);
+    assert_eq!(dimensions(&image), (13, 3));
+    assert!(first.decode(&file.0).is_none());
+}
+
+#[test]
+fn explicit_reload_loads_an_image_even_when_the_version_has_not_changed() {
+    let file = TestImage::new();
+    file.write(3);
+    let ImageProbe::Updated(first, image) = probe_image(&file.0, None) else {
+        panic!("valid image should load");
+    };
+    assert!(matches!(
+        probe_image(&file.0, Some(first)),
+        ImageProbe::Unchanged
+    ));
+    // An explicit reload creates a new source slot and does not pass the previous version.
+    let ImageProbe::Updated(version, reloaded) = probe_image(&file.0, None) else {
+        panic!("forced probe should decode the same file");
+    };
+    assert_eq!(first, version);
+    assert!(!Arc::ptr_eq(&image, &reloaded));
+}

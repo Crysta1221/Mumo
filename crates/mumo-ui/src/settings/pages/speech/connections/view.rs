@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::dialog::confirm_delete_dialog;
+use crate::components::{dialog::confirm_delete_dialog, input::ApiKeyAction};
 
 impl SettingsView {
     pub(in super::super) fn speech_editor_subpage(
@@ -15,9 +15,9 @@ impl SettingsView {
             return div().into_any_element();
         };
         let meta = speech_ctrl.read(cx).engine_meta(&ed.initial.kind);
-        let hint = meta.and_then(|m| m.hint.as_deref());
-        let address_kind = meta.and_then(|m| m.address.as_deref());
-        let has_auth = meta.is_some_and(|m| m.api_key_required.is_some());
+        let hint = meta.and_then(|m| m.hint);
+        let address_kind = meta.and_then(|m| m.address);
+        let has_auth = meta.is_some_and(|m| m.api_key.is_some());
         let busy = ed.busy();
         let model_choice = meta.map_or(ModelChoice::None, |m| m.model_choice);
 
@@ -27,7 +27,7 @@ impl SettingsView {
                 .flex_col()
                 .gap(px(6.))
                 .child(field_label(
-                    ui_text!("settings.speech.open_speech_editor.connection"),
+                    ui_text!("settings.speech.fields.connection"),
                     &p,
                 ))
                 .child(input_shell(&p, Input::new(&ed.name_input)))
@@ -52,7 +52,7 @@ impl SettingsView {
                     .flex_col()
                     .gap(px(6.))
                     .child(field_label(
-                        ui_text!("settings.speech.speech_editor_subpage.url"),
+                        ui_text!("settings.speech.fields.base_url"),
                         &p,
                     ))
                     .child(input_shell(&p, Input::new(&ed.url_input)))
@@ -67,7 +67,7 @@ impl SettingsView {
                     .flex_col()
                     .gap(px(6.))
                     .child(field_label(
-                        ui_text!("settings.speech.open_speech_editor.model"),
+                        ui_text!("settings.speech.fields.model"),
                         &p,
                     ))
                     .child(input_shell(&p, Input::new(&ed.model_input)))
@@ -76,56 +76,45 @@ impl SettingsView {
         }
 
         if has_auth {
+            let label = if meta.is_some_and(|meta| meta.api_key.is_some_and(|rule| rule.required)) {
+                ui_text!("settings.providers.form.api_key")
+            } else {
+                ui_text!("settings.providers.form.api_key_optional")
+            };
             body.push(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(field_label(
-                                ui_text!("settings.speech.open_speech_editor.api_key"),
-                                &p,
-                            ))
-                            .when(ed.key_saved && !ed.forget_key, |row| {
-                                row.child(
-                                    mumo_button(
-                                        "speech-forget-key",
-                                        ButtonVariant::Ghost,
-                                        ButtonSize::Xs,
-                                        &p,
-                                    )
-                                    .disabled(busy)
-                                    .child(ui_text!(
-                                        "settings.speech.speech_editor_subpage.save_key_delete"
-                                    ))
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            if let Some(st) = &mut this.speech_state
-                                                && let Some(editor) = &mut st.editor
-                                            {
-                                                editor.forget_key = true;
-                                                cx.notify();
-                                            }
-                                        },
-                                    )),
-                                )
-                            }),
-                    )
-                    .child(ed.key_input.render("speech-key-reveal", busy, &p, cx))
-                    .when(ed.key_saved && !ed.forget_key, |col| {
-                        col.child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(rgb(p.muted_foreground.rgb()))
-                                .child(ui_text!(
-                                    "settings.speech.speech_editor_subpage.key_input_required"
-                                )),
-                        )
-                    })
+                    .gap(px(8.))
+                    .child(field_label(label, &p))
+                    .child(ed.key_input.api_key_row(
+                        ed.key_saved,
+                        ed.original_key.is_some(),
+                        busy,
+                        &p,
+                        cx,
+                        |this, action, window, cx| {
+                            let Some(editor) = this
+                                .speech_state
+                                .as_mut()
+                                .and_then(|state| state.editor.as_mut())
+                                .filter(|ed| ed.key_saved && !ed.busy())
+                            else {
+                                return;
+                            };
+                            match action {
+                                ApiKeyAction::Edit => this.edit_speech_key(window, cx),
+                                ApiKeyAction::Cancel => {
+                                    editor.original_key = None;
+                                    editor.key_input.clear(window, cx);
+                                }
+                                ApiKeyAction::Delete => {
+                                    editor.confirm_delete = Some(SpeechDeletion::Key);
+                                }
+                            }
+                            cx.notify();
+                        },
+                    ))
                     .into_any_element(),
             );
         }
@@ -138,12 +127,7 @@ impl SettingsView {
                 "speech-ed-back",
                 busy,
                 &p,
-                cx.listener(|this, _, _, cx| {
-                    if let Some(st) = &mut this.speech_state {
-                        st.editor = None;
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|this, _, window, cx| this.back(window, cx)),
             ))
             .child(
                 div()
@@ -172,7 +156,7 @@ impl SettingsView {
                         if let Some(st) = &mut this.speech_state
                             && let Some(editor) = &mut st.editor
                         {
-                            editor.confirm_delete = true;
+                            editor.confirm_delete = Some(SpeechDeletion::Connection);
                             cx.notify();
                         }
                     })),
@@ -188,12 +172,7 @@ impl SettingsView {
                 )
                 .disabled(busy)
                 .child(ui_text!("common.cancel"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(st) = &mut this.speech_state {
-                        st.editor = None;
-                        cx.notify();
-                    }
-                })),
+                .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
             )
             .child(
                 mumo_button(
@@ -203,11 +182,7 @@ impl SettingsView {
                     &p,
                 )
                 .disabled(busy)
-                .child(if ed.saving {
-                    ui_text!("settings.speech.speech_editor_subpage.label_4")
-                } else {
-                    ui_text!("common.save")
-                })
+                .child(ui_text!("common.save"))
                 .on_click(cx.listener(|this, _, window, cx| this.save_speech_editor(window, cx))),
             )
             .into_any_element();
@@ -228,21 +203,30 @@ impl SettingsView {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let editor = self.speech_state.as_ref()?.editor.as_ref()?;
-        if !editor.confirm_delete {
-            return None;
-        }
-        let confirm_name = &editor.initial.name;
+        let deletion = editor.confirm_delete?;
+        let (id, title, description) = match deletion {
+            SpeechDeletion::Key => (
+                "speech-key-delete-confirm",
+                ui_text!("settings.providers.confirmations.api_key_delete"),
+                ui_text!("settings.providers.confirmations.delete_key_description").to_owned(),
+            ),
+            SpeechDeletion::Connection => (
+                "speech-conn-delete-confirm",
+                ui_text!("settings.speech.speech_confirmation.connection_delete"),
+                ui_fmt!(
+                    "settings.speech.speech_confirmation.delete_language_voice",
+                    confirm_name = editor.initial.name
+                ),
+            ),
+        };
         let busy = editor.saving;
         let p = self.palette;
         let scheme = self.scheme;
         Some(confirm_delete_dialog(
-            "speech-conn-delete-confirm",
+            id,
             true,
-            ui_text!("settings.speech.speech_confirmation.connection_delete"),
-            ui_fmt!(
-                "settings.speech.speech_confirmation.delete_language_voice",
-                confirm_name = confirm_name
-            ),
+            title,
+            description,
             ui_text!("common.delete"),
             busy,
             &p,
@@ -251,11 +235,14 @@ impl SettingsView {
                 if let Some(st) = &mut this.speech_state
                     && let Some(editor) = &mut st.editor
                 {
-                    editor.confirm_delete = false;
+                    editor.confirm_delete = None;
                     cx.notify();
                 }
             }),
-            cx.listener(|this, _, _, cx| this.delete_speech_editor(cx)),
+            cx.listener(move |this, _, _, cx| match deletion {
+                SpeechDeletion::Key => this.delete_speech_key(cx),
+                SpeechDeletion::Connection => this.delete_speech_editor(cx),
+            }),
         ))
     }
 }

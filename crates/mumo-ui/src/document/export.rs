@@ -101,15 +101,15 @@ impl DocumentView {
                 div()
                     .text_size(px(17.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(ui_text!("pdf.export.export_dialog.export")),
+                    .child(ui_text!("pdf.export.dialog_title")),
             )
             .child(
                 div()
                     .text_color(rgb(palette.muted_foreground.rgb()))
                     .child(if cancelling {
-                        ui_text!("pdf.export.export_dialog.label").into()
+                        ui_text!("pdf.export.cancelling").into()
                     } else {
-                        ui_fmt!("pdf.export.export_dialog.page",
+                        ui_fmt!("pdf.export.page_progress",
                             done = done,
                             total = total
                         )
@@ -140,7 +140,7 @@ impl DocumentView {
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_export(cx))),
                 ),
             );
-        let scheme = if mumo_core::theme::Oklch::from_color(palette.background).l < 0.5 {
+        let scheme = if palette.is_dark() {
             ColorScheme::Dark
         } else {
             ColorScheme::Light

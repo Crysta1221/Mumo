@@ -3,10 +3,7 @@ mod view;
 
 use crate::snapshot_download::DownloadPhase;
 use crate::turn_config::roles::{Role, role_allows, role_pin};
-use gpui_kit::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder as _, px, rgb,
-};
+use gpui_kit::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, div, px};
 use mumo_core::{
     snapshot::models,
     theme::{DEFAULT_THEME_ID, PRESETS},
@@ -14,17 +11,11 @@ use mumo_core::{
 use serde_json::{Value, json};
 
 use crate::{
-    assets::{PhosphorIcon as I, PhosphorWeight, icon, icon_weighted},
-    components::{
-        ButtonSize, ButtonVariant, DialogSize, mumo_button, mumo_dialog, mumo_icon_button,
-        mumo_switch,
-    },
-    motion::rgba_alpha,
+    components::{ButtonSize, ButtonVariant, mumo_button, mumo_switch},
     settings::{
         SettingsChange,
         parts::{group_row, group_surface, row_copy},
     },
-    turn_config::load_models,
 };
 
 use super::{OnboardingView, Step};
@@ -126,6 +117,13 @@ impl OnboardingView {
             },
             cx,
         );
+    }
+
+    pub(super) fn close_snapshot_download(&mut self, cx: &mut Context<Self>) {
+        if !self.is_snapshot_download_active() {
+            self.snapshot_dialog = None;
+            cx.notify();
+        }
     }
 
     fn cancel_snapshot_download(&mut self, cx: &mut Context<Self>) {

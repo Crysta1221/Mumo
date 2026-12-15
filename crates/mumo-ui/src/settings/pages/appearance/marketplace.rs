@@ -30,6 +30,15 @@ pub(super) enum ImportDialog {
     Marketplace(Box<Marketplace>),
 }
 
+impl ImportDialog {
+    pub(super) fn input(&self) -> Option<&Entity<InputState>> {
+        match self {
+            Self::Marketplace(marketplace) => Some(&marketplace.input),
+            _ => None,
+        }
+    }
+}
+
 pub(super) struct Marketplace {
     id: Uuid,
     registry: Registry,
@@ -88,12 +97,7 @@ impl SettingsView {
             return false;
         };
         match &state.import_dialog {
-            Some(ImportDialog::Marketplace(marketplace)) => {
-                if marketplace.input.read(cx).is_composing() {
-                    return true;
-                }
-            }
-            Some(ImportDialog::Reading(_)) => {}
+            Some(ImportDialog::Marketplace(_) | ImportDialog::Reading(_)) => {}
             Some(ImportDialog::File(_)) => return true,
             None => return false,
         }
@@ -354,7 +358,7 @@ impl SettingsView {
                         self.import_header(ui_text!("settings.appearance.marketplace.title"), cx),
                     )
                     .child(theme_loading(
-                        ui_text!("settings.appearance.import_theme_file.reading"),
+                        ui_text!("settings.appearance.theme_import.reading"),
                         &self.palette,
                         cx,
                     ))

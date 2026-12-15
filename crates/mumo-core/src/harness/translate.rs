@@ -7,7 +7,7 @@ use crate::byok::{AttachmentInput, EMPTY_RESPONSE, PreparedTarget};
 
 use super::guardrails;
 use super::json::{parse_err, parse_repaired_value, run_json_task, strip_think_blocks};
-use super::local_translation::{LocalTranslationHints, plamo_form};
+use super::local_translation::{LocalTranslationHints, build_local_profile_prompt, plamo_form};
 use super::prompt::{
     approach_translate_instruction, build_glossary_block, build_history_block,
     detail_notes_instruction, preserve_tokens_instruction, resolve_style_line, xml_block,
@@ -266,93 +266,48 @@ pub(super) async fn execute_translate(
     let notes_schema = input
         .explanation_language
         .schema(TRANSLATION_WITH_NOTES_SCHEMA);
-    let (system_prompt, user_prompt) = if matches!(target.local_profile, Some(Profile::Plamo)) {
-        let code = input
+    let local_prompt = if local_translation {
+        let target_code = input
             .known_languages
             .iter()
             .find(|language| language.name == target_lang)
             .map_or(cfg.target_lang_code.as_str(), |language| {
                 language.code.as_str()
             });
-        let valid_code = |code: &str| {
-            !code.is_empty()
-                && code
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
-        };
-        if !valid_code(code) {
-            return Err("翻訳先の言語コードを確認してください。".into());
-        }
-        let mut settings = format!(
-            "[plamo-translate]\ntarget_lang={}",
-            code.to_ascii_lowercase()
-        );
-        let source = if is_adjust {
+        let source_code = if is_adjust {
             input
                 .quote
                 .as_ref()
                 .and_then(|quote| quote.target.as_deref())
         } else {
             (!auto_source).then_some(cfg.source_lang.as_str())
-        };
-        if let Some(source) = source
-            .and_then(|name| {
-                input
-                    .known_languages
-                    .iter()
-                    .find(|language| language.name == name)
-            })
-            .filter(|language| valid_code(&language.code))
-        {
-            settings.push_str(&format!(
-                "\nsource_lang={}",
-                source.code.to_ascii_lowercase()
-            ));
         }
-        let form = plamo_form(style_name, code);
-        let hints = LocalTranslationHints::new(
-            input,
+        .and_then(|name| {
+            input
+                .known_languages
+                .iter()
+                .find(|language| language.name == name)
+        })
+        .map(|language| language.code.as_str());
+        let hints =
+            LocalTranslationHints::new(input, style_name, style_instruction, document_context);
+        build_local_profile_prompt(
+            target.local_profile,
             plain_text,
-            style_name,
-            style_instruction,
-            document_context,
-        );
-        hints.append_plamo_options(&mut settings, form);
-        applied_style = form.is_some();
-        (settings, plain_text.to_string())
-    } else if matches!(target.local_profile, Some(Profile::Hunyuan)) {
-        let hints = LocalTranslationHints::new(
-            input,
-            plain_text,
-            style_name,
-            style_instruction,
-            document_context,
-        );
-        applied_style = hints.style.is_some();
-        (
-            String::new(),
-            hints.hunyuan_prompt(target_lang_eng, plain_text),
-        )
-    } else if matches!(target.local_profile, Some(Profile::TranslateGemma)) {
-        (
-            String::new(),
-            format!(
-                "Translate the following text into {target_lang_eng}. Reply with ONLY the translation.\n\nText:\n{plain_text}"
-            ),
-        )
-    } else if matches!(target.local_profile, Some(Profile::Index)) {
-        let hints = LocalTranslationHints::new(
-            input,
-            plain_text,
-            style_name,
-            style_instruction,
-            document_context,
-        );
-        applied_style = hints.style.is_some();
-        (
-            String::new(),
-            hints.index_prompt(target_lang_eng, plain_text),
-        )
+            target_lang_eng,
+            Some(target_code),
+            source_code,
+            plamo_form(style_name, target_code),
+            &hints,
+        )?
+    } else {
+        None
+    };
+    let (system_prompt, user_prompt) = if let Some(prompt) = local_prompt {
+        if let Some(style_applied) = prompt.applied_style {
+            applied_style = style_applied;
+        }
+        (prompt.system, prompt.user)
     } else if plamo {
         let source = if is_adjust {
             input

@@ -19,7 +19,8 @@ use gpui_kit::{
 use mumo_core::{
     harness::types::QuoteInput,
     language::AUTO_SOURCE,
-    storage::{ChatMessage, Mode},
+    quiz::Quiz,
+    storage::{ChatMessage, Mode, Reply, ReplyBody, ReplyKind, reply::ErrorReply},
     theme::{ColorScheme, ThemePalette, mode_palette},
 };
 use serde_json::Value;
@@ -46,7 +47,6 @@ use correction::correction_view;
 use document::{document_card, document_error_card, document_surface, pdf_badge, pdf_card_labels};
 pub(crate) use markdown::markdown_view;
 use quiz::quiz_card;
-pub(crate) use quiz::quiz_history_text;
 use translation::{language_pair, translation_card};
 
 const COPIED_FEEDBACK_MS: u64 = 1500;
@@ -96,13 +96,14 @@ pub struct MessageState<'a> {
     pub back_retriable: bool,
     pub arrived_at: Option<Instant>,
     pub actions: CardActionHandler,
-    pub quiz: Option<QuizState>,
+    pub quiz: Option<QuizState<'a>>,
 }
 
 /// The workspace state a live quiz card needs to render and answer.
-pub struct QuizState {
+pub struct QuizState<'a> {
     /// The assistant message id, used to keep element ids unique across quiz cards.
     pub key: String,
+    pub quiz: Option<&'a Quiz>,
     pub picked: Option<usize>,
     pub input: Option<Entity<InputState>>,
     pub focus: FocusHandle,
@@ -199,7 +200,8 @@ impl Render for StreamView {
                                 .text_color(rgb(palette.muted_foreground.rgb()))
                                 .child(ui_text!("messages.processing"))
                                 .children(self.document_progress.map(|(completed, total)| {
-                                    div().child(ui_fmt!("messages.render.page",
+                                    div().child(ui_fmt!(
+                                        "messages.document.translation_progress",
                                         completed = completed,
                                         total = total
                                     ))
@@ -226,7 +228,7 @@ pub fn mode_divider(mode: Mode, switched: bool, scheme: ColorScheme) -> AnyEleme
         Mode::Learn => ui_text!("common.learn"),
     };
     let text = if switched {
-        ui_fmt!("messages.mode_divider.label", label = label)
+        ui_fmt!("messages.mode_divider.switched", label = label)
     } else {
         label.to_owned()
     };
@@ -258,7 +260,7 @@ pub fn mode_divider(mode: Mode, switched: bool, scheme: ColorScheme) -> AnyEleme
 
 pub fn user_message(
     message: &ChatMessage,
-    next_reply: Option<&Value>,
+    next_reply: Option<&Reply>,
     palette: &ThemePalette,
     window: &mut Window,
     cx: &mut App,
@@ -280,17 +282,12 @@ pub fn user_message(
         .filter(|file| file["mimeType"] == "application/pdf");
     let quote = extra.get("quote");
     let quote_text = quote.and_then(|quote| quote["text"].as_str());
-    let translation = next_reply.filter(|reply| reply["type"] == "translation");
-    let target = translation.and_then(|reply| reply["target"].as_str());
+    let translation = next_reply.and_then(Reply::translation);
+    let target = translation.and_then(|reply| reply.target());
     let source = translation
-        .and_then(|reply| {
-            reply["detectedLanguage"]
-                .as_str()
-                .filter(|name| !name.is_empty())
-                .or_else(|| reply["source"].as_str())
-        })
+        .and_then(|reply| reply.preferred_source())
         .filter(|name| *name != AUTO_SOURCE)
-        .unwrap_or(ui_text!("messages.user_message.language"));
+        .unwrap_or(ui_text!("messages.user_message.language_undetected"));
     let show_body = pdf.is_none()
         || !text.is_empty()
         || quote_text.is_some()
@@ -425,9 +422,9 @@ pub fn user_message(
                                     .text_color(rgba_alpha(palette.accent_foreground, 0.80))
                                     .child(icon(mode_icon(Mode::Learn), 13.))
                                     .child(match learn_kind {
-                                        Some(kind) => ui_fmt!("messages.user_message.label",
-                                            kind = kind
-                                        ),
+                                        Some(kind) => {
+                                            ui_fmt!("messages.user_message.learn_kind", kind = kind)
+                                        }
                                         None => ui_text!("common.learn").to_owned(),
                                     }),
                             )
@@ -448,7 +445,7 @@ pub fn user_message(
                             attachment
                                 .as_ref()
                                 .and(translation)
-                                .and_then(|reply| reply["sourceText"].as_str()),
+                                .and_then(|reply| reply.source_text()),
                             |bubble, source| {
                                 bubble.child(div().mt(px(8.)).child(source.to_owned()))
                             },
@@ -456,13 +453,14 @@ pub fn user_message(
                         .children(
                             [
                                 ("style", ui_text!("common.writing_style")),
-                                ("language", ui_text!("messages.user_message.language_2")),
+                                ("language", ui_text!("messages.user_message.language_label")),
                             ]
                             .into_iter()
                             .filter_map(|(key, label)| {
                                 quote.and_then(|quote| quote[key].as_str()).map(|choice| {
                                     div().mt(px(4.)).font_weight(FontWeight::SEMIBOLD).child(
-                                        ui_fmt!("messages.user_message.label_2",
+                                        ui_fmt!(
+                                            "messages.user_message.set_choice",
                                             label = label,
                                             choice = choice
                                         ),
@@ -477,60 +475,60 @@ pub fn user_message(
 
 pub fn reply_message(
     id: String,
-    reply: &Value,
+    reply: &Reply,
     palette: &ThemePalette,
     state: &MessageState,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let kind = reply["type"].as_str().unwrap_or("");
-    let back_error = reply["backError"].as_str();
-    let back_ready = kind == "translation"
-        && reply["back"]
-            .as_str()
-            .is_some_and(|text| !text.trim().is_empty());
+    let kind = reply.kind();
+    let translation = reply.translation();
+    let back_error = translation.and_then(|reply| reply.back_error());
+    let back_ready = translation
+        .and_then(|reply| reply.back())
+        .is_some_and(|text| !text.trim().is_empty());
 
     let (status_label, mood, thinking) = match kind {
-        "document" => (ui_text!("common.translated"), AvatarMood::Happy, false),
-        "error" if state.document_name.is_some() => (
+        ReplyKind::Document => (ui_text!("common.translated"), AvatarMood::Happy, false),
+        ReplyKind::Error if state.document_name.is_some() => (
             ui_text!("messages.translation_failed"),
             AvatarMood::Sad,
             false,
         ),
-        "translation" if state.back_open && state.back_busy => (
+        ReplyKind::Translation if state.back_open && state.back_busy => (
             ui_text!("messages.back_translating"),
             AvatarMood::Thinking,
             true,
         ),
-        "translation" if state.back_open && back_error.is_some() && !back_ready => (
+        ReplyKind::Translation if state.back_open && back_error.is_some() && !back_ready => (
             ui_text!("messages.back_translation_failed"),
             AvatarMood::Sad,
             false,
         ),
-        "translation" if state.back_open => (
+        ReplyKind::Translation if state.back_open => (
             ui_text!("messages.back_translated"),
             AvatarMood::Happy,
             false,
         ),
-        "translation" => (ui_text!("common.translated"), AvatarMood::Happy, false),
-        "answer" => (ui_text!("messages.answered"), AvatarMood::Happy, false),
-        "correction" => (ui_text!("messages.corrected"), AvatarMood::Happy, false),
-        "quiz" => (ui_text!("messages.quiz_ready"), AvatarMood::Happy, false),
-        "error" => (ui_text!("messages.error_occurred"), AvatarMood::Sad, false),
-        _ => (ui_text!("messages.answered"), AvatarMood::Neutral, false),
+        ReplyKind::Translation => (ui_text!("common.translated"), AvatarMood::Happy, false),
+        ReplyKind::Answer => (ui_text!("messages.answered"), AvatarMood::Happy, false),
+        ReplyKind::Correction => (ui_text!("messages.corrected"), AvatarMood::Happy, false),
+        ReplyKind::Quiz => (ui_text!("messages.quiz_ready"), AvatarMood::Happy, false),
+        ReplyKind::Error => (ui_text!("messages.error_occurred"), AvatarMood::Sad, false),
+        ReplyKind::Other => (ui_text!("messages.answered"), AvatarMood::Neutral, false),
     };
 
-    let body: AnyElement = match kind {
-        "answer" => markdown_view(
-            reply["markdown"].as_str().unwrap_or(""),
+    let body: AnyElement = match reply.body() {
+        ReplyBody::Answer(reply) => markdown_view(
+            reply.markdown().unwrap_or_default(),
             Some(state),
             palette,
             state.scheme,
         )
         .into_any_element(),
-        "translation" => translation_card(&id, reply, palette, state, window, cx),
-        "correction" => correction_view(reply, palette, state, window, cx),
-        "quiz" => match &state.quiz {
+        ReplyBody::Translation(reply) => translation_card(&id, reply, palette, state, window, cx),
+        ReplyBody::Correction(reply) => correction_view(reply, palette, state, window, cx),
+        ReplyBody::Quiz(reply) => match &state.quiz {
             Some(quiz) => quiz_card(reply, palette, quiz, state, cx),
             None => div()
                 .flex()
@@ -541,29 +539,27 @@ pub fn reply_message(
                         .text_size(px(12.))
                         .text_color(rgb(palette.primary.rgb()))
                         .child(
-                            reply["topic"]
-                                .as_str()
-                                .unwrap_or(ui_text!("messages.reply_message.label"))
+                            reply
+                                .topic()
+                                .unwrap_or(ui_text!("messages.quiz.exercise"))
                                 .to_owned(),
                         ),
                 )
                 .child(markdown_view(
-                    reply["prompt"].as_str().unwrap_or(""),
+                    reply.prompt().unwrap_or_default(),
                     Some(state),
                     palette,
                     state.scheme,
                 ))
                 .into_any_element(),
         },
-        "document" => document_card(&id, reply, palette, state, window, cx),
-        "error" if state.document_name.is_some() => document_error_card(&id, reply, palette, state),
-        "error" => error_reply_card(&id, reply, palette, state),
-        _ => div()
-            .child(
-                crate::turn_config::reply_text(reply)
-                    .unwrap_or_default()
-                    .to_owned(),
-            )
+        ReplyBody::Document(reply) => document_card(&id, reply, palette, state, window, cx),
+        ReplyBody::Error(reply) if state.document_name.is_some() => {
+            document_error_card(&id, reply, palette, state)
+        }
+        ReplyBody::Error(reply) => error_reply_card(&id, reply, palette, state),
+        ReplyBody::Other => div()
+            .child(reply.history_text().unwrap_or_default().to_owned())
             .into_any_element(),
     };
 
@@ -748,7 +744,7 @@ fn speak_button(
 
     let tip = match status {
         _ if disabled && !available => {
-            ui_text!("settings.speech.speech_page.voice_none_for_lang").into()
+            ui_text!("settings.speech.language_voices.voice_none_for_lang").into()
         }
         Some(SpeechPlaybackState::Error(msg)) => msg.clone(),
         Some(SpeechPlaybackState::Loading | SpeechPlaybackState::Playing) => {
@@ -803,13 +799,13 @@ fn speak_button(
     .into_any_element()
 }
 
-fn error_detail<'a>(reply: &'a Value, fallback: &'a str) -> &'a str {
-    if reply["code"] == "chatgpt_usage_limit" {
+fn error_detail<'a>(reply: ErrorReply<'a>, fallback: &'a str) -> &'a str {
+    if reply.code() == Some("chatgpt_usage_limit") {
         return ui_text!("workspace.turn.usage_limit_hint");
     }
-    ["message", "error"]
+    [reply.message(), reply.legacy_error()]
         .into_iter()
-        .filter_map(|key| reply[key].as_str())
+        .flatten()
         .find(|text| !text.trim().is_empty())
         .unwrap_or(fallback)
 }
@@ -833,11 +829,11 @@ pub(crate) fn error_card(palette: &ThemePalette, body: impl IntoElement) -> AnyE
 
 fn error_reply_card(
     id: &str,
-    reply: &Value,
+    reply: ErrorReply<'_>,
     palette: &ThemePalette,
     state: &MessageState,
 ) -> AnyElement {
-    let code = reply["code"].as_str().unwrap_or("");
+    let code = reply.code().unwrap_or_default();
     let retry_action = state.actions.clone();
     let providers_action = state.actions.clone();
 
@@ -850,7 +846,7 @@ fn error_reply_card(
         .child(
             div()
                 .w_full()
-                .child(error_detail(reply, ui_text!("messages.error_reply_card.error")).to_owned()),
+                .child(error_detail(reply, ui_text!("messages.response_error.error")).to_owned()),
         )
         .when(code != "scope_blocked", |card| {
             card.child(
@@ -881,7 +877,7 @@ fn error_reply_card(
                                 palette,
                             )
                             .child(icon(I::Plug, 15.))
-                            .child(ui_text!("messages.error_reply_card.provider_settings"))
+                            .child(ui_text!("messages.response_error.provider_settings"))
                             .on_click(move |_, window, cx| {
                                 providers_action(CardAction::OpenProviders, window, cx)
                             }),

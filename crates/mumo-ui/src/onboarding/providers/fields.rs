@@ -20,7 +20,7 @@ impl OnboardingView {
                         .flex_col()
                         .gap(px(6.))
                         .child(field_label(
-                            ui_text!("settings.providers.open_provider_editor.connection"),
+                            ui_text!("settings.providers.fields.display_name"),
                             &p,
                         ))
                         .child(
@@ -35,7 +35,7 @@ impl OnboardingView {
                             .flex_col()
                             .gap(px(6.))
                             .child(field_label(
-                                ui_text!("settings.providers.provider_editor_subpage.url"),
+                                ui_text!("settings.providers.form.url"),
                                 &p,
                             ))
                             .child(
@@ -66,9 +66,9 @@ impl OnboardingView {
         cx: &mut Context<Self>,
     ) -> Div {
         let label = if requires_api_key(ed.kind, ed.options.auth_mode) {
-            ui_text!("settings.providers.provider_editor_subpage.api_key")
+            ui_text!("settings.providers.form.api_key")
         } else {
-            ui_text!("settings.providers.provider_editor_subpage.api_key_optional")
+            ui_text!("settings.providers.form.api_key_optional")
         };
         let guide = api_key_guide(ed.kind, &ed.preset_id);
         let weak_err = cx.entity().downgrade();
@@ -146,7 +146,7 @@ impl OnboardingView {
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(ui_text!(
-                                    "settings.providers.local_models_subpage.installed_badge"
+                                    "settings.providers.local_models.installed_badge"
                                 )),
                         ),
                 );
@@ -157,7 +157,7 @@ impl OnboardingView {
                     .flex_col()
                     .gap(px(6.))
                     .child(field_label(
-                        ui_text!("settings.providers.local_models_subpage.add_model"),
+                        ui_text!("settings.providers.local_models.installed_title"),
                         &p,
                     ))
                     .child(installed_card),

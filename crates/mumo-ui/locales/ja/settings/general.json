@@ -3,6 +3,8 @@
   "auto_check_updates_description": "Mumo の起動時に新しいリリースを確認",
   "auto_copy.description": "翻訳モードで翻訳が完了したらクリップボードへコピー",
   "auto_copy.label": "翻訳結果を自動でコピー",
+  "empty_headline_animation.description": "トップページの見出しを多言語で切り替えて表示します。オフにすると現在の表示言語の見出しだけを固定表示します。",
+  "empty_headline_animation.label": "トップページのアニメーション",
   "enter_behavior.label": "Enterキーの動作",
   "enter_behavior.newline": "改行する",
   "enter_behavior.newline_hint": "Enterで改行、Ctrl + Enterで送信",

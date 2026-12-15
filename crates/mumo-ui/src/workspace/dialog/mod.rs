@@ -123,8 +123,8 @@ impl Dialog {
             return confirm_delete_dialog(
                 "workspace-confirm-delete",
                 open,
-                ui_text!("workspace.dialog.render.chat_delete"),
-                ui_fmt!("workspace.dialog.render.chat_delete_history",
+                ui_text!("workspace.dialog.chat_delete"),
+                ui_fmt!("workspace.dialog.chat_delete_history",
                     title = title
                 ),
                 ui_text!("common.delete"),
@@ -155,7 +155,7 @@ impl Dialog {
             Option<AnyElement>,
         ) = match &self.page {
             Page::Mode => (
-                ui_fmt!("workspace.dialog.render.settings",
+                ui_fmt!("workspace.dialog.settings",
                     mode_label(workspace.mode)
                 ),
                 Some(mode_icon(workspace.mode)),

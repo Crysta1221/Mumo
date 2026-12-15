@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::input::ApiKeyAction;
 
 impl SettingsView {
     pub(super) fn provider_oauth_field(
@@ -138,18 +139,6 @@ impl SettingsView {
         cx: &Context<Self>,
     ) -> gpui_kit::Div {
         let show_input = !ed.key_saved || ed.key_editing;
-        let field = if show_input {
-            ed.key_input.render("provider-key-reveal", busy, p, cx)
-        } else {
-            input_shell(
-                p,
-                div()
-                    .min_h(px(20.))
-                    .text_color(rgb(p.muted_foreground.rgb()))
-                    .child("••••••••••"),
-            )
-            .opacity(0.65)
-        };
         let guide = show_input
             .then(|| api_key_guide(ed.kind, &ed.logo_id))
             .flatten();
@@ -178,75 +167,31 @@ impl SettingsView {
             })
             .child(field_label(
                 if requires_api_key(ed.kind, ed.options.auth_mode) {
-                    ui_text!("settings.providers.provider_editor_subpage.api_key")
+                    ui_text!("settings.providers.form.api_key")
                 } else {
-                    ui_text!("settings.providers.provider_editor_subpage.api_key_optional")
+                    ui_text!("settings.providers.form.api_key_optional")
                 },
                 p,
             ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(div().flex_1().min_w_0().child(field))
-                    .when(ed.key_editing, |row| {
-                        row.child(
-                            mumo_button(
-                                "provider-cancel-key-edit",
-                                ButtonVariant::Ghost,
-                                ButtonSize::Default,
-                                p,
-                            )
-                            .disabled(busy)
-                            .child(ui_text!("common.cancel"))
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    if let Some(ed) = &mut this.providers.editor {
-                                        ed.reset_key_input(window, cx);
-                                    }
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                    })
-                    .when(!show_input, |row| {
-                        row.child(
-                            mumo_icon_button(
-                                "provider-edit-key",
-                                I::PencilSimple,
-                                ui_text!("settings.providers.provider_editor_subpage.edit_key"),
-                                ButtonSize::Icon,
-                                p,
-                            )
-                            .disabled(busy)
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.edit_provider_key(window, cx);
-                                },
-                            )),
-                        )
-                        .child(
-                            mumo_button(
-                                "provider-del-key-btn",
-                                ButtonVariant::Destructive,
-                                ButtonSize::Icon,
-                                p,
-                            )
-                            .accessibility_label(ui_text!(
-                                "settings.providers.provider_editor_subpage.save_key_delete"
-                            ))
-                            .child(icon(I::Trash, 16.))
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(ed) = &mut this.providers.editor {
-                                    ed.confirm_delete_key = true;
-                                    cx.notify();
-                                }
-                            })),
-                        )
-                    }),
-            )
+            .child(ed.key_input.api_key_row(
+                ed.key_saved,
+                ed.key_editing,
+                busy,
+                p,
+                cx,
+                |this, action, window, cx| {
+                    if action == ApiKeyAction::Edit {
+                        this.edit_provider_key(window, cx);
+                    } else if let Some(ed) = &mut this.providers.editor {
+                        if action == ApiKeyAction::Cancel {
+                            ed.reset_key_input(window, cx);
+                        } else {
+                            ed.confirm_delete_key = true;
+                        }
+                        cx.notify();
+                    }
+                },
+            ))
     }
 
     pub(super) fn provider_extra_fields(

@@ -8,34 +8,34 @@ type GatewayKindOption = (ProviderKind, fn() -> &'static str);
 
 const AUTH_OPTIONS: [AuthOption; 7] = [
     (AuthMode::Default, "default", || {
-        ui_text!("settings.providers.labels.label")
+        ui_text!("settings.providers.auth_mode.protocol_default")
     }),
     (AuthMode::OAuth, "oauth", || {
         ui_text!("settings.providers.oauth_label")
     }),
     (AuthMode::Bearer, "bearer", || {
-        ui_text!("settings.providers.labels.label_2")
+        ui_text!("settings.providers.auth_mode.bearer")
     }),
     (AuthMode::XApiKey, "x_api_key", || {
-        ui_text!("settings.providers.header")
+        ui_text!("settings.providers.auth_mode.x_api_key")
     }),
     (AuthMode::ApiKey, "api_key", || {
-        ui_text!("settings.providers.header_2")
+        ui_text!("settings.providers.auth_mode.api_key")
     }),
     (AuthMode::CustomHeader, "custom_header", || {
-        ui_text!("settings.providers.provider_editor_subpage.custom_header")
+        ui_text!("settings.providers.form.custom_header")
     }),
     (AuthMode::None, "none", || {
-        ui_text!("settings.providers.auth")
+        ui_text!("settings.providers.auth_mode.none")
     }),
 ];
 
 pub(crate) const GATEWAY_KINDS: [GatewayKindOption; 4] = [
     (ProviderKind::OpenaiCompat, || {
-        ui_text!("settings.providers.openai_2")
+        ui_text!("settings.providers.protocol.openai_compatible")
     }),
     (ProviderKind::AnthropicCompat, || {
-        ui_text!("settings.providers.labels.label_3")
+        ui_text!("settings.providers.protocol.anthropic_compatible")
     }),
     (ProviderKind::Gemini, || "Gemini"),
     (ProviderKind::Ollama, || "Ollama"),
@@ -51,10 +51,7 @@ fn auth_mode_key(mode: AuthMode) -> &'static str {
 pub(crate) fn requires_api_key(kind: ProviderKind, auth: AuthMode) -> bool {
     match auth {
         AuthMode::None | AuthMode::OAuth => false,
-        AuthMode::Default => !matches!(
-            kind,
-            ProviderKind::Ollama | ProviderKind::OpenaiCompat | ProviderKind::ManagedLocal
-        ),
+        AuthMode::Default => !kind.spec().key_optional,
         _ => true,
     }
 }
@@ -102,14 +99,14 @@ impl PairInputRow {
         cx: &mut Context<V>,
     ) -> Self {
         let placeholder = if is_query {
-            ui_text!("settings.providers.kv_editor_block.key")
+            ui_text!("settings.providers.fields.key")
         } else {
-            ui_text!("settings.providers.open_provider_editor.header")
+            ui_text!("settings.providers.fields.header_name")
         };
         Self {
             name: input(placeholder, name, window, cx),
             value: input(
-                ui_text!("settings.providers.open_provider_editor.placeholder_2"),
+                ui_text!("settings.providers.fields.header_or_query_value"),
                 value,
                 window,
                 cx,
@@ -141,7 +138,7 @@ impl ProviderOptions {
                 cx,
             ),
             auth_header_prefix: input(
-                ui_text!("settings.providers.open_provider_editor.placeholder"),
+                ui_text!("settings.providers.fields.prefix_placeholder"),
                 values.auth_header_prefix.unwrap_or_default(),
                 window,
                 cx,
@@ -162,12 +159,19 @@ impl ProviderOptions {
         }
     }
 
-    pub(crate) fn set_disabled(&self, disabled: bool, cx: &mut App) {
-        let rows = self.custom_headers.iter().chain(&self.query_params);
-        for field in [&self.auth_header_name, &self.auth_header_prefix]
+    pub(crate) fn inputs(&self) -> impl Iterator<Item = &Entity<InputState>> {
+        [&self.auth_header_name, &self.auth_header_prefix]
             .into_iter()
-            .chain(rows.flat_map(|row| [&row.name, &row.value]))
-        {
+            .chain(
+                self.custom_headers
+                    .iter()
+                    .chain(&self.query_params)
+                    .flat_map(|row| [&row.name, &row.value]),
+            )
+    }
+
+    pub(crate) fn set_disabled(&self, disabled: bool, cx: &mut App) {
+        for field in self.inputs() {
             field.update(cx, |state, cx| state.set_disabled(disabled, cx));
         }
     }

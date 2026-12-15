@@ -1,105 +1,73 @@
 //! Gemini API (generateContent / streamGenerateContent).
 
-use reqwest::Client;
-use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
-use crate::byok::completion::PreparedTarget;
-use crate::byok::http::{send_get_json, send_post_json};
-use crate::byok::stream::{StreamAttempt, StreamFormat};
-use crate::byok::types::CompleteResult;
+use super::{Prompt, RawModelItem};
+use crate::byok::{http::ProviderClient, stream::StreamItem};
 
-use super::RawModelItem;
-
-pub(super) async fn complete(
-    target: &PreparedTarget,
-    client: &Client,
-    system_prompt: &str,
-    user_prompt: &str,
-    temperature: Option<f32>,
-) -> Result<CompleteResult, String> {
-    let mut body = json!({
-        "contents": [{ "role": "user", "parts": [{ "text": user_prompt }] }],
-    });
-    if !system_prompt.trim().is_empty() {
-        body["systemInstruction"] = json!({
-            "parts": [{ "text": system_prompt }]
-        });
-    }
-    if let Some(temp) = temperature {
-        body["generationConfig"] = json!({ "temperature": temp });
-    }
-
-    let model_name = target
-        .model
-        .strip_prefix("models/")
-        .unwrap_or(&target.model);
-    let url = format!("{}/models/{model_name}:generateContent", target.base_url);
-    let val = send_post_json(client, &url, &target.headers, &target.query, &body)
-        .await
-        .map_err(|(_, msg)| msg)?;
-    let text = val
-        .pointer("/candidates/0/content/parts")
-        .and_then(Value::as_array)
-        .map(|parts| {
-            parts
-                .iter()
-                .filter_map(|p| p.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Gemini の応答テキストが見つかりませんでした。".to_string())?;
-    Ok(CompleteResult {
-        text,
-        model: model_name.to_string(),
-    })
+pub(super) fn model_name(model: &str) -> &str {
+    model.strip_prefix("models/").unwrap_or(model)
 }
 
-pub(super) fn stream_attempts(
-    target: &PreparedTarget,
-    system_prompt: &str,
-    user_prompt: &str,
-    temperature: Option<f32>,
-) -> Vec<StreamAttempt> {
-    let mut body = json!({
-        "contents": [{ "role": "user", "parts": [{ "text": user_prompt }] }],
-    });
-    if !system_prompt.trim().is_empty() {
-        body["systemInstruction"] = json!({ "parts": [{ "text": system_prompt }] });
+pub(super) fn body(prompt: &Prompt<'_>, temperature: Option<f32>) -> Value {
+    let parts = if let Some(file) = prompt.attachment {
+        json!([
+            {"text": prompt.user},
+            {"inlineData": {"mimeType": file.mime_type, "data": file.data}}
+        ])
+    } else {
+        json!([{"text": prompt.user}])
+    };
+    let mut body = json!({"contents": [{"role": "user"}]});
+    body["contents"][0]["parts"] = parts;
+    if !prompt.system.trim().is_empty() {
+        body["systemInstruction"] = json!({"parts": [{"text": prompt.system}]});
     }
     if let Some(temp) = temperature {
         body["generationConfig"] = json!({ "temperature": temp });
     }
-    let model_name = target
-        .model
-        .strip_prefix("models/")
-        .unwrap_or(&target.model);
-    vec![StreamAttempt {
-        url: format!(
-            "{}/models/{model_name}:streamGenerateContent",
-            target.base_url
-        ),
-        format: StreamFormat::Gemini,
-        body,
-        extra_query: vec![("alt".to_string(), "sse".to_string())],
-    }]
+    body
+}
+
+fn answer(val: &Value) -> String {
+    val.pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect()
+}
+
+pub(super) fn text(val: &Value) -> Result<String, String> {
+    let text = answer(val);
+    if text.is_empty() {
+        Err("Gemini の応答テキストが見つかりませんでした。".into())
+    } else {
+        Ok(text)
+    }
+}
+
+pub(super) fn stream_item(val: &Value) -> StreamItem {
+    StreamItem::text(answer(val))
 }
 
 pub(super) async fn list_models(
-    client: &Client,
+    client: ProviderClient<'_>,
     base_url: &str,
-    headers: &HeaderMap,
-    query: &[(String, String)],
 ) -> Result<Vec<RawModelItem>, String> {
     let url = format!("{base_url}/models");
-    let mut params = query.to_vec();
+    let mut params = client.query.to_vec();
     let mut seen = std::collections::HashSet::new();
     let mut items = Vec::new();
     loop {
-        let val = send_get_json(client, &url, headers, &params)
-            .await
-            .map_err(|(_, msg)| msg)?;
+        let val = ProviderClient {
+            query: &params,
+            ..client
+        }
+        .get_json(&url)
+        .await
+        .map_err(|err| err.message)?;
         items.extend(parse_gemini_models(&val)?);
         let Some(token) = val["nextPageToken"].as_str().filter(|t| !t.is_empty()) else {
             return Ok(items);
@@ -107,7 +75,7 @@ pub(super) async fn list_models(
         if !seen.insert(token.to_owned()) || seen.len() > 100 {
             return Err("Invalid Gemini model pagination".into());
         }
-        params.truncate(query.len());
+        params.truncate(client.query.len());
         params.push(("pageToken".into(), token.to_owned()));
     }
 }
@@ -123,7 +91,7 @@ pub(in crate::byok) fn parse_gemini_models(val: &Value) -> Result<Vec<RawModelIt
         let Some(raw_name) = entry.get("name").and_then(Value::as_str) else {
             continue;
         };
-        let id = raw_name.strip_prefix("models/").unwrap_or(raw_name);
+        let id = model_name(raw_name);
         let name = entry
             .get("displayName")
             .and_then(Value::as_str)

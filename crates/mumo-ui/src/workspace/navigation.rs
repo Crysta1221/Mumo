@@ -82,7 +82,7 @@ impl Workspace {
             view.update(cx, |view, cx| view.open(section, window, cx));
         } else {
             self.show_error(
-                ui_text!("workspace.navigation.open_settings.settings_file_load"),
+                ui_text!("workspace.navigation.settings.settings_file_load"),
                 cx,
             );
         }
@@ -94,7 +94,7 @@ impl Workspace {
             view.update(cx, |view, cx| view.open_add_provider(window, cx));
         } else {
             self.show_error(
-                ui_text!("workspace.navigation.open_settings.settings_file_load"),
+                ui_text!("workspace.navigation.settings.settings_file_load"),
                 cx,
             );
         }
@@ -111,7 +111,7 @@ impl Workspace {
             view.update(cx, |view, cx| view.open_provider(provider_id, window, cx));
         } else {
             self.show_error(
-                ui_text!("workspace.navigation.open_settings.settings_file_load"),
+                ui_text!("workspace.navigation.settings.settings_file_load"),
                 cx,
             );
         }

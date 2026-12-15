@@ -1,4 +1,7 @@
-use super::*;
+use super::{day_label, new_session_label, session::chat_limit_for_message};
+use crate::workspace::CHAT_PAGE_SIZE;
+use jiff::civil::Date;
+use mumo_core::storage::{ChatMessage, Mode};
 use std::collections::BTreeMap;
 
 fn user_msg(id: &str) -> ChatMessage {
@@ -13,14 +16,11 @@ fn user_msg(id: &str) -> ChatMessage {
 
 #[test]
 fn history_groups_by_calendar_day_across_month_boundaries() {
-    let today = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    let today = Date::new(2026, 1, 1).unwrap();
     assert_eq!(day_label(today, today), "今日");
+    assert_eq!(day_label(today, Date::new(2025, 12, 31).unwrap()), "昨日");
     assert_eq!(
-        day_label(today, NaiveDate::from_ymd_opt(2025, 12, 31).unwrap()),
-        "昨日"
-    );
-    assert_eq!(
-        day_label(today, NaiveDate::from_ymd_opt(2025, 12, 30).unwrap()),
+        day_label(today, Date::new(2025, 12, 30).unwrap()),
         "2025年12月30日"
     );
 }

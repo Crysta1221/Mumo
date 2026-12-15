@@ -1,32 +1,29 @@
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+mod runtime;
+
+pub(super) use runtime::{Attachment, PDF_OPEN_ERROR_PREFIX, TurnResult, image_input};
+use runtime::{from_clipboard_image, load_path, path_mime};
+
 use gpui_kit::{
-    ClipboardEntry, Context, Div, ExternalPaths, FontWeight, ImageFormat, InteractiveElement,
-    ParentElement, Styled, Window, div, px, rgb,
+    ClipboardEntry, Context, Div, ExternalPaths, FontWeight, InteractiveElement, ParentElement,
+    Styled, Window, div, px, rgb,
 };
-use mumo_core::{
-    document::PdfDocument,
-    harness::{
-        stream::TurnEvent,
-        types::{RunTurnInput, RunTurnOutput},
-    },
-    paths::AppPaths,
-    storage::{
-        Mode, SessionStore,
-        session_pdfs::{PdfLocation, SessionPdfs},
-    },
-    theme::ThemePalette,
-};
-use serde_json::{Value, json};
+use mumo_core::{storage::Mode, theme::ThemePalette};
 use std::path::Path;
 
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, icon_weighted},
-    composer::ComposerSetupState,
+    composer::{AttachmentSupport, ComposerSetupState},
     motion::rgba_alpha,
     settings::SettingsSection,
 };
 
 use super::Workspace;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AttachmentRequestToken {
+    session: u64,
+    seq: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AttachmentDispatch {
@@ -50,7 +47,7 @@ pub(crate) fn decide_attachment_dispatch(
     mode: Mode,
     is_pdf: bool,
     setup_state: &ComposerSetupState,
-    (can_image, can_pdf): (bool, bool),
+    support: AttachmentSupport,
 ) -> AttachmentDispatch {
     if mode == Mode::Learn {
         return AttachmentDispatch::Blocked(AttachmentBlockReason::LearnModeUnsupported);
@@ -68,12 +65,12 @@ pub(crate) fn decide_attachment_dispatch(
         ComposerSetupState::Ready => {}
     }
     if is_pdf {
-        if mode != Mode::Translate || !can_pdf {
+        if mode != Mode::Translate || !support.pdf {
             return AttachmentDispatch::Blocked(AttachmentBlockReason::UnsupportedPdf);
         }
         return AttachmentDispatch::TranslateImmediately;
     }
-    if !can_image {
+    if !support.image {
         return AttachmentDispatch::Blocked(AttachmentBlockReason::UnsupportedImage);
     }
     match mode {
@@ -101,7 +98,7 @@ impl Workspace {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(u64, u64)> {
+    ) -> Option<AttachmentRequestToken> {
         if self.reading_attachment
             || self.loading.is_some()
             || self.dialog.is_some()
@@ -124,7 +121,10 @@ impl Workspace {
         self.attachment_request = self.attachment_request.wrapping_add(1);
         self.reading_attachment = true;
         self.refresh_composer(window, cx);
-        Some((self.session_request, self.attachment_request))
+        Some(AttachmentRequestToken {
+            session: self.session_request,
+            seq: self.attachment_request,
+        })
     }
 
     pub(super) fn handle_blocked_attachment(
@@ -151,7 +151,10 @@ impl Workspace {
                 self.show_chat_error(ui_text!("workspace.attachment.blocked.learn_mode"), cx);
             }
             AttachmentBlockReason::UnsupportedImage => {
-                self.show_error(ui_text!("workspace.attachment.blocked.unsupported_image"), cx);
+                self.show_error(
+                    ui_text!("workspace.attachment.blocked.unsupported_image"),
+                    cx,
+                );
             }
             AttachmentBlockReason::UnsupportedPdf => {
                 self.show_chat_error(ui_text!("workspace.attachment.blocked.unsupported_pdf"), cx);
@@ -171,14 +174,19 @@ impl Workspace {
     ) {
         let mode = self.mode;
         let setup_state = self.setup_state(mode);
-        let support_all = self.composer.read(cx).attachment_support();
-        let (image, pdf) = support_all;
+        let support_all = self.attachment_support_for(mode, &setup_state);
         let support = match picker {
-            Picker::Available => (image, pdf),
-            Picker::Pdf => (false, pdf),
-            Picker::Image => (image, false),
+            Picker::Available => support_all,
+            Picker::Pdf => AttachmentSupport {
+                image: false,
+                pdf: support_all.pdf,
+            },
+            Picker::Image => AttachmentSupport {
+                image: support_all.image,
+                pdf: false,
+            },
         };
-        if support == (false, false) {
+        if !support.any() {
             let reason = match decide_attachment_dispatch(
                 mode,
                 matches!(picker, Picker::Pdf),
@@ -218,7 +226,7 @@ impl Workspace {
             .cloned()
         else {
             self.show_chat_error(
-                ui_text!("workspace.attachment.load_path.file_attachment_error"),
+                ui_text!("workspace.attachment.file_read.file_attachment_error"),
                 cx,
             );
             return;
@@ -226,7 +234,7 @@ impl Workspace {
         let mode = self.mode;
         let is_pdf = path_mime(&first) == Some("application/pdf");
         let setup_state = self.setup_state(mode);
-        let support = self.composer.read(cx).attachment_support();
+        let support = self.attachment_support_for(mode, &setup_state);
         if let AttachmentDispatch::Blocked(reason) =
             decide_attachment_dispatch(mode, is_pdf, &setup_state, support)
         {
@@ -274,7 +282,7 @@ impl Workspace {
     ) {
         let mode = self.mode;
         let setup_state = self.setup_state(mode);
-        let support = self.composer.read(cx).attachment_support();
+        let support = self.attachment_support_for(mode, &setup_state);
         if let AttachmentDispatch::Blocked(reason) =
             decide_attachment_dispatch(mode, false, &setup_state, support)
         {
@@ -290,13 +298,17 @@ impl Workspace {
 
     fn finish_attachment(
         &mut self,
-        request: (u64, u64),
+        request: AttachmentRequestToken,
         mode: Mode,
         result: Result<Option<Attachment>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if (self.session_request, self.attachment_request) != request {
+        let current = AttachmentRequestToken {
+            session: self.session_request,
+            seq: self.attachment_request,
+        };
+        if current != request {
             return;
         }
         self.reading_attachment = false;
@@ -304,25 +316,30 @@ impl Workspace {
             Ok(Some(file)) if self.mode == mode => {
                 let is_pdf = file.is_pdf();
                 let setup_state = self.setup_state(mode);
-                // Refresh before reading support because `reading_attachment` just flipped to false.
-                self.refresh_composer(window, cx);
-                let support = self.composer.read(cx).attachment_support();
+                let support = self.attachment_support_for(mode, &setup_state);
                 match decide_attachment_dispatch(mode, is_pdf, &setup_state, support) {
                     AttachmentDispatch::TranslateImmediately => {
                         self.attachment = Some(file);
                         self.send_attachment(window, cx);
+                        // The turn refreshes the composer on success. If dispatch was blocked,
+                        // make the staged file visible instead of leaving the reading indicator.
+                        if self.attachment.is_some() {
+                            self.refresh_composer(window, cx);
+                        }
                     }
                     AttachmentDispatch::StageInComposer => {
                         self.attachment = Some(file);
                         self.refresh_composer(window, cx);
                     }
                     AttachmentDispatch::Blocked(reason) => {
+                        self.refresh_composer(window, cx);
                         self.handle_blocked_attachment(reason, window, cx);
                         return;
                     }
                 }
                 self.composer
                     .update(cx, |composer, cx| composer.focus(window, cx));
+                return;
             }
             Err(error) if self.mode == mode => {
                 self.show_chat_error(error, cx);
@@ -337,29 +354,46 @@ pub(super) fn is_supported_attachment_path(path: &Path) -> bool {
     path_mime(path).is_some()
 }
 
-pub(super) fn accepts_drop(path: &Path, (image, pdf): (bool, bool)) -> bool {
+pub(super) fn accepts_drop(path: &Path, support: AttachmentSupport) -> bool {
     match path_mime(path) {
-        Some("application/pdf") => pdf,
-        Some(_) => image,
+        Some("application/pdf") => support.pdf,
+        Some(_) => support.image,
         None => false,
     }
 }
 
-pub(super) fn file_drop_overlay(mode: Mode, support: (bool, bool), palette: &ThemePalette) -> Div {
+pub(super) fn file_drop_overlay(
+    mode: Mode,
+    support: AttachmentSupport,
+    palette: &ThemePalette,
+) -> Div {
     let verb = if mode == Mode::Translate {
         ui_text!("common.translate")
     } else {
-        ui_text!("workspace.attachment.file_drop_overlay.attachment")
+        ui_text!("workspace.attachment.drop_verb")
     };
     let overlays = [
         (
-            (true, false),
+            AttachmentSupport {
+                image: true,
+                pdf: false,
+            },
             I::Image,
             ui_text!("workspace.attachment.images"),
         ),
-        ((false, true), I::FilePdf, "PDF"),
         (
-            (true, true),
+            AttachmentSupport {
+                image: false,
+                pdf: true,
+            },
+            I::FilePdf,
+            "PDF",
+        ),
+        (
+            AttachmentSupport {
+                image: true,
+                pdf: true,
+            },
             I::UploadSimple,
             ui_text!("workspace.attachment.files"),
         ),
@@ -367,7 +401,7 @@ pub(super) fn file_drop_overlay(mode: Mode, support: (bool, bool), palette: &The
     div().absolute().inset_0().children(
         overlays
             .into_iter()
-            .filter(|(kind, _, _)| (!kind.0 || support.0) && (!kind.1 || support.1))
+            .filter(|(kind, _, _)| (!kind.image || support.image) && (!kind.pdf || support.pdf))
             .map(|(kind, glyph, label)| {
                 div()
                     .absolute()
@@ -375,10 +409,24 @@ pub(super) fn file_drop_overlay(mode: Mode, support: (bool, bool), palette: &The
                     .p(px(12.))
                     .opacity(0.0)
                     .drag_over::<ExternalPaths>(move |style, files, _, _| {
-                        let mut present = (false, false);
+                        let mut present = AttachmentSupport::NONE;
                         for path in files.paths() {
-                            present.0 |= support.0 && accepts_drop(path, (true, false));
-                            present.1 |= support.1 && accepts_drop(path, (false, true));
+                            present.image |= support.image
+                                && accepts_drop(
+                                    path,
+                                    AttachmentSupport {
+                                        image: true,
+                                        pdf: false,
+                                    },
+                                );
+                            present.pdf |= support.pdf
+                                && accepts_drop(
+                                    path,
+                                    AttachmentSupport {
+                                        image: false,
+                                        pdf: true,
+                                    },
+                                );
                             if present == support {
                                 break;
                             }
@@ -414,7 +462,7 @@ pub(super) fn file_drop_overlay(mode: Mode, support: (bool, bool), palette: &The
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(palette.foreground.rgb()))
                                     .child(ui_fmt!(
-                                        "workspace.attachment.file_drop_overlay.label",
+                                        "workspace.attachment.drop_hint",
                                         label = label,
                                         verb = verb
                                     )),
@@ -424,38 +472,11 @@ pub(super) fn file_drop_overlay(mode: Mode, support: (bool, bool), palette: &The
     )
 }
 
-const MAX_IMAGE: u64 = 10 * 1024 * 1024;
-const MAX_PDF: u64 = 100 * 1024 * 1024;
-
-pub struct Attachment {
-    pub name: String,
-    mime: &'static str,
-    bytes: Vec<u8>,
-}
-
-pub struct TurnResult {
-    pub mode: Mode,
-    pub reply: Value,
-    pub model_ref: Option<String>,
-    pub switch_ui_mode: bool,
-}
-
-impl From<RunTurnOutput> for TurnResult {
-    fn from(output: RunTurnOutput) -> Self {
-        Self {
-            mode: crate::turn_config::mode(output.resolved_mode),
-            reply: serde_json::to_value(output.reply).unwrap_or_default(),
-            model_ref: Some(output.model_ref),
-            switch_ui_mode: output.switch_ui_mode,
-        }
-    }
-}
-
-fn file_dialog(window: &Window, (image, pdf): (bool, bool)) -> rfd::AsyncFileDialog {
+fn file_dialog(window: &Window, support: AttachmentSupport) -> rfd::AsyncFileDialog {
     let dialog = rfd::AsyncFileDialog::new()
         .set_parent(window)
         .set_title(ui_text!("workspace.attachment.attach_file"));
-    let dialog = if image && pdf {
+    let dialog = if support.image && support.pdf {
         dialog.add_filter(
             ui_text!("workspace.attachment.file_dialog.pdf_image"),
             &["pdf", "png", "jpg", "jpeg", "webp", "gif"],
@@ -463,12 +484,12 @@ fn file_dialog(window: &Window, (image, pdf): (bool, bool)) -> rfd::AsyncFileDia
     } else {
         dialog
     };
-    let dialog = if pdf {
+    let dialog = if support.pdf {
         dialog.add_filter("PDF", &["pdf"])
     } else {
         dialog
     };
-    if image {
+    if support.image {
         dialog.add_filter(
             ui_text!("workspace.attachment.images"),
             &["png", "jpg", "jpeg", "webp", "gif"],
@@ -482,228 +503,20 @@ async fn pick(
     dialog: rfd::AsyncFileDialog,
     runtime: &tokio::runtime::Handle,
     mode: Mode,
-    support: (bool, bool),
+    support: AttachmentSupport,
 ) -> Result<Option<Attachment>, String> {
     let Some(file) = dialog.pick_file().await else {
         return Ok(None);
     };
     let path = file.path().to_owned();
     if !accepts_drop(&path, support) {
-        return Err(ui_text!("workspace.attachment.load_path.file_attachment_error").into());
+        return Err(ui_text!("workspace.attachment.file_read.file_attachment_error").into());
     }
     runtime
         .spawn_blocking(move || load_path(&path, mode))
         .await
         .map_err(|err| err.to_string())?
         .map(Some)
-}
-
-fn path_mime(path: &Path) -> Option<&'static str> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    match extension.as_str() {
-        "pdf" => Some("application/pdf"),
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "webp" => Some("image/webp"),
-        "gif" => Some("image/gif"),
-        _ => None,
-    }
-}
-
-fn load_path(path: &Path, mode: Mode) -> Result<Attachment, String> {
-    let mime = path_mime(path)
-        .filter(|mime| *mime != "application/pdf" || mode == Mode::Translate)
-        .ok_or_else(|| {
-            ui_text!("workspace.attachment.load_path.file_attachment_error").to_owned()
-        })?;
-    let limit = if mime == "application/pdf" {
-        MAX_PDF
-    } else {
-        MAX_IMAGE
-    };
-    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(ui_text!("workspace.attachment.load_path.attachment_file"))
-        .to_owned();
-    let size = file.metadata().map_err(|error| error.to_string())?.len();
-    if size > limit {
-        return Err(ui_fmt!(
-            "workspace.attachment.load_path.file_select_required",
-            limit / (1024 * 1024)
-        ));
-    }
-    let mut bytes = Vec::with_capacity(size as usize);
-    use std::io::Read as _;
-    file.take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
-    if bytes.len() as u64 > limit {
-        return Err(ui_text!("workspace.attachment.load_path.file_read_size").into());
-    }
-    Ok(Attachment { name, mime, bytes })
-}
-
-fn from_clipboard_image(image: gpui_kit::Image) -> Result<Attachment, String> {
-    let (name, mime, bytes) = match image.format {
-        ImageFormat::Png => ("clipboard.png".to_owned(), "image/png", image.bytes),
-        ImageFormat::Jpeg => ("clipboard.jpg".to_owned(), "image/jpeg", image.bytes),
-        ImageFormat::Webp => ("clipboard.webp".to_owned(), "image/webp", image.bytes),
-        ImageFormat::Gif => ("clipboard.gif".to_owned(), "image/gif", image.bytes),
-        _ => {
-            let decoded = image::load_from_memory(&image.bytes).map_err(|_| {
-                ui_text!("workspace.attachment.from_clipboard_image.clipboard_image_load_error")
-                    .to_owned()
-            })?;
-            let mut png = std::io::Cursor::new(Vec::new());
-            decoded
-                .write_to(&mut png, image::ImageFormat::Png)
-                .map_err(|error| error.to_string())?;
-            ("clipboard.png".to_owned(), "image/png", png.into_inner())
-        }
-    };
-    if bytes.is_empty() {
-        return Err(ui_text!("workspace.attachment.paste_image.clipboard_image").into());
-    }
-    if bytes.len() as u64 > MAX_IMAGE {
-        return Err(ui_fmt!(
-            "workspace.attachment.from_clipboard_image.image_select_required",
-            MAX_IMAGE / (1024 * 1024)
-        ));
-    }
-    Ok(Attachment { name, mime, bytes })
-}
-
-/// Use the encoded history payload for the request too. Retried images still
-/// go through the same validation and localized errors as the original loader.
-pub(super) fn image_input(
-    metadata: &Value,
-    retrying: bool,
-) -> Result<mumo_core::byok::AttachmentInput, String> {
-    if retrying {
-        if !matches!(
-            metadata["mimeType"].as_str(),
-            Some("image/png" | "image/jpeg" | "image/webp" | "image/gif")
-        ) {
-            return Err(ui_text!("workspace.attachment.from_saved.attachment_file_error").into());
-        }
-        let data = metadata["data"]
-            .as_str()
-            .ok_or(ui_text!("workspace.attachment.from_saved.image_error"))?;
-        STANDARD.decode(data).map_err(|error| {
-            ui_fmt!(
-                "workspace.attachment.from_saved.image_load_error",
-                error = error
-            )
-        })?;
-    }
-    serde_json::from_value(metadata.clone())
-        .map_err(|_| ui_text!("workspace.attachment.from_saved.image_error").into())
-}
-
-pub(super) const PDF_OPEN_ERROR_PREFIX: &str = "MUMO_PDF_OPEN_ERROR:";
-
-impl Attachment {
-    pub(super) fn from_saved_pdf(
-        metadata: &Value,
-        pdfs: &SessionPdfs,
-        location: PdfLocation,
-    ) -> Result<Self, String> {
-        let name = metadata["name"]
-            .as_str()
-            .unwrap_or(ui_text!("workspace.attachment.load_path.attachment_file"))
-            .to_owned();
-        let location = serde_json::from_value(metadata["storage"].clone()).unwrap_or(location);
-        let bytes = pdfs.load(&location).map_err(|error| {
-            format!(
-                "{PDF_OPEN_ERROR_PREFIX}{}",
-                ui_fmt!(
-                    "workspace.attachment.from_saved.pdf_load_error",
-                    error = error
-                )
-            )
-        })?;
-        Ok(Self {
-            name,
-            mime: "application/pdf",
-            bytes,
-        })
-    }
-
-    pub fn is_pdf(&self) -> bool {
-        self.mime == "application/pdf"
-    }
-
-    pub fn metadata(&self, session_id: &str, message_id: &str) -> Value {
-        if self.is_pdf() {
-            json!({"name": self.name, "mimeType": self.mime, "size": self.bytes.len(), "storage": {"sessionId": session_id, "messageId": message_id}})
-        } else {
-            let mut metadata =
-                json!({"name": self.name, "mimeType": self.mime, "size": self.bytes.len()});
-            metadata["data"] = Value::String(STANDARD.encode(&self.bytes));
-            metadata
-        }
-    }
-
-    pub async fn run_pdf(
-        self,
-        input: RunTurnInput,
-        paths: &AppPaths,
-        store: &SessionStore,
-        session_id: &str,
-        message_id: &str,
-        tx: tokio::sync::mpsc::UnboundedSender<TurnEvent>,
-    ) -> Result<TurnResult, String> {
-        debug_assert!(self.is_pdf());
-        let pdfs = store.pdfs().clone();
-        let location = PdfLocation {
-            session_id: session_id.to_owned(),
-            message_id: message_id.to_owned(),
-        };
-        let document = tokio::task::spawn_blocking(move || {
-            let document = PdfDocument::open(self.bytes).map_err(|error| {
-                format!(
-                    "{PDF_OPEN_ERROR_PREFIX}{}",
-                    ui_fmt!("workspace.attachment.run.pdf_error", error = error)
-                )
-            })?;
-            if !document
-                .pages()
-                .iter()
-                .any(|page| page.blocks.iter().any(|block| !block.fixed))
-            {
-                return Err(format!(
-                    "{PDF_OPEN_ERROR_PREFIX}{}",
-                    ui_text!("workspace.attachment.run.no_text")
-                ));
-            }
-            pdfs.save(&location, document.original_bytes())
-                .map_err(|_| {
-                    format!(
-                        "{PDF_OPEN_ERROR_PREFIX}{}",
-                        ui_text!("workspace.attachment.run.save_failed")
-                    )
-                })?;
-            Ok::<_, String>(document)
-        })
-        .await
-        .map_err(|error| error.to_string())??;
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let _cancel_on_drop = cancel.clone().drop_guard();
-        let reply =
-            mumo_core::document::translate(&document, paths, input, &cancel, |completed, total| {
-                let _ = tx.send(TurnEvent::DocumentProgress { completed, total });
-            })
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(TurnResult {
-            mode: Mode::Translate,
-            reply: serde_json::to_value(reply).map_err(|error| error.to_string())?,
-            model_ref: None,
-            switch_ui_mode: false,
-        })
-    }
 }
 
 #[cfg(test)]

@@ -1,21 +1,21 @@
 mod classify;
 pub use classify::gemini_speech_models;
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::time::Instant;
 
-use crate::byok::http::{
-    DISCOVERY_TIMEOUT, build_client, build_query_pairs_for_auth, build_request_headers,
-    normalize_base_url, resolve_base_url,
-};
-use crate::byok::keys::resolve_auth_secret;
+use crate::byok::http::{DISCOVERY_TIMEOUT, ProviderClient, build_client, normalize_base_url};
 use crate::byok::types::{
     AuthMode, ByokErrorKind, ConnectionTestResult, ERROR_PREFIX_MODEL_FETCH_FAILED,
     FetchModelsInput, FetchModelsResult, ModelModalities, ProviderKind, tag_error,
 };
 
-use crate::byok::providers::{self};
-use classify::{classify_model, enrich_model};
+use crate::byok::providers;
+use crate::storage::{ProviderModalities, ProviderModel};
+#[cfg(test)]
+use classify::enrich_model;
+use classify::{classify_model, enrich_model_with_modalities};
 
 fn build_discovered_models(
     raw_items: Vec<providers::RawModelItem>,
@@ -33,13 +33,6 @@ fn build_discovered_models(
         if !seen.insert(trimmed_id.to_string()) {
             continue;
         }
-        let mut model = enrich_model(
-            trimmed_id.to_string(),
-            item.name,
-            item.context_window,
-            kind,
-            base_url,
-        );
         let mut modalities = classify_model(kind, base_url, trimmed_id, Some(&item.metadata));
         // Per OpenAI SIWC models-and-inference spec, models returned with `visibility: "list"` on
         // the ChatGPT OAuth route are directly usable for Responses API inference even if they are
@@ -58,7 +51,14 @@ fn build_discovered_models(
             modalities.unverified = false;
             modalities.source = Some("provider");
         }
-        model.modalities = modalities;
+        let model = enrich_model_with_modalities(
+            trimmed_id.to_string(),
+            item.name,
+            item.context_window,
+            kind,
+            base_url,
+            modalities,
+        );
         models.push(model);
     }
     // Preserve the server's official display ordering for ChatGPT OAuth (SIWC) model catalogs.
@@ -68,45 +68,32 @@ fn build_discovered_models(
     models
 }
 
-async fn fetch_models_inner(input: &FetchModelsInput) -> Result<FetchModelsResult, String> {
+async fn fetch_models_inner(input: FetchModelsInput) -> Result<FetchModelsResult, String> {
     let started = Instant::now();
-    let api_key = resolve_auth_secret(
-        &input.provider_id,
-        input.kind,
-        input.auth_mode,
-        input.api_key_override.as_deref(),
-    )
-    .await?;
-    let base_url = resolve_base_url(input.kind, input.auth_mode, &input.base_url)?;
-    let headers = build_request_headers(
-        input.kind,
-        input.auth_mode,
-        input.auth_header_name.as_deref(),
-        input.auth_header_prefix.as_deref(),
-        api_key.as_deref(),
-        &input.custom_headers,
-    )?;
-    let query = build_query_pairs_for_auth(input.auth_mode, &input.query_params);
+    let (transport, key) = input.split();
+    let resolved = transport.resolve(key.as_deref()).await?;
     let client = build_client(DISCOVERY_TIMEOUT)?;
-
-    let raw_items = providers::list_models(input.kind, &client, &base_url, &headers, &query)
+    let provider = ProviderClient {
+        client: &client,
+        headers: &resolved.headers,
+        query: &resolved.query,
+        auth_mode: transport.auth_mode,
+    };
+    let raw_items = providers::list_models(transport.kind, provider, &resolved.base_url)
         .await
         .map_err(|err| {
-            // Preserve specific auth / usage-limit classifications; tag OAuth 401s as reauth
-            // and generic discovery errors as model fetch failures.
-            if ByokErrorKind::classify(&err) != ByokErrorKind::Other {
-                err
-            } else if input.auth_mode == AuthMode::OAuth && err.contains("（401）") {
-                tag_error(
-                    crate::byok::types::ERROR_PREFIX_OAUTH_REAUTH,
-                    "ChatGPT の認証に失敗しました（401）。設定から再サインインしてください。",
-                )
-            } else {
+            if ByokErrorKind::classify(&err) == ByokErrorKind::Other {
                 tag_error(ERROR_PREFIX_MODEL_FETCH_FAILED, err)
+            } else {
+                err
             }
         })?;
-
-    let models = build_discovered_models(raw_items, input.kind, input.auth_mode, &base_url);
+    let models = build_discovered_models(
+        raw_items,
+        transport.kind,
+        transport.auth_mode,
+        &resolved.base_url,
+    );
 
     Ok(FetchModelsResult {
         models,
@@ -127,48 +114,46 @@ pub fn byok_classify_models(
 }
 
 /// Reconcile cached provider metadata with the bundled catalog without losing provider fields.
-pub fn reconcile_saved_model_modalities(
+pub fn reconcile_saved_model_modalities<'a>(
     kind: ProviderKind,
     base_url: &str,
-    models: &[serde_json::Value],
-) -> Vec<Option<serde_json::Value>> {
+    models: &'a [ProviderModel],
+) -> Vec<Option<Cow<'a, ProviderModalities>>> {
     let base_url = normalize_base_url(kind, base_url).unwrap_or_default();
     models
         .iter()
         .map(|model| {
-            let id = model["id"].as_str()?;
-            let saved = &model["modalities"];
-            if saved["source"] == "provider" {
-                if saved["speechSynthesis"].is_boolean() {
-                    return Some(saved.clone());
+            let id = model.id()?;
+            if let Some(saved) = model
+                .modalities()
+                .filter(|m| m.source() == Some("provider"))
+            {
+                if !saved.has_speech_synthesis() {
+                    let metadata = serde_json::json!({"modalities": saved});
+                    let classified = classify_model(kind, &base_url, id.trim(), Some(&metadata));
+                    if classified.speech_synthesis {
+                        let mut updated = saved.clone();
+                        updated.set_speech_synthesis(classified.output);
+                        return Some(Cow::Owned(updated));
+                    }
                 }
-                let mut updated = saved.clone();
-                let classified = classify_model(
-                    kind,
-                    &base_url,
-                    id.trim(),
-                    Some(&serde_json::json!({ "modalities": saved })),
-                );
-                if classified.speech_synthesis {
-                    updated["speechSynthesis"] = true.into();
-                    updated["output"] = serde_json::json!(classified.output);
-                    updated["textChat"] = false.into();
-                    updated["unverified"] = false.into();
-                }
-                return Some(updated);
+                return Some(Cow::Borrowed(saved));
             }
-            serde_json::to_value(classify_model(kind, &base_url, id.trim(), Some(model))).ok()
+            let metadata = model.classification_metadata();
+            Some(Cow::Owned(
+                classify_model(kind, &base_url, id.trim(), Some(&metadata)).into(),
+            ))
         })
         .collect()
 }
 
 pub async fn byok_fetch_models(input: FetchModelsInput) -> Result<FetchModelsResult, String> {
-    fetch_models_inner(&input).await
+    fetch_models_inner(input).await
 }
 
 pub async fn byok_test_connection(input: FetchModelsInput) -> Result<ConnectionTestResult, String> {
     let started = Instant::now();
-    match fetch_models_inner(&input).await {
+    match fetch_models_inner(input).await {
         Ok(res) => Ok(ConnectionTestResult {
             ok: true,
             latency_ms: res.latency_ms,

@@ -45,6 +45,7 @@ impl SettingItem {
         let label = (self.label)();
         let description = (self.description)();
         let labels = [self.id, self.section.label(), label, description];
+        let dynamic_choices = std::cell::OnceCell::new();
         words.iter().all(|word| {
             labels
                 .iter()
@@ -55,6 +56,11 @@ impl SettingItem {
                         .flat_map(|item| [(item.label)(), (item.description)()]),
                 )
                 .any(|label| label.to_lowercase().contains(word))
+                || matches!(self.control, SettingControl::DynamicChoice { choices, .. }
+                if dynamic_choices.get_or_init(choices).iter().any(|option| {
+                    option.value.to_lowercase().contains(word)
+                        || option.label.to_lowercase().contains(word)
+                }))
         })
     }
 

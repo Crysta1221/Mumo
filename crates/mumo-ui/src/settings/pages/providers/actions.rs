@@ -1,86 +1,12 @@
 use super::*;
 
 impl SettingsView {
-    pub(in crate::settings) fn refresh_key_presence(&mut self, cx: &mut Context<Self>) {
-        let store = ProviderStore::new(&self.paths);
-        let task = self.runtime.spawn(async move {
-            let mut keys = HashMap::new();
-            let mut oauth = HashMap::new();
-            let mut reauth = HashMap::new();
-            let mut failure = None;
-            for id in store.list_ids().map_err(|err| err.to_string())? {
-                let file = match store.load(&id) {
-                    Ok(file) => file,
-                    Err(err) => {
-                        failure.get_or_insert_with(|| format!("{id}: {err}"));
-                        continue;
-                    }
-                };
-                if parse_auth_mode(file.extra.get("authMode")) == AuthMode::OAuth {
-                    match get_oauth_status(&id) {
-                        Ok(status) => {
-                            oauth.insert(id.clone(), status.as_ref().is_some_and(|s| s.connected));
-                            reauth.insert(id, status.as_ref().is_some_and(|s| s.needs_reauth));
-                        }
-                        Err(err) => {
-                            failure.get_or_insert(err);
-                        }
-                    }
-                } else {
-                    match byok_has_api_key(id.clone()).await {
-                        Ok(saved) => {
-                            keys.insert(id, saved);
-                        }
-                        Err(err) => {
-                            failure.get_or_insert(err);
-                        }
-                    }
-                }
-            }
-            Ok::<_, String>((keys, oauth, reauth, failure))
-        });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await.unwrap_or_else(|err| Err(err.to_string()));
-            let _ = weak.update(cx, |this, cx| {
-                let failure = match result {
-                    Ok((keys, oauth, reauth, failure)) => {
-                        this.providers.has_key.extend(keys);
-                        this.providers.oauth_connected.extend(oauth);
-                        this.providers.oauth_reauth.extend(reauth);
-                        failure
-                    }
-                    Err(err) => Some(err),
-                };
-                if let Some(err) = failure {
-                    this.error(ui_fmt!("settings.providers.read_failed", err = err), cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(in crate::settings) fn refresh_provider(
         &mut self,
         provider_id: &str,
         cx: &mut Context<Self>,
     ) {
         let store = ProviderStore::new(&self.paths);
-        let file = match store.load(provider_id) {
-            Ok(file) => file,
-            Err(err) => {
-                self.error(err.to_string(), cx);
-                return;
-            }
-        };
-        let Some(input) = fetch_models_input(&file) else {
-            self.error(
-                ui_text!("settings.providers.refresh_provider.connection_auth_error"),
-                cx,
-            );
-            return;
-        };
-
         if !self.providers.testing.insert(provider_id.to_owned()) {
             return;
         }
@@ -92,13 +18,14 @@ impl SettingsView {
         cx.notify();
 
         let id = provider_id.to_owned();
-        let paths = Arc::new(self.paths.clone());
-        let task = self
-            .runtime
-            .spawn(async move { byok_fetch_models(input).await });
-
+        let target = id.clone();
+        let task = self.runtime.spawn(async move {
+            let mut file = store.load(&target).map_err(|err| err.to_string())?;
+            let result = refresh_models(&store, &mut file, SetupMode::Settings).await;
+            Ok::<_, String>((file, result))
+        });
         cx.spawn(async move |weak, cx| {
-            let res = task.await.unwrap_or_else(|e| Err(e.to_string()));
+            let result = task.await.unwrap_or_else(|err| Err(err.to_string()));
             let _ = weak.update(cx, |this, cx| {
                 this.providers.testing.remove(&id);
                 if let Some(ed) = &mut this.providers.editor
@@ -106,81 +33,44 @@ impl SettingsView {
                 {
                     ed.set_busy(false, cx);
                 }
-                let store = ProviderStore::new(&paths);
-                let mut current = file.clone();
-                match merge_discovered_models(&file.models, res) {
-                    Ok(models) => {
-                        current.models = models;
-                        current.extra.insert(
-                            "lastFetchedAt".into(),
-                            json!(
-                                std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_millis() as u64)
-                                    .unwrap_or(0)
-                            ),
-                        );
-                        current
-                            .extra
-                            .insert("lastConnectionStatus".into(), json!("verified"));
-                        let count = current.models.len();
-                        if let Err(err) = store.save_if_current(&current, &file) {
-                            this.error(
-                                ui_fmt!(
-                                    "settings.providers.save_provider_editor.save_error",
-                                    err = err
-                                ),
-                                cx,
-                            );
-                            return;
-                        }
-                        this.sync_provider_editor(current);
-                        if let Some(ed) = &mut this.providers.editor
-                            && ed.editing_id.as_deref() == Some(id.as_str())
-                        {
-                            ed.models_fetch_failed = false;
-                            ed.usage_limit_reached = false;
-                        }
+                let (file, result) = match result {
+                    Ok(update) => update,
+                    Err(err) => {
+                        this.error(format_byok_error(&err), cx);
+                        return;
+                    }
+                };
+                let count = file.models.len();
+                this.sync_provider_editor(file);
+                let error_kind = result
+                    .as_ref()
+                    .err()
+                    .map(|err| ByokErrorKind::classify(err));
+                if let Some(ed) = &mut this.providers.editor
+                    && ed.editing_id.as_deref() == Some(id.as_str())
+                {
+                    ed.models_fetch_failed = result.is_err();
+                    ed.usage_limit_reached =
+                        error_kind == Some(ByokErrorKind::ChatGptUsageLimitReached);
+                    if error_kind == Some(ByokErrorKind::OAuthReauthRequired) {
+                        ed.oauth_status.connected = false;
+                        ed.oauth_status.needs_reauth = true;
+                        this.providers.oauth_connected.insert(id.clone(), false);
+                        this.providers.oauth_reauth.insert(id.clone(), true);
+                    }
+                }
+                match result {
+                    Ok(()) => {
                         this.status(
                             ui_fmt!(
-                                "settings.providers.refresh_provider.model_update_done",
+                                "settings.providers.refresh.model_update_done",
                                 count = count
                             ),
                             cx,
                         );
                         cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
                     }
-                    Err(err) => {
-                        let kind = ByokErrorKind::classify(&err);
-                        current
-                            .extra
-                            .insert("lastConnectionStatus".into(), json!("failed"));
-                        if let Err(save_error) = store.save_if_current(&current, &file) {
-                            this.error(
-                                ui_fmt!(
-                                    "settings.providers.save_provider_editor.save_error",
-                                    err = save_error
-                                ),
-                                cx,
-                            );
-                            return;
-                        }
-                        this.sync_provider_editor(current);
-                        if let Some(ed) = &mut this.providers.editor
-                            && ed.editing_id.as_deref() == Some(id.as_str())
-                        {
-                            ed.models_fetch_failed = true;
-                            ed.usage_limit_reached =
-                                kind == ByokErrorKind::ChatGptUsageLimitReached;
-                            if kind == ByokErrorKind::OAuthReauthRequired {
-                                ed.oauth_status.connected = false;
-                                ed.oauth_status.needs_reauth = true;
-                                this.providers.oauth_connected.insert(id.clone(), false);
-                                this.providers.oauth_reauth.insert(id.clone(), true);
-                            }
-                        }
-                        this.error(format_byok_error(&err), cx);
-                    }
+                    Err(err) => this.error(format_byok_error(&err), cx),
                 }
                 cx.notify();
             });
@@ -222,11 +112,12 @@ impl SettingsView {
                 if let Err(err) = result {
                     this.error(format_byok_error(&err), cx);
                 } else {
+                    this.providers.invalidate_catalog();
                     this.providers.has_key.insert(id.clone(), false);
                     this.invalidate_provider_speech(&id, cx);
                     cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
                     this.status(
-                        ui_text!("settings.providers.delete_provider_key.api_key_delete_done"),
+                        ui_text!("settings.providers.deletion.key_removed"),
                         cx,
                     );
                 }
@@ -305,13 +196,15 @@ impl SettingsView {
                         ed.set_busy(false, cx);
                         ed.confirm_delete_provider = false;
                     }
-                    this.refresh_key_presence(cx);
+                    this.providers.invalidate_catalog();
+                    this.request_settings_catalog(cx);
                     this.error(
-                        ui_fmt!("settings.providers.delete_provider.failed", err = err),
+                        ui_fmt!("settings.providers.deletion.failed", err = err),
                         cx,
                     );
                     return;
                 }
+                this.providers.invalidate_catalog();
                 this.providers.has_key.remove(&id);
                 this.providers.oauth_connected.remove(&id);
                 this.providers.oauth_reauth.remove(&id);
@@ -320,7 +213,7 @@ impl SettingsView {
                 }
                 this.status(
                     ui_fmt!(
-                        "settings.providers.delete_provider.delete_done",
+                        "settings.providers.deletion.completed",
                         name = name
                     ),
                     cx,
@@ -331,6 +224,7 @@ impl SettingsView {
     }
 
     pub(super) fn sync_provider_editor(&mut self, file: ProviderFile) {
+        self.providers.invalidate_catalog();
         if let Some(ed) = &mut self.providers.editor
             && ed.editing_id.as_deref() == Some(file.id.as_str())
         {
@@ -360,7 +254,7 @@ impl SettingsView {
             }
             Err(err) => self.error(
                 ui_fmt!(
-                    "settings.providers.save_provider_editor.save_error",
+                    "settings.providers.validation.save_error",
                     err = err
                 ),
                 cx,

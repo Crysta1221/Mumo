@@ -18,7 +18,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, rgb, size,
 };
-use mumo_core::theme::{Oklch, ThemePalette};
+use mumo_core::theme::ThemePalette;
 
 use crate::{
     assets::{PhosphorIcon as I, color_logo_image, flag_image, icon, mono_logo_svg},
@@ -103,6 +103,7 @@ pub struct ListPopoverList {
     search: Entity<InputState>,
     list_focus: FocusHandle,
     items: Rc<[PopoverItem]>,
+    search_keys: Vec<String>,
     visible: VisibleItems,
     selected_id: Option<String>,
     highlighted: usize,
@@ -126,7 +127,7 @@ impl ListPopoverList {
     ) -> Self {
         let title = title.into();
         let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(ui_fmt!("components.new.search", title = title))
+            InputState::new(window, cx).placeholder(ui_fmt!("components.select.search_placeholder", title = title))
         });
         let list_focus = cx.focus_handle();
         let sub = cx.subscribe_in(
@@ -134,8 +135,8 @@ impl ListPopoverList {
             window,
             |this, state, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    let query = state.read(cx).value().trim().to_lowercase();
-                    this.visible = VisibleItems::new(&this.items, &query);
+                    let query = state.read(cx).value();
+                    this.visible = VisibleItems::new_with_keys(&this.items, &this.search_keys, &query);
                     this.highlighted = 0;
                     this.key_nav_active = !this.visible.rows.is_empty();
                     this.scroll.set_offset(point(px(0.), px(0.)));
@@ -162,6 +163,7 @@ impl ListPopoverList {
             search,
             list_focus,
             items: Rc::from([]),
+            search_keys: Vec::new(),
             visible: VisibleItems::default(),
             selected_id: None,
             highlighted: 0,
@@ -182,7 +184,7 @@ impl ListPopoverList {
         cx: &mut gpui_kit::Context<Self>,
     ) {
         self.search.update(cx, |input, cx| {
-            input.set_placeholder(ui_fmt!("components.new.search", title = title), window, cx);
+            input.set_placeholder(ui_fmt!("components.select.search_placeholder", title = title), window, cx);
         });
     }
 
@@ -233,8 +235,9 @@ impl ListPopoverList {
         };
         if !same_items {
             self.items = items.into();
-            let query = self.search.read(cx).value().trim().to_lowercase();
-            self.visible = VisibleItems::new(&self.items, &query);
+            self.search_keys = build_search_keys(&self.items);
+            let query = self.search.read(cx).value();
+            self.visible = VisibleItems::new_with_keys(&self.items, &self.search_keys, &query);
         }
         self.selected_id = selected_id;
         self.footer_label = footer_label;
@@ -252,7 +255,7 @@ impl ListPopoverList {
     pub fn reset_search(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.visible = VisibleItems::new(&self.items, "");
+        self.visible = VisibleItems::new_with_keys(&self.items, &self.search_keys, "");
         let selected = self.selected_row();
         self.highlighted = selected.unwrap_or(0);
         self.key_nav_active = !self.show_search() && selected.is_some();
@@ -377,18 +380,50 @@ impl VisibleItem {
     }
 }
 
+fn build_search_keys(items: &[PopoverItem]) -> Vec<String> {
+    items
+        .iter()
+        .map(|item| {
+            let mut key = String::with_capacity(
+                item.label.len() + item.id.len() + item.keywords.len() + 2,
+            );
+            key.push_str(&item.label);
+            key.push('\0');
+            key.push_str(&item.id);
+            key.push('\0');
+            key.push_str(&item.keywords);
+            if key.is_ascii() {
+                key.make_ascii_lowercase();
+                key
+            } else {
+                key.to_lowercase()
+            }
+        })
+        .collect()
+}
+
 impl VisibleItems {
+    #[cfg_attr(not(test), allow(dead_code))]
     fn new(items: &[PopoverItem], query: &str) -> Self {
+        if query.trim().is_empty() {
+            return Self::new_with_keys(items, &[], "");
+        }
+        let search_keys = build_search_keys(items);
+        Self::new_with_keys(items, &search_keys, query)
+    }
+
+    fn new_with_keys(items: &[PopoverItem], search_keys: &[String], query: &str) -> Self {
+        let query = query.trim().to_lowercase();
         let mut previous_group = None;
         let mut height = 0.;
         let rows = items
             .iter()
             .enumerate()
-            .filter(|(_, item)| {
+            .filter(|(index, _)| {
                 query.is_empty()
-                    || item.label.to_lowercase().contains(query)
-                    || item.id.to_lowercase().contains(query)
-                    || item.keywords.to_lowercase().contains(query)
+                    || search_keys
+                        .get(*index)
+                        .is_some_and(|key| key.contains(query.as_str()))
             })
             .map(|(index, item)| {
                 let mut header = 0.;

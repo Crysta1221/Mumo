@@ -264,6 +264,42 @@ fn plamo_settings_accept_chinese_variants_and_iso_codes() {
 }
 
 #[test]
+fn plamo_capture_uses_the_shared_glossary_filter() {
+    let mut glossary = vec![
+        GlossaryEntryInput {
+            source: "Unrelated".into(),
+            target: "未使用".into(),
+            note: None,
+        };
+        12
+    ];
+    glossary.push(GlossaryEntryInput {
+        source: "Save".into(),
+        target: "invalid => entry".into(),
+        note: None,
+    });
+    glossary.push(GlossaryEntryInput {
+        source: "Save".into(),
+        target: "保存".into(),
+        note: None,
+    });
+    let system = build_plamo_settings(
+        Some("English"),
+        Some("en"),
+        "Japanese",
+        Some("ja"),
+        Some("丁寧体"),
+        &glossary,
+        "SAVE",
+    )
+    .unwrap();
+    assert_eq!(
+        system,
+        "[plamo-translate]\ntarget_lang=ja\nsource_lang=en\nform=polite\nglossary=Save => 保存"
+    );
+}
+
+#[test]
 fn plamo_batch_packing_respects_limits_and_isolates_multiline_or_empty() {
     let blocks = vec![
         block(0, "Save"),

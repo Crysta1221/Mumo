@@ -106,14 +106,14 @@ impl SettingsView {
 
         let mode_section = settings_group(
             section_heading().child(row_copy(
-                ui_text!("settings.appearance.appearance_page.colors"),
+                ui_text!("settings.appearance.customization.colors"),
                 None,
                 &p,
             )),
             group_surface(&p).child(mode_cards),
         );
 
-        let theme_label = ui_text!("settings.appearance.appearance_page.theme");
+        let theme_label = ui_text!("settings.appearance.customization.theme");
         let theme_card = group_surface(&p).child(
             row_button(
                 "open-theme-page",
@@ -159,12 +159,12 @@ impl SettingsView {
                 group_row(&p, false)
                     .child(row_copy(
                         ui_text!("settings.appearance.background_image"),
-                        Some(ui_text!("settings.appearance.appearance_page.background_image_display")),
+                        Some(ui_text!("settings.appearance.customization.background_image_display")),
                         &p,
                     ))
                     .child(
                         mumo_switch("bg-image-toggle", bg_enabled, &p, scheme)
-                            .accessibility_label(ui_text!("settings.appearance.appearance_page.background_image"))
+                            .accessibility_label(ui_text!("settings.appearance.customization.background_image"))
                             .on_toggle(cx.listener(|this, &next, _, cx| {
                                 this.set_extra(
                                     SettingsChange::Theme,
@@ -203,7 +203,7 @@ impl SettingsView {
                                             .text_size(px(13.))
                                             .truncate()
                                             .child(SharedString::from(if bg_path.is_empty() {
-                                                ui_text!("settings.appearance.appearance_page.settings").to_owned()
+                                                ui_text!("settings.appearance.background_image.unset").to_owned()
                                             } else {
                                                 bg_path
                                             })),
@@ -222,7 +222,7 @@ impl SettingsView {
                                             }),
                                         ),
                                         "bg-pick-tip",
-                                        ui_text!("settings.appearance.appearance_page.background_image_select"),
+                                        ui_text!("settings.appearance.customization.background_image_select"),
                                         &p,
                                     )),
                             ),
@@ -230,8 +230,8 @@ impl SettingsView {
                     .child(
                         group_row(&p, true)
                             .child(row_copy(
-                                ui_text!("settings.appearance.appearance_page.label"),
-                                Some(ui_text!("settings.appearance.appearance_page.background_image_region")),
+                                ui_text!("settings.appearance.background_opacity.label"),
+                                Some(ui_text!("settings.appearance.customization.background_image_region")),
                                 &p,
                             ))
                             .child(
@@ -243,17 +243,17 @@ impl SettingsView {
                     .child(
                         group_row(&p, true)
                             .child(row_copy(
-                                ui_text!("settings.appearance.appearance_page.display_method"),
-                                Some(ui_text!("settings.appearance.appearance_page.image_display_method_select")),
+                                ui_text!("settings.appearance.customization.display_method"),
+                                Some(ui_text!("settings.appearance.customization.image_display_method_select")),
                                 &p,
                             ))
                             .child(
                                 mumo_select(
                                     "bg-image-mode",
                                     vec![
-                                        SelectOption::new("cover", ui_text!("settings.appearance.appearance_page.label_2")),
-                                        SelectOption::new("contain", ui_text!("settings.appearance.appearance_page.image_display")),
-                                        SelectOption::new("repeat", ui_text!("settings.appearance.appearance_page.label_3")),
+                                        SelectOption::new("cover", ui_text!("settings.appearance.background_fit.cover")),
+                                        SelectOption::new("contain", ui_text!("settings.appearance.background_fit.contain")),
+                                        SelectOption::new("repeat", ui_text!("settings.appearance.background_fit.tile")),
                                     ],
                                     bg_mode_value,
                                     &p,
@@ -262,7 +262,7 @@ impl SettingsView {
                                 .size(SelectSize::Sm)
                                 .min_w(160.)
                                 .anchor(Anchor::TopRight)
-                                .accessibility_label(ui_text!("settings.appearance.appearance_page.background_image_display_method"))
+                                .accessibility_label(ui_text!("settings.appearance.customization.background_image_display_method"))
                                 .on_change(cx.listener(
                                     |this, value: &String, _, cx| {
                                         this.set_extra(
@@ -315,7 +315,7 @@ impl SettingsView {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(ui_text!("settings.appearance.appearance_page.theme")),
+                    .child(ui_text!("settings.appearance.customization.theme")),
             )
             .into_any_element();
         let body = div()

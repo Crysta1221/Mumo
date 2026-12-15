@@ -10,7 +10,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, base::PopoverState, div, prelude::FluentBuilder as _,
     px, rgb,
 };
-use mumo_core::{storage::Mode, theme::Oklch};
+use mumo_core::storage::Mode;
 
 impl Composer {
     pub(super) fn attach_control(&self, cx: &Context<Self>) -> AnyElement {
@@ -25,9 +25,9 @@ impl Composer {
         let tip: &'static str = if self.display.busy {
             ui_text!("workspace.attachment.blocked.busy")
         } else if self.display.mode == Mode::Learn {
-            ui_text!("composer.attach_control.translation_chat_attachment")
+            ui_text!("composer.attachments.translation_chat_attachment")
         } else if is_translate && quote_active {
-            ui_text!("composer.attach_control.translation_attachment_error")
+            ui_text!("composer.attachments.translation_attachment_error")
         } else if !self.display.model_ready {
             match &self.display.setup_state {
                 super::ComposerSetupState::NoProvider => ui_text!("composer.setup.no_provider_tip"),
@@ -39,14 +39,14 @@ impl Composer {
                 }
                 _ => {
                     if is_translate {
-                        ui_text!("composer.attach_control.translation_model_select_required")
+                        ui_text!("composer.attachments.translation_model_select_required")
                     } else {
-                        ui_text!("composer.attach_control.pdf_image_support_model")
+                        ui_text!("composer.attachments.pdf_image_support_model")
                     }
                 }
             }
         } else if !enabled {
-            ui_text!("composer.attach_control.pdf_image_support_model")
+            ui_text!("composer.attachments.pdf_image_support_model")
         } else {
             ui_text!("composer.attach_file")
         };
@@ -76,16 +76,16 @@ impl Composer {
         let can_image = self.display.can_attach_image;
         let weak = cx.weak_entity();
         let upload_label = if is_translate && can_pdf && !can_image {
-            ui_text!("composer.attach_control.upload")
+            ui_text!("composer.attachments.upload")
         } else if is_translate {
-            ui_text!("composer.attach_control.translate_file")
+            ui_text!("composer.attachments.translate_file")
         } else {
-            ui_text!("composer.attach_control.file_upload")
+            ui_text!("composer.attachments.file_upload")
         };
         let paste_label = if is_translate {
-            ui_text!("composer.attach_control.translate_clipboard")
+            ui_text!("composer.attachments.translate_clipboard")
         } else {
-            ui_text!("composer.attach_control.image")
+            ui_text!("composer.attachments.image")
         };
 
         MumoPopover::new("attach-menu-popover")
@@ -117,7 +117,7 @@ impl Composer {
             })
             .content(move |_, _window, cx| {
                 let popover_weak = cx.weak_entity();
-                let dark = Oklch::from_color(palette_copy.background).l < 0.5;
+                let dark = palette_copy.is_dark();
                 let ring = rgba_alpha(palette_copy.foreground, if dark { 0.10 } else { 0.05 });
                 let hover = hover_bg(&palette_copy);
                 let fg: Hsla = rgb(palette_copy.foreground.rgb()).into();

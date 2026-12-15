@@ -1,11 +1,11 @@
-use chrono::{DateTime, Datelike, Local, NaiveDate};
+mod session;
+
+use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 
 use crate::components::MumoPopover;
 use crate::components::SmoothScrollExt;
 
-use super::{
-    CHAT_PAGE_SIZE, HISTORY_PAGE_SIZE, SIDEBAR_BREAKPOINT, SIDEBAR_DURATION, Workspace, dialog,
-};
+use super::{HISTORY_PAGE_SIZE, SIDEBAR_BREAKPOINT, SIDEBAR_DURATION, Workspace, dialog};
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, icon, icon_weighted, spinning_svg},
     components::{ButtonSize, ButtonVariant, mumo_button},
@@ -26,7 +26,7 @@ use gpui_kit::{
     px, rgb,
 };
 use mumo_core::{
-    storage::{ChatMessage, Mode, Session},
+    storage::{Mode, Session},
     theme::mode_palette,
 };
 use std::time::{Duration, Instant};
@@ -39,195 +39,6 @@ pub(super) struct HistoryRename {
 }
 
 impl Workspace {
-    pub(super) fn reload_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.history_request = self.history_request.wrapping_add(1);
-        let request = self.history_request;
-        let task = self.services.preload_history.take().unwrap_or_else(|| {
-            let store = self.services.sessions.clone();
-            self.services
-                .runtime
-                .spawn_blocking(move || store.load_index())
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.history_request != request {
-                    return;
-                }
-                match result {
-                    Ok(Ok(index)) => {
-                        this.sessions = index.entries;
-                    }
-                    Ok(Err(error)) => this.show_error(
-                        ui_fmt!("workspace.history.reload_history.history_load_error",
-                            error = error
-                        ),
-                        cx,
-                    ),
-                    Err(error) => this.show_error(error.to_string(), cx),
-                }
-                this.history_loaded = true;
-                this.maybe_signal_ready(window, cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.speech.update(cx, |s, cx| s.stop(cx));
-        self.close_open_document(window, cx);
-        self.session_request = self.session_request.wrapping_add(1);
-        self.loading = None;
-        self.chat_errors.remove(&None);
-        self.session = None;
-        self.session_needs_creation = false;
-        self.model_override = None;
-        self.quote = None;
-        self.quote_origin_target = None;
-        self.clear_attachment();
-        self.toast = None;
-        self.reset_chat_scroll();
-        self.composer
-            .update(cx, |composer, cx| composer.focus(window, cx));
-        self.refresh_composer(window, cx);
-    }
-
-    fn reset_chat_scroll(&mut self) {
-        self.chat_scroll = Default::default();
-        self.chat_limit = CHAT_PAGE_SIZE;
-        self.chat_extent = Default::default();
-        self.chat_anchor = None;
-        self.pending_scroll_message = None;
-    }
-
-    pub(super) fn pick_session(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick_session_at_message(id, None, window, cx);
-    }
-
-    pub(super) fn pick_session_at_message(
-        &mut self,
-        id: String,
-        target_message_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.close_dialog(window, cx);
-        if self.session.as_ref().is_some_and(|file| file.id == id) {
-            if let Some(message_id) = target_message_id {
-                let required_limit = self.session.as_ref().and_then(|file| {
-                    chat_limit_for_message(&file.messages, &message_id, self.chat_limit)
-                });
-                self.close_open_document(window, cx);
-                if let Some(required_limit) = required_limit {
-                    self.chat_limit = required_limit;
-                }
-                self.chat_anchor = None;
-                self.pending_scroll_message = Some(message_id);
-                cx.notify();
-            }
-            return;
-        }
-        self.speech.update(cx, |s, cx| s.stop(cx));
-        self.close_open_document(window, cx);
-        if let Some(session) = self.sessions.iter().find(|session| session.id == id) {
-            self.mode = session.mode;
-        }
-        self.load_session(id, target_message_id, window, cx);
-        self.refresh_composer(window, cx);
-    }
-
-    fn load_session(
-        &mut self,
-        id: String,
-        target_message_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.session_request = self.session_request.wrapping_add(1);
-        let request = self.session_request;
-        self.loading = Some(id.clone());
-        let store = self.services.sessions.clone();
-        let task = self
-            .services
-            .runtime
-            .spawn_blocking(move || store.load(&id).map_err(|error| error.to_string()));
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task
-                .await
-                .map_err(|err| err.to_string())
-                .and_then(|result| result);
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.session_request != request {
-                    return;
-                }
-                this.loading = None;
-                match result {
-                    Ok(file) => {
-                        let required_limit = target_message_id.as_deref().and_then(|message_id| {
-                            chat_limit_for_message(&file.messages, message_id, CHAT_PAGE_SIZE)
-                        });
-                        let pending_target =
-                            required_limit.and_then(|_| target_message_id.clone());
-                        this.chat_errors.remove(&None);
-                        if let Some(errors) = this.chat_errors.get_mut(&Some(file.id.clone())) {
-                            for error in errors {
-                                error.position.get_or_insert(file.messages.len());
-                            }
-                        }
-                        this.session = Some(file);
-                        this.session_needs_creation = false;
-                        this.model_override = None;
-                        this.quote = None;
-                        this.quote_origin_target = None;
-                        this.clear_attachment();
-                        this.toast = None;
-                        this.reset_chat_scroll();
-                        if let (Some(limit), Some(message_id)) = (required_limit, pending_target) {
-                            this.chat_limit = limit;
-                            this.pending_scroll_message = Some(message_id);
-                        } else {
-                            this.chat_scroll.scroll_to_bottom();
-                        }
-                        if this.dialog.is_none()
-                            && this.open_document.is_none()
-                            && !this
-                                .settings_view
-                                .as_ref()
-                                .is_some_and(|view| view.read(cx).is_open())
-                        {
-                            this.composer
-                                .update(cx, |composer, cx| composer.focus(window, cx));
-                        }
-                    }
-                    Err(error) => {
-                        this.new_session(window, cx);
-                        this.show_error(
-                            ui_fmt!("workspace.history.load_session.history_error",
-                                error = error
-                            ),
-                            cx,
-                        );
-                        return;
-                    }
-                }
-                this.refresh_composer(window, cx);
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn refresh_pending_session(
-        &mut self,
-        session_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.loading.as_deref() == Some(session_id) {
-            self.load_session(session_id.to_owned(), None, window, cx);
-        }
-    }
-
     pub(super) fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if window.viewport_size().width < px(SIDEBAR_BREAKPOINT) {
             if self.sidebar_sheet_open {
@@ -353,14 +164,16 @@ impl Workspace {
             .bg(bg)
             .text_color(rgb(palette.sidebar_foreground.rgb()))
             .child(header);
-        let today = Local::now().date_naive();
+        let tz = TimeZone::system();
+        let today = ZonedDateTime::now().date();
         let mut groups: Vec<AnyElement> = Vec::new();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut group_label: Option<String> = None;
         for (index, session) in self.sessions.iter().take(self.history_limit).enumerate() {
-            let label = DateTime::from_timestamp_millis(session.updated_at)
-                .map(|updated| day_label(today, updated.with_timezone(&Local).date_naive()))
-                .unwrap_or_else(|| ui_text!("workspace.history.day_group.label_5").into());
+            let label = Timestamp::from_millisecond(session.updated_at)
+                .ok()
+                .map(|updated| day_label(today, updated.to_zoned_datetime(tz.clone()).date()))
+                .unwrap_or_else(|| ui_text!("workspace.history.day_group.older").into());
             if group_label.as_ref() != Some(&label)
                 && let Some(previous) = group_label.replace(label)
             {
@@ -600,7 +413,7 @@ impl Workspace {
                     ButtonSize::IconSm,
                     &palette,
                 )
-                .accessibility_label(ui_text!("workspace.history.history_row.chat_action"))
+                .accessibility_label(ui_text!("workspace.history.actions.chat_action"))
                 .child(icon_weighted(I::DotsThree, 16., PhosphorWeight::Bold))
                 .opacity(if open { 1.0 } else { 0.0 })
                 .group_hover(menu_group, |style| style.opacity(1.0))
@@ -635,7 +448,7 @@ impl Workspace {
                         .gap(px(10.))
                         .disabled(updating)
                         .child(icon(I::PencilSimple, 16.))
-                        .child(ui_text!("workspace.history.history_row.name"))
+                        .child(ui_text!("workspace.history.actions.name"))
                         .on_click(move |_, window, cx| {
                             let _ = rename_popover
                                 .update(cx, |popover, cx| popover.dismiss(window, cx));
@@ -731,83 +544,6 @@ impl Workspace {
             .child(div().absolute().top(px(2.)).right(px(2.)).child(menu))
             .into_any_element()
     }
-
-    fn rename_session(
-        &mut self,
-        id: String,
-        value: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let title = value.trim().to_owned();
-        if title.is_empty() || self.jobs.contains_key(&id) {
-            return;
-        }
-        let store = self.services.sessions.clone();
-        let pending_id = id.clone();
-        let pending_title = title.clone();
-        let task = self
-            .services
-            .runtime
-            .spawn_blocking(move || store.rename(&pending_id, &pending_title));
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                match result {
-                    Ok(Ok(true)) => {
-                        if let Some(file) = this.session.as_mut().filter(|file| file.id == id) {
-                            file.title = title;
-                        }
-                        this.reload_history(window, cx);
-                    }
-                    Ok(Ok(false)) => {}
-                    Ok(Err(error)) => this.show_error(error.to_string(), cx),
-                    Err(error) => this.show_error(error.to_string(), cx),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn delete_session(
-        &mut self,
-        id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.jobs.contains_key(&id) {
-            return;
-        }
-        let store = self.services.sessions.clone();
-        let pending_id = id.clone();
-        let task = self
-            .services
-            .runtime
-            .spawn_blocking(move || store.delete(&pending_id));
-        self.close_dialog(window, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                match result {
-                    Ok(Ok(())) => {
-                        this.chat_errors.remove(&Some(id.clone()));
-                        this.document_saves.retain(|loc, _| loc.session_id != id);
-                        if this.session.as_ref().is_some_and(|file| file.id == id)
-                            || this.loading.as_ref() == Some(&id)
-                        {
-                            this.new_session(window, cx);
-                        }
-                        this.reload_history(window, cx);
-                    }
-                    Ok(Err(error)) => this.show_error(error.to_string(), cx),
-                    Err(error) => this.show_error(error.to_string(), cx),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
 }
 
 fn history_group(
@@ -842,29 +578,18 @@ fn new_session_label(mode: Mode) -> &'static str {
     }
 }
 
-/// Computes the minimum `chat_limit` required to render `target_message_id` inside `messages`.
-/// Returns `None` if the message does not exist in `messages`.
-pub(super) fn chat_limit_for_message(
-    messages: &[ChatMessage],
-    target_message_id: &str,
-    current_limit: usize,
-) -> Option<usize> {
-    let index = messages
-        .iter()
-        .position(|message| message.id() == target_message_id)?;
-    let needed = messages.len().saturating_sub(index);
-    Some(current_limit.max(needed))
-}
-
-fn day_label(today: NaiveDate, date: NaiveDate) -> String {
-    match (today - date).num_days() {
-        0 => ui_text!("workspace.history.day_group.label").into(),
-        1 => ui_text!("workspace.history.day_group.label_2").into(),
-        _ => ui_fmt!("workspace.history.day_group.date",
+fn day_label(today: Date, date: Date) -> String {
+    if date == today {
+        ui_text!("workspace.history.day_group.today").into()
+    } else if today.yesterday().ok() == Some(date) {
+        ui_text!("workspace.history.day_group.yesterday").into()
+    } else {
+        ui_fmt!(
+            "workspace.history.day_group.date",
             year = date.year(),
             month = date.month(),
             day = date.day(),
-        ),
+        )
     }
 }
 

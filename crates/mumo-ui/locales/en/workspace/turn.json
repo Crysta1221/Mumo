@@ -1,7 +1,7 @@
 {
   "new_conversation": "New Conversation",
-  "retry_message.retry_model_select_required": "Please select a model to retry.",
-  "start_turn.history_save_error": "Could not save history. {error}",
+  "retry_model_required": "Please select a model to retry.",
+  "history_save_failed": "Could not save history. {error}",
   "setup_required.no_provider": "Add a provider to start sending.",
   "setup_required.choose_model": "Choose a model before sending.",
   "setup_required.reauth": "ChatGPT needs re-authentication. Sign in again from Provider settings.",

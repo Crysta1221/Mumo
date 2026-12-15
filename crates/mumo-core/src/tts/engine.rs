@@ -1,33 +1,62 @@
+use std::{future::Future, pin::Pin};
+
 use serde::{Deserialize, Serialize};
 
-/// Serialized names are persisted in speech connections.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Engine {
-    /// Built-in Windows speech used when no external connection is selected.
-    System,
-    Voicevox,
-    Coeiroink,
-    SpeechApi,
-    Aniwaffle,
-    Gemini,
+#[cfg(any(windows, test))]
+use super::Request;
+use super::{Connection, TtsModel, Voice, remote};
+
+// The declaration order is the order in the Add Connection picker.
+macro_rules! engines {
+    ($($variant:ident [$id:literal] => $spec:path),+ $(,)?) => {
+        /// Serialized names are persisted in speech connections.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Engine {
+            System,
+            $(#[serde(rename = $id)] $variant),+
+        }
+
+        const EXTERNAL: &[Engine] = &[$(Engine::$variant),+];
+
+        impl Engine {
+            pub fn id(self) -> &'static str {
+                match self {
+                    Self::System => "system",
+                    $(Self::$variant => $id),+
+                }
+            }
+
+            pub fn from_id(id: &str) -> Option<Self> {
+                match id {
+                    "system" => Some(Self::System),
+                    $($id => Some(Self::$variant)),+,
+                    _ => None,
+                }
+            }
+
+            pub(super) fn spec(self) -> &'static EngineSpec {
+                match self {
+                    Self::System => &SYSTEM,
+                    $(Self::$variant => &$spec),+
+                }
+            }
+        }
+    };
 }
 
-/// The order the connection list offers the engines in.
-const ALL: [Engine; 5] = [
-    Engine::Voicevox,
-    Engine::Coeiroink,
-    Engine::SpeechApi,
-    Engine::Aniwaffle,
-    Engine::Gemini,
-];
-
-pub(super) const ANIWAFFLE_URL: &str = "https://aniwaffle.com/v1";
+engines! {
+    Voicevox ["voicevox"] => remote::voicevox::SPEC,
+    Coeiroink ["coeiroink"] => remote::coeiroink::SPEC,
+    SpeechApi ["speech_api"] => remote::speech_api::SPEC,
+    Aniwaffle ["aniwaffle"] => remote::aniwaffle::SPEC,
+    Gemini ["gemini"] => remote::gemini::SPEC,
+}
 
 /// How a voice is chosen.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum VoiceChoice {
+pub enum VoiceChoice {
     /// From the list the engine returns.
     List,
     /// Typed by hand.
@@ -42,14 +71,14 @@ pub enum ModelChoice {
     None,
     /// The connection must specify a model ID.
     Manual,
-    /// Keep an existing model override without prompting for one.
+    /// An absent model uses the provider's default.
     Optional,
 }
 
 /// What a connection's address looks like.
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum Address {
+pub enum Address {
     /// A web URL: HTTPS, or HTTP on this PC.
     Http,
     /// A URL on this PC only.
@@ -57,184 +86,195 @@ enum Address {
 }
 
 /// How the connection authenticates with an API key.
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ApiKeyRule {
-    required: bool,
+pub struct ApiKeyRule {
+    pub required: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    missing_message: Option<&'static str>,
+    pub missing_message: Option<&'static str>,
 }
 
 /// A named starting point for a connection: a vendor on an engine, with its usual address.
-#[derive(Serialize)]
-struct Preset {
-    name: &'static str,
+#[derive(Clone, Copy, Serialize)]
+pub struct Preset {
+    pub name: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<&'static str>,
+    pub url: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<&'static str>,
+    pub model: Option<&'static str>,
 }
 
-fn preset(name: &'static str, url: Option<&'static str>, model: Option<&'static str>) -> Preset {
+pub(super) const fn preset(
+    name: &'static str,
+    url: Option<&'static str>,
+    model: Option<&'static str>,
+) -> Preset {
     Preset { name, url, model }
 }
 
 /// Everything the settings screens need to know about an engine.
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct EngineInfo {
-    kind: Engine,
-    label: &'static str,
+    pub kind: Engine,
     group: &'static str,
-    voice: VoiceChoice,
-    manual_voice_fallback: bool,
-    model_choice: ModelChoice,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    address: Option<Address>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    api_key: Option<ApiKeyRule>,
-    /// The list shows the label under the name even when the name is the preset's own.
-    always_show_label: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    hint: Option<&'static str>,
-    presets: Vec<Preset>,
+    #[serde(flatten)]
+    pub settings: EngineSettings,
 }
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineSettings {
+    pub label: &'static str,
+    pub voice: VoiceChoice,
+    pub manual_voice_fallback: bool,
+    pub model_choice: ModelChoice,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<Address>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<ApiKeyRule>,
+    pub always_show_label: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<&'static str>,
+    pub presets: &'static [Preset],
+    #[serde(skip)]
+    pub(super) default_url: Option<&'static str>,
+    #[serde(skip)]
+    pub(super) languages: &'static [&'static str],
+}
+
+impl EngineSettings {
+    pub(super) const fn new(label: &'static str, presets: &'static [Preset]) -> Self {
+        Self {
+            label,
+            voice: VoiceChoice::List,
+            manual_voice_fallback: false,
+            model_choice: ModelChoice::None,
+            address: None,
+            api_key: None,
+            always_show_label: false,
+            hint: None,
+            presets,
+            default_url: None,
+            languages: &[],
+        }
+    }
+}
+
+type Call<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
+type List<T> = for<'a> fn(&'a Connection, Option<&'a str>) -> Call<'a, Vec<T>>;
+
+pub(super) enum Catalog<T: 'static> {
+    None,
+    BuiltIn(fn() -> &'static [T]),
+    Remote(List<T>),
+}
+
+impl<T: Clone + 'static> Catalog<T> {
+    pub(super) fn is_remote(&self) -> bool {
+        matches!(self, Self::Remote(_))
+    }
+
+    pub(super) fn built_in(&self) -> Option<&'static [T]> {
+        match self {
+            Self::BuiltIn(list) => Some(list()),
+            _ => None,
+        }
+    }
+
+    pub(super) async fn load(
+        &self,
+        connection: &Connection,
+        key: Option<&str>,
+    ) -> Result<Vec<T>, String> {
+        match self {
+            Self::Remote(load) => load(connection, key).await,
+            _ => Ok(self.built_in().unwrap_or_default().to_vec()),
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(super) type Audio = (Vec<u8>, f32);
+#[cfg(any(windows, test))]
+type Synthesize = for<'a> fn(&'a Request, Option<&'a str>) -> Call<'a, Audio>;
+
+pub(super) struct EngineSpec {
+    pub settings: EngineSettings,
+    pub voices: Catalog<Voice>,
+    pub models: Catalog<TtsModel>,
+    #[cfg(any(windows, test))]
+    pub synthesize: Option<Synthesize>,
+    #[cfg(windows)]
+    pub linked_provider_key: bool,
+}
+
+impl EngineSpec {
+    pub const fn new(settings: EngineSettings) -> Self {
+        Self {
+            settings,
+            models: Catalog::None,
+            voices: Catalog::None,
+            #[cfg(any(windows, test))]
+            synthesize: None,
+            #[cfg(windows)]
+            linked_provider_key: false,
+        }
+    }
+
+    pub fn voices_use_key(&self) -> bool {
+        self.settings.api_key.is_some() && self.voices.is_remote()
+    }
+
+    pub fn models_use_key(&self) -> bool {
+        self.settings.api_key.is_some() && self.models.is_remote()
+    }
+}
+
+const SYSTEM: EngineSpec = EngineSpec::new(EngineSettings::new("OS 標準", &[]));
+
 impl Engine {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::System => "OS 標準",
-            Self::Voicevox => "VOICEVOX 互換",
-            Self::Coeiroink => "COEIROINK v2",
-            Self::SpeechApi => "OpenAI Speech 互換",
-            Self::Aniwaffle => "Aniwaffle",
-            Self::Gemini => "Gemini TTS",
-        }
-    }
-
-    pub(super) fn voice(self) -> VoiceChoice {
-        match self {
-            Self::SpeechApi => VoiceChoice::Manual,
-            _ => VoiceChoice::List,
-        }
-    }
-
     pub(super) fn needs_voice(self) -> bool {
         self != Self::System
     }
 
-    pub(super) fn model_choice(self) -> ModelChoice {
-        match self {
-            Self::SpeechApi | Self::Gemini => ModelChoice::Manual,
-            Self::Aniwaffle => ModelChoice::Optional,
-            _ => ModelChoice::None,
-        }
+    pub fn model_choice(self) -> ModelChoice {
+        self.spec().settings.model_choice
     }
 
-    fn api_key(self) -> Option<ApiKeyRule> {
-        match self {
-            Self::SpeechApi => Some(ApiKeyRule {
-                required: false,
-                missing_message: None,
-            }),
-            Self::Aniwaffle => Some(ApiKeyRule {
-                required: true,
-                missing_message: None,
-            }),
-            Self::Gemini => Some(ApiKeyRule {
-                required: true,
-                missing_message: Some("Gemini API キーを入力してください"),
-            }),
-            _ => None,
-        }
+    pub fn supports_model_discovery(self) -> bool {
+        self.spec().models.is_remote()
     }
 
-    /// Whether the connection keeps an API key in the credential store.
+    pub fn known_models(self) -> Vec<TtsModel> {
+        self.spec().models.built_in().unwrap_or_default().to_vec()
+    }
+
+    pub fn built_in_voices(self) -> Option<&'static [Voice]> {
+        self.spec().voices.built_in()
+    }
+
+    pub fn supports_language(self, code: &str) -> bool {
+        let tag = code.split(['-', '_']).next().unwrap_or_default();
+        let allowed = self.spec().settings.languages;
+        allowed.is_empty() || allowed.iter().any(|lang| lang.eq_ignore_ascii_case(tag))
+    }
+
     #[cfg(windows)]
     pub(super) fn uses_key(self) -> bool {
-        self.api_key().is_some()
-    }
-
-    fn address(self) -> Option<Address> {
-        match self {
-            Self::Voicevox | Self::SpeechApi => Some(Address::Http),
-            Self::Coeiroink => Some(Address::LocalHttp),
-
-            _ => None,
-        }
-    }
-
-    fn hint(self) -> Option<&'static str> {
-        match self {
-            Self::Gemini => Some("Google の Gemini API に接続します。"),
-            _ => None,
-        }
-    }
-
-    fn presets(self) -> Vec<Preset> {
-        match self {
-            Self::Voicevox => vec![
-                preset("VOICEVOX", Some("http://127.0.0.1:50021"), None),
-                preset("VOICEVOX Nemo", Some("http://127.0.0.1:50121"), None),
-                preset("AivisSpeech", Some("http://127.0.0.1:10101"), None),
-                preset("SHAREVOX", Some("http://127.0.0.1:50025"), None),
-                preset("LMROID", Some("http://127.0.0.1:50073"), None),
-                preset("ITVOICE", Some("http://127.0.0.1:49540"), None),
-            ],
-            Self::Coeiroink => vec![preset("COEIROINK v2", Some("http://127.0.0.1:50032"), None)],
-            Self::SpeechApi => vec![
-                preset(
-                    "Irodori TTS",
-                    Some("http://127.0.0.1:8088/v1"),
-                    Some("irodori-tts"),
-                ),
-                preset(
-                    "OpenAI Speech 互換",
-                    Some("https://api.openai.com/v1"),
-                    None,
-                ),
-            ],
-            Self::Aniwaffle => vec![preset(self.label(), Some(ANIWAFFLE_URL), None)],
-            Self::Gemini => vec![preset(
-                "Gemini TTS",
-                None,
-                Some(crate::tts::DEFAULT_GEMINI_MODEL),
-            )],
-            _ => vec![preset(self.label(), None, None)],
-        }
+        self.spec().settings.api_key.is_some()
     }
 
     fn info(self) -> EngineInfo {
         EngineInfo {
             kind: self,
-            label: self.label(),
             group: "api",
-            voice: self.voice(),
-            manual_voice_fallback: self == Self::Aniwaffle,
-            model_choice: self.model_choice(),
-            address: self.address(),
-            api_key: self.api_key(),
-            always_show_label: self == Self::Voicevox,
-            hint: self.hint(),
-            presets: self.presets(),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn as_str(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Voicevox => "voicevox",
-            Self::Coeiroink => "coeiroink",
-            Self::SpeechApi => "speech_api",
-            Self::Aniwaffle => "aniwaffle",
-            Self::Gemini => "gemini",
+            settings: self.spec().settings,
         }
     }
 }
 
 pub(super) fn all_info() -> Vec<EngineInfo> {
-    ALL.into_iter().map(Engine::info).collect()
+    EXTERNAL.iter().copied().map(Engine::info).collect()
 }
 
 #[cfg(test)]

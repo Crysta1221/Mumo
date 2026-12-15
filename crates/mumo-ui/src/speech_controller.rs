@@ -7,8 +7,8 @@ use gpui_kit::{Context, Entity, EventEmitter};
 use mumo_core::{
     storage::{ProviderFile, SettingsFile},
     tts::{
-        self, Connection, Engine, ModelChoice, PlaybackEvent, Request, Service, Voice, tts_engines,
-        tts_list_voices, tts_start, tts_stop,
+        self, Connection, Engine, ModelChoice, PlaybackEvent, Request, Service, TtsModel, Voice,
+        tts_engines, tts_list_voices, tts_start, tts_stop,
     },
 };
 use serde_json::{Value, json};
@@ -33,83 +33,35 @@ pub struct SpeechStatus {
     pub state: SpeechPlaybackState,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpeechPreset {
-    pub name: String,
-    pub kind: String,
-    pub url: Option<String>,
-    pub model: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-pub struct SpeechEngineMeta {
-    pub kind: String,
-    pub label: String,
-    pub voice_mode: String,
-    pub manual_voice_fallback: bool,
-    pub model_choice: ModelChoice,
-    pub address: Option<String>,
-    pub api_key_required: Option<bool>,
-    pub api_key_missing_message: Option<String>,
-    pub always_show_label: bool,
-    pub hint: Option<String>,
-    pub presets: Vec<SpeechPreset>,
+/// A view of a static engine preset, with the engine kept alongside its settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpeechPreset {
+    pub name: &'static str,
+    pub kind: Engine,
+    pub url: Option<&'static str>,
+    pub model: Option<&'static str>,
 }
 
 impl SpeechPreset {
-    pub fn id(&self) -> &str {
-        self.url.as_deref().unwrap_or(&self.kind)
+    pub fn id(&self) -> &'static str {
+        self.url.unwrap_or_else(|| self.kind.id())
     }
 }
 
-impl SpeechEngineMeta {
-    pub fn from_json(value: &Value) -> Option<Self> {
-        let kind = value["kind"].as_str()?.to_owned();
-        let presets = value["presets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| {
-                Some(SpeechPreset {
-                    name: p["name"].as_str()?.to_owned(),
-                    kind: kind.clone(),
-                    url: p["url"].as_str().map(str::to_owned),
-                    model: p["model"].as_str().map(str::to_owned),
-                })
-            })
-            .collect();
-        let api_key = value.get("apiKey").filter(|v| v.is_object());
-        Some(Self {
-            kind,
-            label: value["label"].as_str().unwrap_or("").to_owned(),
-            voice_mode: value["voice"].as_str().unwrap_or("list").to_owned(),
-            manual_voice_fallback: value["manualVoiceFallback"].as_bool().unwrap_or(false),
-            model_choice: serde_json::from_value(value["modelChoice"].clone()).unwrap_or_default(),
-            address: value["address"].as_str().map(str::to_owned),
-            api_key_required: api_key.and_then(|k| k["required"].as_bool()),
-            api_key_missing_message: api_key
-                .and_then(|k| k["missingMessage"].as_str())
-                .map(str::to_owned),
-            always_show_label: value["alwaysShowLabel"].as_bool().unwrap_or(false),
-            hint: value["hint"].as_str().map(str::to_owned),
-            presets,
-        })
-    }
-
-    pub fn allows_voice_input(&self, failed: bool, cached: Option<&[Voice]>) -> bool {
-        self.voice_mode == "manual"
-            || (self.manual_voice_fallback && failed && cached.is_none_or(<[Voice]>::is_empty))
-    }
-
-    pub fn needs_voice_selection(&self) -> bool {
-        self.voice_mode != "engine"
-    }
+pub(crate) fn allows_voice_input(
+    settings: &tts::EngineSettings,
+    failed: bool,
+    cached: Option<&[Voice]>,
+) -> bool {
+    settings.voice == tts::VoiceChoice::Manual
+        || (settings.manual_voice_fallback && failed && cached.is_none_or(<[Voice]>::is_empty))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedTtsConnection {
     pub preset_id: Option<String>,
-    pub gemini_models: Vec<(String, String)>,
+    /// Runtime choices only: settings persist a connection default and per-language overrides.
+    pub models: Vec<TtsModel>,
     pub gemini_provider_id: Option<String>,
     pub id: String,
     pub name: String,
@@ -121,24 +73,30 @@ pub struct SavedTtsConnection {
 
 impl SavedTtsConnection {
     pub(crate) fn supports_language(&self, code: &str) -> bool {
-        let primary = code.split(['-', '_']).next().unwrap_or_default();
-        self.kind != "aniwaffle"
-            || primary.eq_ignore_ascii_case("ja")
-            || primary.eq_ignore_ascii_case("en")
+        self.engine()
+            .is_none_or(|kind| kind.supports_language(code))
+    }
+
+    pub(crate) fn supports_model_discovery(&self) -> bool {
+        self.engine().is_some_and(Engine::supports_model_discovery)
+    }
+
+    pub(crate) fn offers_provider_default(&self) -> bool {
+        self.model.as_ref().is_none_or(|id| id.trim().is_empty())
+            && self.engine().is_some_and(|kind| {
+                kind.supports_model_discovery() && kind.model_choice() == ModelChoice::Optional
+            })
     }
 
     pub fn built_in_voices(&self) -> Option<&'static [Voice]> {
-        static GEMINI: std::sync::LazyLock<Vec<Voice>> =
-            std::sync::LazyLock::new(mumo_core::tts::gemini_voices);
-        (self.kind == "gemini").then(|| GEMINI.as_slice())
+        self.engine()?.built_in_voices()
     }
 
     pub(crate) fn from_provider(id: &str, provider: &ProviderFile) -> Option<Self> {
         // TTS always sends the provider key and text to Google's Interactions API.
-        let official = crate::settings::PRIMARY_PRESETS
-            .iter()
-            .find(|preset| preset.preset_id == "gemini")?
-            .default_url;
+        let official = mumo_core::byok::types::ProviderKind::Gemini
+            .spec()
+            .default_base_url;
         let base = provider.base_url.trim().trim_end_matches('/');
         if !base.is_empty() && base != official && Some(base) != official.strip_suffix("/v1beta") {
             return None;
@@ -150,66 +108,84 @@ impl SavedTtsConnection {
             .iter()
             .zip(crate::turn_config::classify_provider_models(provider))
         {
-            let metadata = metadata.as_ref().unwrap_or(&model["modalities"]);
-            let Some(id) = model["id"].as_str().filter(|id| !id.is_empty()) else {
+            let Some(metadata) = metadata.as_deref().or_else(|| model.modalities()) else {
                 continue;
             };
-            if metadata["speechSynthesis"] != true {
+            let Some(id) = model.id().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            if !metadata.speech_synthesis() {
                 continue;
             }
             advertised = true;
-            if metadata["lifecycle"] == "retired"
-                || conn.gemini_models.iter().any(|(known, _)| known == id)
+            if metadata.lifecycle() == Some("retired")
+                || conn.models.iter().any(|known| known.id == id)
             {
                 continue;
             }
-            let name = model["name"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(id);
-            conn.gemini_models.push((id.into(), name.into()));
+            let name = model.name().filter(|s| !s.is_empty()).unwrap_or(id);
+            conn.models.push(TtsModel {
+                id: id.into(),
+                name: name.into(),
+            });
         }
         if !advertised {
-            conn.add_catalog_models();
+            conn.models = Engine::Gemini.known_models();
         }
-        if let Some(disabled) = provider
-            .extra
-            .get("disabledModelIds")
-            .and_then(Value::as_array)
-        {
-            conn.gemini_models
-                .retain(|(id, _)| !disabled.iter().any(|value| value == id.as_str()));
-        }
-        conn.gemini_models
-            .sort_by_key(|(id, _)| id != mumo_core::tts::DEFAULT_GEMINI_MODEL);
-        conn.model = Some(conn.gemini_models.first()?.0.clone());
+        let disabled: HashSet<&str> = provider.disabled_model_ids().collect();
+        conn.models
+            .retain(|model| !disabled.contains(model.id.as_str()));
+        conn.models
+            .sort_by_key(|model| model.id != tts::DEFAULT_GEMINI_MODEL);
+        conn.model = Some(conn.models.first()?.id.clone());
         Some(conn)
     }
 
-    fn add_catalog_models(&mut self) {
-        for id in mumo_core::byok::models::gemini_speech_models() {
-            self.gemini_models.push((id.into(), id.into()));
+    fn populate_models(&mut self, discovered: &[TtsModel]) {
+        let Some(kind) = self.engine() else { return };
+        if kind.supports_model_discovery() {
+            self.models = discovered.to_vec();
+            return;
         }
-        if let Some(id) = &self.model
-            && !self.gemini_models.iter().any(|(m, _)| m == id)
+        self.models = kind.known_models();
+        if !self.models.is_empty()
+            && let Some(id) = self.model.as_ref().filter(|id| !id.trim().is_empty())
+            && !self.models.iter().any(|model| model.id == *id)
         {
-            self.gemini_models.push((id.clone(), id.clone()));
+            self.models.push(TtsModel {
+                id: id.clone(),
+                name: id.clone(),
+            });
         }
     }
 
-    pub fn selected_model(&self, route: &SavedTtsRoute) -> Option<&str> {
-        self.gemini_models
-            .iter()
-            .find(|(id, _)| Some(id) == route.model.as_ref())
-            .map(|(id, _)| id.as_str())
-            .or(self.model.as_deref())
+    pub fn selected_model<'a>(&'a self, route: &'a SavedTtsRoute) -> Option<&'a str> {
+        // A saved model remains usable before discovery or if the catalog fails.
+        // Linked Gemini providers must never re-enable a disabled model via a stale route.
+        route
+            .model
+            .as_deref()
+            .filter(|id| {
+                !id.trim().is_empty()
+                    && (self.supports_model_discovery() || !self.models.is_empty())
+            })
+            .filter(|id| {
+                self.gemini_provider_id.is_none() || self.models.iter().any(|model| model.id == *id)
+            })
+            .or(self.model.as_deref().filter(|id| !id.trim().is_empty()))
+    }
+
+    fn for_route(&self, route: &SavedTtsRoute) -> Option<Connection> {
+        let mut connection = self.into_connection()?;
+        connection.model = self.selected_model(route).map(str::to_owned);
+        Some(connection)
     }
 
     fn gemini_provider(id: &str, name: &str) -> Self {
         SavedTtsConnection {
             id: format!("byok-{id}"),
             preset_id: None,
-            gemini_models: Vec::new(),
+            models: Vec::new(),
             gemini_provider_id: Some(id.to_owned()),
             name: ui_fmt!("settings.speech.gemini_provider", name = name),
             kind: "gemini".into(),
@@ -221,7 +197,7 @@ impl SavedTtsConnection {
 
     pub fn from_json(value: &Value) -> Option<Self> {
         Some(Self {
-            gemini_models: Vec::new(),
+            models: Vec::new(),
             gemini_provider_id: None,
             preset_id: value["presetId"].as_str().map(str::to_owned),
             id: value["id"].as_str()?.to_owned(),
@@ -260,8 +236,12 @@ impl SavedTtsConnection {
         obj
     }
 
+    fn engine(&self) -> Option<Engine> {
+        Engine::from_id(&self.kind)
+    }
+
     pub fn into_connection(&self) -> Option<Connection> {
-        let kind: Engine = serde_json::from_value(Value::String(self.kind.clone())).ok()?;
+        let kind = self.engine()?;
         Some(Connection {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -333,6 +313,8 @@ pub fn speech_language_code(language: &str) -> Option<&'static str> {
 
 pub enum SpeechEvent {
     Updated,
+    SystemVoicesUpdated { error: Option<String> },
+    CatalogUpdated { id: String, prefetch: bool },
     Error(String),
 }
 
@@ -347,28 +329,45 @@ pub(crate) fn speech_error_message(error: String) -> String {
     .to_owned()
 }
 
-#[derive(Default)]
-struct VoiceCatalog {
-    voices: Option<Vec<Voice>>,
-    pending: Option<uuid::Uuid>,
-    error: Option<String>,
+mod catalog;
+use catalog::SpeechCatalog;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum OsVoicesStatus {
+    Loading,
+    #[default]
+    Loaded,
+    Failed,
 }
 
-impl VoiceCatalog {
-    fn finish(&mut self, request: uuid::Uuid, result: Result<Vec<Voice>, String>) -> bool {
-        // A key change can invalidate a catalog and start another request for the same ID.
-        if self.pending != Some(request) {
+#[derive(Default)]
+struct SystemVoices {
+    status: OsVoicesStatus,
+    voices: Arc<[Voice]>,
+}
+
+impl SystemVoices {
+    fn begin(&mut self) -> bool {
+        if self.status == OsVoicesStatus::Loading {
             return false;
         }
-        self.pending = None;
+        self.status = OsVoicesStatus::Loading;
+        true
+    }
+
+    fn finish(&mut self, result: Result<Vec<Voice>, String>) -> Option<String> {
         match result {
             Ok(voices) => {
-                self.voices = Some(voices);
-                self.error = None;
+                self.voices = voices.into();
+                self.status = OsVoicesStatus::Loaded;
+                None
             }
-            Err(error) => self.error = Some(speech_error_message(error)),
+            Err(err) => {
+                self.voices = Arc::default();
+                self.status = OsVoicesStatus::Failed;
+                Some(err)
+            }
         }
-        true
     }
 }
 
@@ -378,9 +377,9 @@ pub struct SpeechController {
     service: Arc<Service>,
     runtime: TokioHandle,
     pub(crate) gemini_providers: Vec<SavedTtsConnection>,
-    engines: Vec<SpeechEngineMeta>,
-    system_voices: Vec<Voice>,
-    voice_catalogs: HashMap<String, VoiceCatalog>,
+    engines: Vec<tts::EngineInfo>,
+    system_voices: SystemVoices,
+    catalogs: HashMap<String, SpeechCatalog>,
     current: Option<SpeechStatus>,
     generation: u64,
 }
@@ -403,20 +402,13 @@ impl Drop for SpeechController {
 
 impl SpeechController {
     pub fn new(runtime: TokioHandle, cx: &mut Context<Self>) -> Self {
-        let engines = serde_json::to_value(tts_engines())
-            .ok()
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(SpeechEngineMeta::from_json)
-            .collect();
-        let controller = Self {
+        let mut controller = Self {
             service: Arc::new(Service::default()),
             runtime,
             gemini_providers: Vec::new(),
-            engines,
-            system_voices: Vec::new(),
-            voice_catalogs: HashMap::new(),
+            engines: tts_engines(),
+            system_voices: SystemVoices::default(),
+            catalogs: HashMap::new(),
             current: None,
             generation: 0,
         };
@@ -429,44 +421,48 @@ impl SpeechController {
         // Filter only the active view. Saving another connection must preserve legacy entries.
         connections.retain(|conn| self.engine_meta(&conn.kind).is_some());
         for conn in &mut connections {
-            if conn.kind == "gemini" {
-                conn.add_catalog_models();
-            }
+            let discovered = self
+                .catalog(conn)
+                .and_then(|catalog| catalog.models.as_deref())
+                .unwrap_or_default();
+            conn.populate_models(discovered);
         }
         connections.extend_from_slice(&self.gemini_providers);
         connections
     }
 
-    pub fn engines(&self) -> &[SpeechEngineMeta] {
-        &self.engines
-    }
-
-    pub fn engine_meta(&self, kind: &str) -> Option<&SpeechEngineMeta> {
-        self.engines.iter().find(|entry| entry.kind == kind)
-    }
-
-    pub fn system_voices(&self) -> &[Voice] {
-        &self.system_voices
-    }
-
-    pub fn voices_for_connection(&self, connection: &SavedTtsConnection) -> Option<&[Voice]> {
-        connection.built_in_voices().or_else(|| {
-            self.voice_catalogs
-                .get(&connection.id)
-                .and_then(|catalog| catalog.voices.as_deref())
+    pub(crate) fn presets(&self) -> impl Iterator<Item = SpeechPreset> + '_ {
+        self.engines.iter().flat_map(|engine| {
+            engine
+                .settings
+                .presets
+                .iter()
+                .map(move |preset| SpeechPreset {
+                    name: preset.name,
+                    kind: engine.kind,
+                    url: preset.url,
+                    model: preset.model,
+                })
         })
     }
 
-    pub fn is_loading_voices(&self, connection_id: &str) -> bool {
-        self.voice_catalogs
-            .get(connection_id)
-            .is_some_and(|catalog| catalog.pending.is_some())
+    pub fn engine_meta(&self, kind: &str) -> Option<&tts::EngineSettings> {
+        let kind = Engine::from_id(kind)?;
+        self.engines
+            .iter()
+            .find(|entry| entry.kind == kind)
+            .map(|entry| &entry.settings)
     }
 
-    pub fn voice_error(&self, connection_id: &str) -> Option<&str> {
-        self.voice_catalogs
-            .get(connection_id)
-            .and_then(|catalog| catalog.error.as_deref())
+    pub fn system_voices(&self) -> &[Voice] {
+        &self.system_voices.voices
+    }
+
+    pub(crate) fn system_voice_snapshot(&self) -> (OsVoicesStatus, Arc<[Voice]>) {
+        (
+            self.system_voices.status,
+            Arc::clone(&self.system_voices.voices),
+        )
     }
 
     pub fn status(&self, slot_id: &str) -> Option<&SpeechPlaybackState> {
@@ -485,11 +481,12 @@ impl SpeechController {
         let Some(meta) = self.engine_meta(&conn.kind) else {
             return false;
         };
-        if !conn.supports_language(code) {
+        if !conn.supports_language(code)
+            || self
+                .catalog(conn)
+                .is_some_and(|catalog| catalog.missing_key)
+        {
             return false;
-        }
-        if !meta.needs_voice_selection() {
-            return true;
         }
         let Some(id) = route
             .voice_id
@@ -500,7 +497,7 @@ impl SpeechController {
             return false;
         };
         let voices = self.voices_for_connection(conn);
-        meta.allows_voice_input(self.voice_error(&conn.id).is_some(), voices)
+        allows_voice_input(meta, self.voice_error(conn).is_some(), voices)
             || voices.is_none_or(|voices| {
                 voices
                     .iter()
@@ -510,7 +507,7 @@ impl SpeechController {
 
     pub fn controls(&self, settings: &SettingsFile) -> SpeechControls {
         let mut languages: HashSet<_> = self
-            .system_voices
+            .system_voices()
             .iter()
             .filter_map(|voice| {
                 mumo_core::language::language_of_tag(&voice.language.as_deref()?.replace('_', "-"))
@@ -545,17 +542,14 @@ impl SpeechController {
             .is_some_and(SpeechPlaybackState::is_busy)
     }
 
-    pub fn set_system_voices(&mut self, voices: Vec<Voice>, cx: &mut Context<Self>) {
-        self.system_voices = voices;
-        cx.emit(SpeechEvent::Updated);
-        cx.notify();
-    }
-
-    fn load_system_voices(&self, cx: &mut Context<Self>) {
+    pub(crate) fn load_system_voices(&mut self, cx: &mut Context<Self>) {
+        if !self.system_voices.begin() {
+            return;
+        }
         let runtime = self.runtime.clone();
         let connection = Connection {
             id: "system".into(),
-            name: ui_text!("speech_controller.load_system_voices.voice").into(),
+            name: ui_text!("speech_controller.os_voice").into(),
             kind: Engine::System,
             url: None,
             model: None,
@@ -565,55 +559,13 @@ impl SpeechController {
                 .spawn(async move { tts_list_voices(connection).await })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
-            if let Ok(voices) = result {
-                let _ = weak.update(cx, |this, cx| {
-                    this.set_system_voices(voices, cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn fetch_voices(&mut self, connection: SavedTtsConnection, cx: &mut Context<Self>) {
-        let id = connection.id.clone();
-        let catalog = self.voice_catalogs.entry(id.clone()).or_default();
-        let Some(parsed) = connection.into_connection() else {
-            let error = ui_text!("speech_controller.fetch_voices.speech").to_owned();
-            catalog.error = Some(error.clone());
-            cx.emit(SpeechEvent::Error(error));
-            cx.notify();
-            return;
-        };
-        let request = uuid::Uuid::new_v4();
-        catalog.pending = Some(request);
-        catalog.error = None;
-        cx.notify();
-
-        let runtime = self.runtime.clone();
-        cx.spawn(async move |weak: gpui_kit::WeakEntity<Self>, cx| {
-            let result = runtime
-                .spawn(async move { tts_list_voices(parsed).await })
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()));
             let _ = weak.update(cx, |this, cx| {
-                let Some(catalog) = this.voice_catalogs.get_mut(&id) else {
-                    return;
-                };
-                if !catalog.finish(request, result) {
-                    return;
-                }
-                if let Some(error) = &catalog.error {
-                    cx.emit(SpeechEvent::Error(error.clone()));
-                }
-                cx.emit(SpeechEvent::Updated);
+                let error = this.system_voices.finish(result);
+                cx.emit(SpeechEvent::SystemVoicesUpdated { error });
                 cx.notify();
             });
         })
         .detach();
-    }
-
-    pub fn invalidate_voices(&mut self, connection_id: &str) {
-        self.voice_catalogs.remove(connection_id);
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -686,12 +638,9 @@ impl SpeechController {
             if !self.route_available(conn, route, &lang_code) {
                 return;
             }
-            let Some(mut parsed) = conn.into_connection() else {
+            let Some(parsed) = conn.for_route(route) else {
                 return;
             };
-            if parsed.kind == Engine::Gemini {
-                parsed.model = conn.selected_model(route).map(str::to_owned);
-            }
             (
                 parsed,
                 route
@@ -704,7 +653,7 @@ impl SpeechController {
             )
         } else {
             let Some(chosen) = pick_os_voice(
-                &self.system_voices,
+                self.system_voices(),
                 &lang_code,
                 os_voices.get(&lang_code).map(String::as_str),
             ) else {
@@ -713,7 +662,7 @@ impl SpeechController {
             (
                 Connection {
                     id: "system".into(),
-                    name: ui_text!("speech_controller.load_system_voices.voice").into(),
+                    name: ui_text!("speech_controller.os_voice").into(),
                     kind: Engine::System,
                     url: None,
                     model: None,

@@ -1,5 +1,12 @@
 use super::*;
+use super::{
+    gemini::{gemini_audio, gemini_request},
+    http::endpoint,
+    voicevox::vox_voices,
+};
 use crate::test_http::{Response, serve};
+use crate::tts::Engine;
+use serde_json::{Value, json};
 
 fn connection(kind: Engine, url: Option<&str>) -> Connection {
     Connection {
@@ -113,8 +120,13 @@ async fn speech_api_lists_irodori_voices_and_passes_its_bearer_and_speed() {
 #[tokio::test]
 async fn aniwaffle_requires_credentials_without_changing_speech_api_requirements() {
     let ani = connection(Engine::Aniwaffle, None);
-    assert!(matches!(list_voices(&ani, None).await, Err(e) if e == ANIWAFFLE_KEY_ERROR));
-    assert!(matches!(list_voices(&ani, Some("  ")).await, Err(e) if e == ANIWAFFLE_KEY_ERROR));
+    for key in [None, Some("  ")] {
+        assert_eq!(
+            list_models(&ani, key).await.unwrap_err(),
+            ANIWAFFLE_KEY_ERROR
+        );
+        assert!(matches!(list_voices(&ani, key).await, Err(e) if e == ANIWAFFLE_KEY_ERROR));
+    }
     assert_eq!(
         synthesize(&request(ani, "fixture"), None)
             .await
@@ -128,6 +140,53 @@ async fn aniwaffle_requires_credentials_without_changing_speech_api_requirements
             .unwrap_err(),
         "読み上げモデルを設定してください。",
     );
+}
+
+#[tokio::test]
+async fn model_listing_validates_ids_and_leaves_manual_providers_alone() {
+    let mut ani = connection(Engine::Aniwaffle, None);
+    assert!(ani.kind.supports_model_discovery());
+    ani.id = "not/a/connection".into();
+    assert!(crate::tts::tts_list_models(ani).await.is_err());
+
+    let mut manual = connection(Engine::SpeechApi, Some("https://example.test/v1"));
+    manual.model = Some("my-custom-model".into());
+    assert!(!manual.kind.supports_model_discovery());
+    let models = crate::tts::tts_list_models(manual).await.unwrap();
+    assert!(models.is_empty());
+}
+
+#[tokio::test]
+async fn gemini_reuses_the_speech_catalog_without_remote_discovery() {
+    let gemini = connection(Engine::Gemini, None);
+    assert!(!gemini.kind.supports_model_discovery());
+    let models = crate::tts::tts_list_models(gemini).await.unwrap();
+    assert!(!models.is_empty());
+    assert!(
+        models
+            .iter()
+            .map(|model| model.id.as_str())
+            .eq(crate::byok::models::gemini_speech_models())
+    );
+}
+
+#[test]
+fn url_less_connections_keep_their_original_defaults() {
+    for (kind, base) in [
+        (Engine::Voicevox, "http://127.0.0.1:50021"),
+        (Engine::Coeiroink, "http://127.0.0.1:50032"),
+        (Engine::SpeechApi, "http://127.0.0.1:8088/v1"),
+    ] {
+        assert_eq!(
+            endpoint(&connection(kind, None), &["probe"])
+                .unwrap()
+                .as_str(),
+            format!("{base}/probe"),
+        );
+    }
+    for kind in [Engine::System, Engine::Aniwaffle, Engine::Gemini] {
+        assert!(endpoint(&connection(kind, None), &["probe"]).is_err());
+    }
 }
 
 #[test]
@@ -193,4 +252,40 @@ fn extracts_last_audio_block_from_gemini_model_output() {
     ]});
     assert_eq!(gemini_audio(&payload).unwrap(), b"b");
     assert!(gemini_audio(&json!({"steps": []})).is_err());
+}
+
+#[tokio::test]
+async fn coeiroink_lists_and_synthesizes_with_its_own_payload_and_rate() {
+    let audio = b"RIFF\x24\0\0\0WAVE";
+    let (base, server) = serve(vec![
+        Response::json(
+            "200 OK",
+            json!([{
+                "speakerName": "Speaker", "speakerUuid": "uuid",
+                "styles": [{"styleName": "Normal", "styleId": 7}]
+            }]),
+        ),
+        Response {
+            status: "200 OK",
+            content_type: "audio/wav",
+            extra_headers: String::new(),
+            body: audio.to_vec(),
+        },
+    ])
+    .await;
+    let conn = connection(Engine::Coeiroink, Some(&format!("{base}/engine")));
+    let voices = list_voices(&conn, None).await.unwrap();
+    assert_eq!(voices[0].id, "uuid:7");
+    let req = request(conn, &voices[0].id);
+    let (wav, local_rate) = synthesize(&req, None).await.unwrap();
+    assert_eq!(wav, audio);
+    assert_eq!(local_rate, 1.0);
+    let requests = server.await.unwrap();
+    assert!(requests[0].head.starts_with("GET /engine/v1/speakers "));
+    assert!(requests[1].head.starts_with("POST /engine/v1/synthesis "));
+    let body: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert_eq!(body["speakerUuid"], "uuid");
+    assert_eq!(body["styleId"], 7);
+    assert_eq!(body["text"], req.text);
+    assert!((body["speedScale"].as_f64().unwrap() - 1.2).abs() < 0.0001);
 }

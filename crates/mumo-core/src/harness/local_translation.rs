@@ -1,40 +1,33 @@
+use crate::byok::managed_local::Profile;
+
 use super::prompt::{resolve_style_line, xml_block};
-use super::types::RunTurnInput;
+use super::types::{GlossaryEntryInput, RunTurnInput};
+
+pub(super) struct LocalProfilePrompt {
+    pub(super) system: String,
+    pub(super) user: String,
+    pub(super) applied_style: Option<bool>,
+}
 
 #[derive(Default)]
 pub(super) struct LocalTranslationHints<'a> {
     pub(super) style: Option<String>,
     context: Option<&'a str>,
-    glossary: Vec<(&'a str, &'a str)>,
+    glossary: &'a [GlossaryEntryInput],
 }
 
 impl<'a> LocalTranslationHints<'a> {
     pub(super) fn new(
         input: &'a RunTurnInput,
-        source: &str,
         style_name: &str,
         style_instruction: Option<&str>,
         context: Option<&'a str>,
     ) -> Self {
-        let mut glossary = Vec::new();
-        if input.glossary_enabled {
-            let text = source.to_lowercase();
-            glossary.extend(
-                input
-                    .glossary_entries
-                    .iter()
-                    .filter_map(|entry| {
-                        let term = entry.source.trim();
-                        let translation = entry.target.trim();
-                        (!term.is_empty()
-                            && !translation.is_empty()
-                            && term.len() + translation.len() <= 240
-                            && text.contains(&term.to_lowercase()))
-                        .then_some((term, translation))
-                    })
-                    .take(12),
-            );
-        }
+        let glossary = if input.glossary_enabled {
+            input.glossary_entries.as_slice()
+        } else {
+            &[]
+        };
         let style = (!style_name.is_empty() && style_name != "文体お任せ")
             .then(|| resolve_style_line(style_name, style_instruction));
         Self {
@@ -44,28 +37,49 @@ impl<'a> LocalTranslationHints<'a> {
         }
     }
 
-    pub(super) fn append_plamo_options(&self, system: &mut String, form: Option<&str>) {
+    pub(super) fn for_capture(style: Option<&str>, glossary: &'a [GlossaryEntryInput]) -> Self {
+        Self {
+            style: style.map(str::to_owned),
+            glossary,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn plamo_system_prompt(
+        &self,
+        source: &str,
+        target_code: Option<&str>,
+        source_code: Option<&str>,
+        form: Option<&str>,
+    ) -> Result<String, String> {
+        let code = language_code(target_code).ok_or("翻訳先の言語コードを確認してください。")?;
+        let mut system = format!(
+            "[plamo-translate]\ntarget_lang={}",
+            code.to_ascii_lowercase()
+        );
+        if let Some(src) = language_code(source_code) {
+            system.push_str(&format!("\nsource_lang={}", src.to_ascii_lowercase()));
+        }
         if let Some(form) = form {
             system.push_str("\nform=");
             system.push_str(form);
         }
-        for &(term, translation) in &self.glossary {
-            if [term, translation]
+        for (term, translation) in matched_glossary(self.glossary, source, |term, translation| {
+            [term, translation]
                 .iter()
-                .any(|value| value.contains(['\r', '\n']) || value.contains("=>"))
-            {
-                continue;
-            }
+                .all(|value| !value.contains(['\r', '\n']) && !value.contains("=>"))
+        }) {
             system.push_str(&format!("\nglossary={term} => {translation}"));
         }
         if let Some(context) = self.context {
             system.push_str("\n---\n");
             system.push_str(context);
         }
+        Ok(system)
     }
 
     pub(super) fn hunyuan_prompt(&self, target: &str, source: &str) -> String {
-        let constraints = self.constraints("Terminology: ", "");
+        let constraints = self.constraints(source, "Terminology: ", "");
         if constraints.is_empty() {
             return format!(
                 "Translate the following text into {target}. Output only the translation:\n\n{source}"
@@ -79,7 +93,7 @@ impl<'a> LocalTranslationHints<'a> {
     }
 
     pub(super) fn index_prompt(&self, target: &str, source: &str) -> String {
-        let constraints = self.constraints("〖硬性要求〗术语对照: ", "〖注意〗");
+        let constraints = self.constraints(source, "〖硬性要求〗术语对照: ", "〖注意〗");
         if constraints.is_empty() {
             return format!(
                 "请将以下文本翻译为{target}，直接输出翻译结果，不要进行任何解释。\n\n{source}"
@@ -92,11 +106,11 @@ impl<'a> LocalTranslationHints<'a> {
         )
     }
 
-    fn constraints(&self, glossary_prefix: &str, note_prefix: &str) -> Vec<String> {
+    fn constraints(&self, source: &str, glossary_prefix: &str, note_prefix: &str) -> Vec<String> {
         let mut constraints = Vec::new();
-        if !self.glossary.is_empty() {
-            let terms: Vec<_> = self
-                .glossary
+        let glossary = matched_glossary(self.glossary, source, |_, _| true);
+        if !glossary.is_empty() {
+            let terms: Vec<_> = glossary
                 .iter()
                 .map(|(term, translation)| format!("{term} → {translation}"))
                 .collect();
@@ -132,6 +146,80 @@ pub(super) fn plamo_form(style: &str, target_code: &str) -> Option<&'static str>
         "常体" => Some("plain"),
         "丁寧体" => Some("polite"),
         _ => None,
+    }
+}
+
+fn matched_glossary<'a>(
+    entries: &'a [GlossaryEntryInput],
+    source: &str,
+    suitable: impl Fn(&str, &str) -> bool,
+) -> Vec<(&'a str, &'a str)> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let lower = source.to_lowercase();
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let term = entry.source.trim();
+            let translation = entry.target.trim();
+            (!term.is_empty()
+                && !translation.is_empty()
+                && term.len() + translation.len() <= 240
+                && suitable(term, translation)
+                && lower.contains(&term.to_lowercase()))
+            .then_some((term, translation))
+        })
+        .take(12)
+        .collect()
+}
+
+pub(super) fn language_code(code: Option<&str>) -> Option<&str> {
+    code.filter(|code| {
+        !code.is_empty()
+            && code
+                .bytes()
+                .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
+    })
+}
+
+pub(super) fn translate_gemma_prompt(target: &str, source: &str) -> String {
+    format!(
+        "Translate the following text into {target}. Reply with ONLY the translation.\n\nText:\n{source}"
+    )
+}
+
+pub(super) fn build_local_profile_prompt(
+    profile: Option<Profile>,
+    source: &str,
+    target_lang_eng: &str,
+    target_code: Option<&str>,
+    source_code: Option<&str>,
+    form: Option<&str>,
+    hints: &LocalTranslationHints<'_>,
+) -> Result<Option<LocalProfilePrompt>, String> {
+    match profile {
+        Some(Profile::Plamo) => Ok(Some(LocalProfilePrompt {
+            system: hints.plamo_system_prompt(source, target_code, source_code, form)?,
+            user: source.to_owned(),
+            applied_style: Some(form.is_some()),
+        })),
+        Some(Profile::Hunyuan) => Ok(Some(LocalProfilePrompt {
+            system: String::new(),
+            user: hints.hunyuan_prompt(target_lang_eng, source),
+            applied_style: Some(hints.style.is_some()),
+        })),
+        Some(Profile::TranslateGemma) => Ok(Some(LocalProfilePrompt {
+            system: String::new(),
+            user: translate_gemma_prompt(target_lang_eng, source),
+            applied_style: None,
+        })),
+        Some(Profile::Index) => Ok(Some(LocalProfilePrompt {
+            system: String::new(),
+            user: hints.index_prompt(target_lang_eng, source),
+            applied_style: Some(hints.style.is_some()),
+        })),
+        Some(Profile::Chat) | None => Ok(None),
     }
 }
 

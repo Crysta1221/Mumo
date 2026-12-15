@@ -24,7 +24,7 @@ impl ProviderOptions {
         editor: Access<V>,
         cx: &mut Context<V>,
     ) -> (Div, Div) {
-        let auth_label = ui_text!("settings.providers.open_provider_editor.auth");
+        let auth_label = ui_text!("settings.providers.fields.auth_mode");
         let mut auth_fields = auth_fields.child(
             div()
                 .flex()
@@ -70,7 +70,7 @@ impl ProviderOptions {
                             .flex_col()
                             .gap(px(6.))
                             .child(field_label(
-                                ui_text!("settings.providers.open_provider_editor.header"),
+                                ui_text!("settings.providers.fields.header_name"),
                                 &p,
                             ))
                             .child(
@@ -85,7 +85,7 @@ impl ProviderOptions {
                             .gap(px(6.))
                             .child(field_label(
                                 ui_text!(
-                                    "settings.providers.provider_editor_subpage.field_label_2"
+                                    "settings.providers.fields.auth_prefix"
                                 ),
                                 &p,
                             ))
@@ -103,8 +103,8 @@ impl ProviderOptions {
             .gap(px(16.))
             .child(kv_editor_block(
                 (
-                    ui_text!("settings.providers.provider_editor_subpage.custom_header"),
-                    ui_text!("settings.providers.provider_editor_subpage.header_add"),
+                    ui_text!("settings.providers.form.custom_header"),
+                    ui_text!("settings.providers.form.header_add"),
                 ),
                 false,
                 busy,
@@ -115,8 +115,8 @@ impl ProviderOptions {
             ))
             .child(kv_editor_block(
                 (
-                    ui_text!("settings.providers.provider_editor_subpage.query"),
-                    ui_text!("settings.providers.provider_editor_subpage.add"),
+                    ui_text!("settings.providers.form.query"),
+                    ui_text!("settings.providers.form.add"),
                 ),
                 true,
                 busy,

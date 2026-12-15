@@ -12,10 +12,10 @@ use gpui_kit::{
 use mumo_core::{
     harness::types::QuoteInput,
     language::{AUTO_SOURCE, find_language},
+    storage::reply::{BackCheck, ReplyNotes, TranslationReply},
     style::StyleMark,
     theme::{StatusColor, ThemePalette},
 };
-use serde_json::Value;
 use std::time::{Duration, Instant};
 
 pub(super) fn small_flag(language: &str) -> AnyElement {
@@ -69,29 +69,25 @@ fn render_style_mark(mark_str: &str, size_px: f32) -> Div {
 
 pub(super) fn translation_card(
     id: &str,
-    reply: &Value,
+    reply: TranslationReply<'_>,
     palette: &ThemePalette,
     state: &MessageState,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let text = reply["text"].as_str().unwrap_or("");
-    let source = reply["detectedLanguage"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .or_else(|| reply["source"].as_str())
-        .unwrap_or(AUTO_SOURCE);
-    let target = reply["target"].as_str().unwrap_or("日本語");
-    let translation_only = reply["translationOnly"] == true;
+    let text = reply.text().unwrap_or("");
+    let source = reply.preferred_source().unwrap_or(AUTO_SOURCE);
+    let target = reply.target().unwrap_or("日本語");
+    let translation_only = reply.translation_only();
     let style = if translation_only {
         ""
     } else {
-        reply["style"].as_str().unwrap_or("")
+        reply.style().unwrap_or("")
     };
     let style_mark = (!style.is_empty())
         .then(|| (state.style_mark)(style))
         .flatten();
-    let model_name = reply["modelName"].as_str().unwrap_or("");
+    let model_name = reply.model_name().unwrap_or("");
 
     let tab = language_pair(source, target)
         .text_color(rgb(palette.secondary_foreground.rgb()))
@@ -103,7 +99,7 @@ pub(super) fn translation_card(
                     .h(px(12.))
                     .bg(rgba_alpha(palette.secondary_foreground, 0.25)),
             )
-            .child(ui_text!("messages.translation.translation_card.style"))
+            .child(ui_text!("messages.translation.result.style"))
             .when_some(style_mark, |r, mark| r.child(render_style_mark(mark, 13.)))
             .child(style.to_owned())
         });
@@ -134,8 +130,6 @@ pub(super) fn translation_card(
     };
     let adjust_quote = quote_make("adjust");
     let ask_quote = quote_make("ask");
-    let actions_adjust = state.actions.clone();
-    let actions_ask = state.actions.clone();
     let actions_back = state.actions.clone();
 
     let back_active = state.back_open;
@@ -170,12 +164,10 @@ pub(super) fn translation_card(
     .text_color(rgb(back_foreground.rgb()))
     .hover(move |style| style.bg(back_hover).text_color(rgb(back_foreground.rgb())))
     .child(icon(I::ArrowsLeftRight, 16.))
-    .child(ui_text!(
-        "messages.translation.translation_card.back_translation"
-    ))
+    .child(ui_text!("messages.translation.result.back_translation"))
     .on_click(move |_, window, cx| actions_back(CardAction::ToggleBack, window, cx));
 
-    let notes: Vec<_> = reply["notes"].as_array().into_iter().flatten().collect();
+    let notes = reply.notes();
 
     let back = back_section(reply, palette, state, window, cx)
         .children(track_back_reveal(reply, state, window, cx));
@@ -219,78 +211,30 @@ pub(super) fn translation_card(
                 })
                 .child(div().flex_1())
                 .when(!translation_only, |row| {
-                    row.child(
-                        mumo_button(
-                            SharedString::from(format!("{id}-adjust")),
-                            ButtonVariant::Ghost,
-                            ButtonSize::Sm,
-                            palette,
-                        )
-                        .child(icon(I::PencilSimple, 15.))
-                        .child(ui_text!("messages.translation.adjust"))
-                        .on_click(move |_, window, cx| {
-                            actions_adjust(
-                                CardAction::QuoteAdjust(adjust_quote.clone()),
-                                window,
-                                cx,
-                            )
-                        }),
-                    )
-                    .child(
-                        mumo_button(
-                            SharedString::from(format!("{id}-ask")),
-                            ButtonVariant::Ghost,
-                            ButtonSize::Sm,
-                            palette,
-                        )
-                        .child(icon(I::ChatsCircle, 15.))
-                        .child(ui_text!("messages.translation.ask"))
-                        .on_click(move |_, window, cx| {
-                            actions_ask(CardAction::QuoteAsk(ask_quote.clone()), window, cx)
-                        }),
-                    )
+                    row.child(quote_adjust_button(
+                        SharedString::from(format!("{id}-adjust")),
+                        ui_text!("messages.translation.adjust"),
+                        adjust_quote.clone(),
+                        palette,
+                        state,
+                    ))
+                    .child(quote_ask_button(
+                        SharedString::from(format!("{id}-ask")),
+                        ui_text!("messages.translation.ask"),
+                        ask_quote.clone(),
+                        palette,
+                        state,
+                    ))
                 })
                 .child(back_btn),
         )
         .when(!notes.is_empty(), |col| {
-            col.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .px(px(18.))
-                    .pb(px(14.))
-                    .children(notes.into_iter().enumerate().map(|(index, note)| {
-                        let term = note["term"].as_str().unwrap_or("");
-                        let detail = note["text"].as_str().unwrap_or("");
-                        let text = SelectableText::new(
-                            (SharedString::from(format!("{id}-translation-note")), index),
-                            format!("{term} {detail}"),
-                        )
-                        .highlights([(
-                            0..term.len(),
-                            HighlightStyle {
-                                font_weight: Some(FontWeight::SEMIBOLD),
-                                ..HighlightStyle::default()
-                            },
-                        )]);
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap(px(10.))
-                            .text_size(px(15.2))
-                            .line_height(px(25.84))
-                            .child(
-                                div()
-                                    .mt(px(12.))
-                                    .size(px(6.))
-                                    .flex_shrink_0()
-                                    .rounded_full()
-                                    .bg(rgb(palette.primary.rgb())),
-                            )
-                            .child(div().min_w_0().flex_1().child(text))
-                    })),
-            )
+            col.child(note_list(
+                &format!("{id}-translation-note"),
+                notes,
+                " ",
+                palette,
+            ))
         })
         .child(reveal(
             SharedString::from(format!("back-reveal-{id}")),
@@ -301,8 +245,82 @@ pub(super) fn translation_card(
     result_card(palette, body).tab(tab).into_any_element()
 }
 
+pub(super) fn quote_adjust_button(
+    id: SharedString,
+    label: &'static str,
+    quote: QuoteInput,
+    palette: &ThemePalette,
+    state: &MessageState,
+) -> AnyElement {
+    let actions = state.actions.clone();
+    mumo_button(id, ButtonVariant::Ghost, ButtonSize::Sm, palette)
+        .child(icon(I::PencilSimpleLine, 16.))
+        .child(label)
+        .on_click(move |_, window, cx| actions(CardAction::QuoteAdjust(quote.clone()), window, cx))
+        .into_any_element()
+}
+
+pub(super) fn quote_ask_button(
+    id: SharedString,
+    label: &'static str,
+    quote: QuoteInput,
+    palette: &ThemePalette,
+    state: &MessageState,
+) -> AnyElement {
+    let actions = state.actions.clone();
+    mumo_button(id, ButtonVariant::Ghost, ButtonSize::Sm, palette)
+        .child(icon(I::ChatCircleDots, 16.))
+        .child(label)
+        .on_click(move |_, window, cx| actions(CardAction::QuoteAsk(quote.clone()), window, cx))
+        .into_any_element()
+}
+
+pub(super) fn note_list(
+    id_prefix: &str,
+    notes: ReplyNotes<'_>,
+    separator: &str,
+    palette: &ThemePalette,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .px(px(18.))
+        .pb(px(14.))
+        .text_size(px(15.2))
+        .line_height(px(25.84))
+        .children(notes.iter().enumerate().map(|(index, note)| {
+            let term = note.term().unwrap_or_default();
+            let detail = note.text().unwrap_or_default();
+            let text = SelectableText::new(
+                SharedString::from(format!("{id_prefix}-{index}")),
+                format!("{term}{separator}{detail}"),
+            )
+            .highlights([(
+                0..term.len(),
+                HighlightStyle {
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..HighlightStyle::default()
+                },
+            )]);
+            div()
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .mt(px(12.))
+                        .size(px(6.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(rgb(palette.primary.rgb())),
+                )
+                .child(div().flex_1().min_w_0().child(text))
+        }))
+}
+
 fn track_back_reveal(
-    reply: &Value,
+    reply: TranslationReply<'_>,
     message: &MessageState<'_>,
     window: &mut Window,
     cx: &mut App,
@@ -311,7 +329,7 @@ fn track_back_reveal(
         0
     } else if message.back_busy {
         1
-    } else if reply["backError"].is_string() {
+    } else if reply.back_error().is_some() {
         2
     } else {
         3
@@ -415,14 +433,14 @@ fn glide_to(
 }
 
 fn back_section(
-    reply: &Value,
+    reply: TranslationReply<'_>,
     palette: &ThemePalette,
     state: &MessageState,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let back = reply["back"]
-        .as_str()
+    let back = reply
+        .back()
         .map(|s| {
             s.trim()
                 .trim_start_matches("<TARGET_TEXT>")
@@ -430,12 +448,8 @@ fn back_section(
                 .trim()
         })
         .filter(|text| !text.is_empty());
-    let error = reply["backError"].as_str();
-    let source = reply["detectedLanguage"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .or_else(|| reply["source"].as_str())
-        .unwrap_or(AUTO_SOURCE);
+    let error = reply.back_error();
+    let source = reply.preferred_source().unwrap_or(AUTO_SOURCE);
     let back_lang = if source == AUTO_SOURCE {
         "日本語"
     } else {
@@ -466,9 +480,7 @@ fn back_section(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.primary.rgb()))
                 .child(icon(I::ArrowsLeftRight, 12.))
-                .child(ui_text!(
-                    "messages.translation.translation_card.back_translation"
-                )),
+                .child(ui_text!("messages.translation.result.back_translation")),
         );
 
     if state.back_busy {
@@ -509,7 +521,7 @@ fn back_section(
                     .child(copy_btn)
                     .child(speak_btn),
             );
-        if let Some(check) = reply["check"].as_object() {
+        if let Some(check) = reply.check() {
             result = result.child(back_check(check, palette));
         }
         section = section.child(result);
@@ -540,7 +552,7 @@ fn back_section(
                     .text_color(destructive)
                     .child(icon_weighted(I::WarningCircle, 20., PhosphorWeight::Fill))
                     .child(ui_text!(
-                        "messages.translation.back_section.back_translation_error"
+                        "messages.translation.back_status.back_translation_error"
                     )),
             )
             .child(
@@ -570,22 +582,22 @@ fn back_section(
     section
 }
 
-fn back_check(check: &serde_json::Map<String, Value>, palette: &ThemePalette) -> Div {
-    let (status, glyph, label) = match check.get("verdict").and_then(Value::as_str) {
+fn back_check(check: BackCheck<'_>, palette: &ThemePalette) -> Div {
+    let (status, glyph, label) = match check.verdict() {
         Some("ok") => (
             palette.status.good,
             I::CheckCircle,
-            ui_text!("messages.translation.back_check.label"),
+            ui_text!("messages.translation.back_check.meaning_preserved"),
         ),
         Some("caution") => (
             palette.status.warn,
             I::Warning,
-            ui_text!("messages.translation.back_check.label_2"),
+            ui_text!("messages.translation.back_check.room_for_improvement"),
         ),
         _ => (
             palette.status.bad,
             I::XCircle,
-            ui_text!("messages.translation.back_check.label_3"),
+            ui_text!("messages.translation.back_check.inaccuracies"),
         ),
     };
     let (color, tint) = status_tint(status);
@@ -609,27 +621,16 @@ fn back_check(check: &serde_json::Map<String, Value>, palette: &ThemePalette) ->
                 .child(icon_weighted(glyph, 20., PhosphorWeight::Fill))
                 .child(label),
         )
-        .children(
-            check
-                .get("points")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .map(|point| {
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(8.))
-                        .text_size(px(14.))
-                        .line_height(px(24.))
-                        .child(div().text_color(rgb(palette.primary.rgb())).child("•"))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .child(point.as_str().unwrap_or_default().to_owned()),
-                        )
-                }),
-        )
+        .children(check.points().map(|point| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .text_size(px(14.))
+                .line_height(px(24.))
+                .child(div().text_color(rgb(palette.primary.rgb())).child("•"))
+                .child(div().min_w_0().child(point.to_owned()))
+        }))
 }
 
 fn back_loader(palette: &ThemePalette, key: &str, cx: &App) -> AnyElement {

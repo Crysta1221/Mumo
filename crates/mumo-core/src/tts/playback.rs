@@ -35,7 +35,7 @@ pub(super) async fn speak(
                 result = synthesis => (result?, 1.0),
             }
         } else {
-            let key = if request.connection.kind == Engine::Gemini
+            let key = if request.connection.kind.spec().linked_provider_key
                 && let Some(id) = &request.gemini_provider_id
             {
                 crate::byok::keys::byok_read_api_key(id.clone()).await?

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub use super::transport::ProviderTransport;
+
 pub const CHATGPT_USAGE_SETTINGS_URL: &str = "https://chatgpt.com/settings/usage";
 pub const OPENAI_OFFICIAL_BASE_URL: &str = "https://api.openai.com/v1";
 
@@ -12,6 +14,7 @@ pub(crate) const ERROR_PREFIX_CHATGPT_USAGE_UNAVAILABLE: &str = "MUMO_CHATGPT_US
 pub(crate) const ERROR_PREFIX_CHATGPT_NOT_ELIGIBLE: &str = "MUMO_CHATGPT_NOT_ELIGIBLE:";
 pub(crate) const ERROR_PREFIX_OAUTH_SAVE_FAILED: &str = "MUMO_OAUTH_SAVE_FAILED:";
 pub(crate) const ERROR_PREFIX_MODEL_FETCH_FAILED: &str = "MUMO_MODEL_FETCH_FAILED:";
+pub(crate) const ERROR_PREFIX_STREAM_INTERRUPTED: &str = "MUMO_STREAM_INTERRUPTED:";
 
 /// Machine-readable error classification extracted from BYOK / OAuth error strings so UI layers can
 /// show targeted recovery actions without fragile string matching.
@@ -49,7 +52,7 @@ impl ByokErrorKind {
             Self::OAuthSaveFailed
         } else if trimmed.starts_with(ERROR_PREFIX_MODEL_FETCH_FAILED) {
             Self::ModelFetchFailed
-        } else if trimmed.contains("MUMO_STREAM_INTERRUPTED:") {
+        } else if trimmed.contains(ERROR_PREFIX_STREAM_INTERRUPTED) {
             Self::StreamInterrupted
         } else {
             Self::Other
@@ -64,8 +67,11 @@ impl ByokErrorKind {
             ERROR_PREFIX_CHATGPT_NOT_ELIGIBLE,
             ERROR_PREFIX_OAUTH_SAVE_FAILED,
             ERROR_PREFIX_MODEL_FETCH_FAILED,
-            "MUMO_STREAM_INTERRUPTED:",
+            ERROR_PREFIX_STREAM_INTERRUPTED,
             "HARNESS_EMPTY_RESPONSE:",
+            "HARNESS_SCOPE_BLOCKED:",
+            "HARNESS_RESPONSE_BLOCKED:",
+            "HARNESS_PARSE_ERROR:",
         ] {
             if let Some(rest) = message.strip_prefix(prefix) {
                 return rest.trim();

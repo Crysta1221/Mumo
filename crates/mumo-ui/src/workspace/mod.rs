@@ -11,17 +11,19 @@ use gpui_kit::{
     WindowAppearance, base::input::InputState,
 };
 use mumo_core::{
-    byok::models::byok_fetch_models,
+    byok::{
+        models::byok_fetch_models,
+        types::{AuthMode, ProviderKind},
+    },
     harness::types::QuoteInput,
     paths::AppPaths,
     storage::{
         Mode, ProviderStore, Session, SessionFile, SessionIndex, SessionStore, SettingsFile,
         SettingsStore,
     },
-    style::AUTO_STYLE,
     theme::{ColorScheme, ThemePalette, mode_palette},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     background_layer::BackgroundLayer,
@@ -43,7 +45,7 @@ mod render;
 mod reply;
 mod turn;
 
-use conversation::make_display;
+use conversation::{ComposerModels, make_display};
 
 const HISTORY_PAGE_SIZE: usize = 30;
 const CHAT_PAGE_SIZE: usize = 30;
@@ -80,9 +82,10 @@ impl WorkspaceServices {
             .map(|store| store.snapshot())
             .unwrap_or_default();
         let preload_paths = paths.clone();
-        let preload_models = Some(
-            runtime.spawn_blocking(move || turn_config::load_models(&preload_paths, &initial_settings)),
-        );
+        let preload_models =
+            Some(runtime.spawn_blocking(move || {
+                turn_config::load_models(&preload_paths, &initial_settings)
+            }));
         let preload_sessions = sessions.clone();
         let preload_history = Some(runtime.spawn_blocking(move || preload_sessions.load_index()));
         Self {
@@ -189,10 +192,14 @@ pub struct Workspace {
 }
 
 struct QuizUi {
-    focus: gpui_kit::FocusHandle,
+    focus: FocusHandle,
     picked: Option<usize>,
-    input: Option<Entity<InputState>>,
-    _input_events: Option<Subscription>,
+    input: Option<QuizInput>,
+}
+
+struct QuizInput {
+    field: Entity<InputState>,
+    _events: Subscription,
 }
 
 struct ModelOverride {
@@ -267,10 +274,12 @@ impl Workspace {
             scheme,
             &palette,
             &settings,
-            &[],
+            ComposerModels {
+                candidates: &[],
+                active: None,
+                setup_state: crate::composer::ComposerSetupState::Ready,
+            },
             None,
-            None,
-            crate::composer::ComposerSetupState::Ready,
         );
         let composer = cx.new(|cx| Composer::new(display, window, cx));
         if onboarding_view.is_none() {
@@ -305,28 +314,7 @@ impl Workspace {
                 |this, _, event: &crate::settings::SettingsEvent, window, cx| {
                     match event {
                         crate::settings::SettingsEvent::Changed(change) => {
-                            use crate::settings::SettingsChange;
-                            this.settings = this.services.settings();
-                            match change {
-                                SettingsChange::Theme => this.refresh_palette(window, cx),
-                                SettingsChange::Providers | SettingsChange::Models => {
-                                    this.sync_snapshot();
-                                    this.reload_models(window, cx);
-                                }
-                                SettingsChange::Snapshot => {
-                                    this.sync_snapshot();
-                                    this.refresh_composer(window, cx);
-                                }
-                                SettingsChange::General => {
-                                    crate::i18n::apply_settings(&this.settings);
-                                    this.refresh_composer(window, cx);
-                                }
-                                SettingsChange::Speech
-                                | SettingsChange::Glossary
-                                | SettingsChange::Styles => {
-                                    this.refresh_composer(window, cx);
-                                }
-                            }
+                            this.apply_settings_change(change, window, cx);
                         }
                         crate::settings::SettingsEvent::ThemePreviewChanged => {
                             this.refresh_palette(window, cx);
@@ -352,28 +340,7 @@ impl Workspace {
                 |this, _, event: &crate::onboarding::OnboardingEvent, window, cx| {
                     match event {
                         crate::onboarding::OnboardingEvent::Changed(change) => {
-                            use crate::settings::SettingsChange;
-                            this.settings = this.services.settings();
-                            match change {
-                                SettingsChange::Theme => this.refresh_palette(window, cx),
-                                SettingsChange::Providers | SettingsChange::Models => {
-                                    this.sync_snapshot();
-                                    this.reload_models(window, cx);
-                                }
-                                SettingsChange::Snapshot => {
-                                    this.sync_snapshot();
-                                    this.refresh_composer(window, cx);
-                                }
-                                SettingsChange::General => {
-                                    crate::i18n::apply_settings(&this.settings);
-                                    this.refresh_composer(window, cx);
-                                }
-                                SettingsChange::Speech
-                                | SettingsChange::Glossary
-                                | SettingsChange::Styles => {
-                                    this.refresh_composer(window, cx);
-                                }
-                            }
+                            this.apply_settings_change(change, window, cx);
                         }
                         crate::onboarding::OnboardingEvent::Completed => {
                             this.onboarding_view = None;
@@ -465,14 +432,15 @@ impl Workspace {
             _subscriptions: subscriptions,
         };
         if view.services.settings.is_none() {
-            view.show_error(ui_text!("workspace.navigation.open_settings.settings_file_load"), cx);
+            view.show_error(
+                ui_text!("workspace.navigation.settings.settings_file_load"),
+                cx,
+            );
         }
         view.reload_models(window, cx);
         view.reload_history(window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(4))
-                .await;
+            cx.background_executor().timer(Duration::from_secs(4)).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.quiet_refresh_models(window, cx);
             });
@@ -524,7 +492,10 @@ impl Workspace {
     }
 
     pub fn snapshot_shortcut_error(&mut self, keys: String, cx: &mut Context<Self>) {
-        let message = ui_fmt!("settings.snapshot.snapshot_page.hotkey_conflict_hint", keys = keys);
+        let message = ui_fmt!(
+            "settings.snapshot.controls.hotkey_conflict_hint",
+            keys = keys
+        );
         if let Some(settings) = &self.settings_view
             && settings.read(cx).is_open()
         {
@@ -598,6 +569,35 @@ impl Workspace {
         id
     }
 
+    fn apply_settings_change(
+        &mut self,
+        change: &crate::settings::SettingsChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::settings::SettingsChange;
+        self.settings = self.services.settings();
+        match change {
+            SettingsChange::Theme => self.refresh_palette(window, cx),
+            SettingsChange::BackgroundImage => self.background.reload(),
+            SettingsChange::Providers | SettingsChange::Models => {
+                self.sync_snapshot();
+                self.reload_models(window, cx);
+            }
+            SettingsChange::Snapshot => {
+                self.sync_snapshot();
+                self.refresh_composer(window, cx);
+            }
+            SettingsChange::General => {
+                crate::i18n::apply_settings(&self.settings);
+                self.refresh_composer(window, cx);
+            }
+            SettingsChange::Speech | SettingsChange::Glossary | SettingsChange::Styles => {
+                self.refresh_composer(window, cx);
+            }
+        }
+    }
+
     fn reload_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.models_request = self.models_request.wrapping_add(1);
         let request = self.models_request;
@@ -652,7 +652,7 @@ impl Workspace {
                 let Ok(provider) = store.load(&id) else {
                     continue;
                 };
-                if !provider.enabled || provider.kind == "managed_local" {
+                if !provider.enabled || provider.kind() == Some(ProviderKind::ManagedLocal) {
                     continue;
                 }
                 let Some(input) = turn_config::fetch_models_input(&provider) else {
@@ -729,11 +729,9 @@ impl Workspace {
                     self.settings = store.snapshot();
                     return;
                 }
-                Err(error) => ui_fmt!("workspace.session.patch_settings.settings_save_error",
-                    error = error
-                ),
+                Err(error) => ui_fmt!("workspace.session.settings_save_error", error = error),
             },
-            None => ui_text!("workspace.navigation.open_settings.settings_file_load").into(),
+            None => ui_text!("workspace.navigation.settings.settings_file_load").into(),
         };
         self.record_chat_error(self.chat_id(), message);
     }
@@ -751,19 +749,6 @@ impl Drop for Workspace {
             job.task.abort();
         }
     }
-}
-
-pub(crate) fn mode_value(settings: &mut SettingsFile, mode: Mode) -> &mut Value {
-    let (source, target) = turn_config::pair(settings, mode);
-    let initial = json!({"source": source, "target": target, "style": AUTO_STYLE});
-    let values = settings
-        .extra
-        .entry(mode.id().into())
-        .or_insert_with(|| initial.clone());
-    if !values.is_object() {
-        *values = initial;
-    }
-    values
 }
 
 pub(crate) fn color_scheme(settings: &SettingsFile, appearance: WindowAppearance) -> ColorScheme {
@@ -820,10 +805,8 @@ fn inspect_provider_readiness(
             continue;
         }
         has_provider = true;
-        let is_oauth = provider.extra.get("authMode").and_then(|v| {
-            serde_json::from_value::<mumo_core::byok::types::AuthMode>(v.clone()).ok()
-        }) == Some(mumo_core::byok::types::AuthMode::OAuth);
-        if provider.kind == "gemini"
+        let is_oauth = provider.auth_mode() == Some(AuthMode::OAuth);
+        if provider.kind() == Some(ProviderKind::Gemini)
             && !is_oauth
             && tokio::runtime::Handle::current()
                 .block_on(mumo_core::byok::keys::byok_has_api_key(id.clone()))

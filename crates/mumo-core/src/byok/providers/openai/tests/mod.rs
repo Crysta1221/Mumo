@@ -1,4 +1,26 @@
 use super::*;
+use crate::byok::providers::Protocol;
+use crate::byok::types::AuthMode;
+use reqwest::header::HeaderMap;
+
+const SIWC_UNSUPPORTED_FIELDS: &[&str] = &[
+    "background",
+    "conversation",
+    "max_output_tokens",
+    "max_tool_calls",
+    "metadata",
+    "moderation",
+    "multi_agent",
+    "previous_response_id",
+    "prompt",
+    "prompt_cache_retention",
+    "safety_identifier",
+    "temperature",
+    "top_logprobs",
+    "top_p",
+    "truncation",
+    "user",
+];
 
 fn target_with_profile(local_profile: Option<Profile>) -> PreparedTarget {
     PreparedTarget {
@@ -50,24 +72,26 @@ fn oauth_stream_request_omits_unsupported_siwc_fields_and_uses_instructions() {
     target.base_url = crate::byok::types::OPENAI_OFFICIAL_BASE_URL.into();
     target.model = "gpt-5.4".into();
 
-    let attempts = stream_attempts(&target, "Translate to Japanese.", "Hello", Some(0.3));
-    assert_eq!(attempts.len(), 1);
-    let attempt = &attempts[0];
+    let (attempt, fallback) = target.endpoints(true);
+    assert!(fallback.is_none());
     assert_eq!(attempt.url, "https://api.openai.com/v1/responses");
-    assert_eq!(attempt.format, StreamFormat::OpenAiResponses);
-    assert_eq!(attempt.body["store"], json!(false));
-    assert_eq!(attempt.body["stream"], json!(true));
+    assert_eq!(attempt.protocol, Protocol::OpenAiResponses);
+    let prompt = Prompt {
+        system: "Translate to Japanese.",
+        user: "Hello",
+        attachment: None,
+    };
+    let body = attempt.protocol.body(&target, &prompt, Some(0.3), true);
+    assert_eq!(body["store"], json!(false));
+    assert_eq!(body["stream"], json!(true));
+    assert_eq!(body["instructions"], json!("Translate to Japanese."));
     assert_eq!(
-        attempt.body["instructions"],
-        json!("Translate to Japanese.")
-    );
-    assert_eq!(
-        attempt.body["input"],
+        body["input"],
         json!([{ "role": "user", "content": "Hello" }])
     );
     for forbidden in SIWC_UNSUPPORTED_FIELDS {
         assert!(
-            attempt.body.get(*forbidden).is_none(),
+            body.get(*forbidden).is_none(),
             "SIWC unsupported field `{forbidden}` must not be sent"
         );
     }

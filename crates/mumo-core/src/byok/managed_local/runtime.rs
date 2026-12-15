@@ -50,7 +50,7 @@ mod windows {
     }
 
     impl Server {
-        fn alive(&self) -> bool {
+        pub(in crate::byok) fn alive(&self) -> bool {
             self.process.alive()
         }
 
@@ -355,6 +355,12 @@ pub(crate) struct Server {
     pub(crate) url: String,
     pub(crate) key: String,
     pub(crate) client: Client,
+}
+#[cfg(not(windows))]
+impl Server {
+    pub(in crate::byok) fn alive(&self) -> bool {
+        false
+    }
 }
 #[cfg(not(windows))]
 pub fn shutdown() {}

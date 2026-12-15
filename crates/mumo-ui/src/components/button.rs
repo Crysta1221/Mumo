@@ -5,7 +5,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled, Window, base::Button,
     prelude::FluentBuilder as _, px, rgb,
 };
-use mumo_core::theme::{Oklch, ThemePalette};
+use mumo_core::theme::ThemePalette;
 
 use crate::{
     assets::{PhosphorIcon, PhosphorWeight, icon_weighted},
@@ -36,10 +36,6 @@ pub enum ButtonSize {
     IconLg,
 }
 
-fn is_dark_palette(palette: &ThemePalette) -> bool {
-    Oklch::from_color(palette.background).l < 0.5
-}
-
 /// Build a `base-maia` styled accessible `gpui_kit::base::Button` (`rounded-full`).
 pub fn mumo_button(
     id: impl Into<ElementId>,
@@ -68,7 +64,7 @@ pub fn mumo_button(
 
     let fg: Hsla = rgb(palette.foreground.rgb()).into();
     let muted_fg: Hsla = rgb(palette.muted_foreground.rgb()).into();
-    let dark = is_dark_palette(palette);
+    let dark = palette.is_dark();
     let btn = btn.cursor_pointer().styles(move |s| {
         s.disabled(move |d| {
             d.opacity(0.38)
@@ -212,18 +208,4 @@ pub fn mumo_icon_button(
     mumo_button(id, ButtonVariant::Ghost, size, palette)
         .accessibility_label(label)
         .child(icon_weighted(symbol, icon_px, PhosphorWeight::Regular))
-}
-
-/// Toggle pill button used in composer pickers, table actions, and inline toolbars.
-pub fn mumo_toggle_button(
-    id: impl Into<ElementId>,
-    active: bool,
-    size: ButtonSize,
-    palette: &ThemePalette,
-) -> Button {
-    let btn = mumo_button(id, ButtonVariant::Ghost, size, palette);
-    let accent = rgba_alpha(palette.primary, 0.16);
-    btn.when(active, |b| {
-        b.bg(accent).text_color(rgb(palette.primary.rgb()))
-    })
 }

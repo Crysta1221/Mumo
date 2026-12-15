@@ -1,7 +1,7 @@
 {
   "new_conversation": "新しい会話",
-  "retry_message.retry_model_select_required": "再試行するにはモデルを選択してください。",
-  "start_turn.history_save_error": "履歴を保存できませんでした。{error}",
+  "retry_model_required": "再試行するにはモデルを選択してください。",
+  "history_save_failed": "履歴を保存できませんでした。{error}",
   "setup_required.no_provider": "送信するには接続先を追加してください。",
   "setup_required.choose_model": "送信するには使用するモデルを選んでください。",
   "setup_required.reauth": "ChatGPT の再認証が必要です。接続先設定から再サインインしてください。",

@@ -22,15 +22,15 @@ impl SettingsView {
             match (base_installed, has_translation_model) {
                 (true, true) => None,
                 (false, true) => Some((
-                    ui_text!("settings.snapshot.snapshot_page.readiness_missing_ocr"),
+                    ui_text!("settings.snapshot.controls.readiness_missing_ocr"),
                     false,
                 )),
                 (true, false) => Some((
-                    ui_text!("settings.snapshot.snapshot_page.readiness_missing_model"),
+                    ui_text!("settings.snapshot.controls.readiness_missing_model"),
                     true,
                 )),
                 (false, false) => Some((
-                    ui_text!("settings.snapshot.snapshot_page.readiness_missing_both"),
+                    ui_text!("settings.snapshot.controls.readiness_missing_both"),
                     true,
                 )),
             }
@@ -48,9 +48,9 @@ impl SettingsView {
                             .child(icon(I::Crop, 18.)),
                     )
                     .child(parts::row_copy(
-                        ui_text!("settings.snapshot.snapshot_page.snapshot_enabled"),
+                        ui_text!("settings.snapshot.controls.snapshot_enabled"),
                         Some(ui_text!(
-                            "settings.snapshot.snapshot_page.region_translation_display"
+                            "settings.snapshot.controls.region_translation_display"
                         )),
                         &p,
                     ))
@@ -63,7 +63,7 @@ impl SettingsView {
                         )
                         .disabled(!available || self.ocr.is_none() || locked)
                         .accessibility_label(ui_text!(
-                            "settings.snapshot.snapshot_page.snapshot_enabled"
+                            "settings.snapshot.controls.snapshot_enabled"
                         ))
                         .on_toggle({
                             let entity = cx.entity().downgrade();
@@ -106,8 +106,8 @@ impl SettingsView {
                             .child(icon(I::Image, 18.)),
                     )
                     .child(parts::row_copy(
-                        ui_text!("settings.snapshot.snapshot_page.inpaint_enabled"),
-                        Some(ui_text!("settings.snapshot.snapshot_page.inpaint_desc")),
+                        ui_text!("settings.snapshot.controls.inpaint_enabled"),
+                        Some(ui_text!("settings.snapshot.controls.inpaint_desc")),
                         &p,
                     ))
                     .child(
@@ -119,7 +119,7 @@ impl SettingsView {
                         )
                         .disabled(!available || self.ocr.is_none() || locked)
                         .accessibility_label(ui_text!(
-                            "settings.snapshot.snapshot_page.inpaint_enabled"
+                            "settings.snapshot.controls.inpaint_enabled"
                         ))
                         .on_toggle({
                             let entity = cx.entity().downgrade();
@@ -160,7 +160,7 @@ impl SettingsView {
             );
 
         let model_heading = parts::section_heading().child(parts::row_copy(
-            ui_text!("settings.snapshot.snapshot_page.ocr_model"),
+            ui_text!("settings.snapshot.controls.ocr_model"),
             None,
             &p,
         ));
@@ -189,7 +189,7 @@ impl SettingsView {
                                 )
                                 .into_any_element()
                             })
-                            .child(ui_text!("settings.snapshot.snapshot_page.model_2")),
+                            .child(ui_text!("settings.snapshot.ocr_status_loading")),
                     );
                 } else {
                     models_card = models_card.child(self.ocr_row("base", false, 0, false, cx));
@@ -218,7 +218,7 @@ impl SettingsView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(p.muted_foreground.rgb()))
                                     .child(ui_text!(
-                                        "settings.snapshot.snapshot_page.add_language"
+                                        "settings.snapshot.controls.add_language"
                                     )),
                             )
                             .children(status.packs.iter().enumerate().map(|(index, pack)| {
@@ -240,7 +240,7 @@ impl SettingsView {
         let inpaint_section = match &self.ocr {
             Some(status) => Some(parts::settings_group(
                 parts::section_heading().child(parts::row_copy(
-                    ui_text!("settings.snapshot.snapshot_page.inpaint_model"),
+                    ui_text!("settings.snapshot.controls.inpaint_model"),
                     None,
                     &p,
                 )),
@@ -254,7 +254,7 @@ impl SettingsView {
             )),
             None if !available => Some(parts::settings_group(
                 parts::section_heading().child(parts::row_copy(
-                    ui_text!("settings.snapshot.snapshot_page.inpaint_model"),
+                    ui_text!("settings.snapshot.controls.inpaint_model"),
                     None,
                     &p,
                 )),
@@ -278,7 +278,7 @@ impl SettingsView {
                     div()
                         .text_size(px(13.))
                         .text_color(rgb(p.muted_foreground.rgb()))
-                        .child(ui_text!("settings.snapshot.snapshot_page.label")),
+                        .child(ui_text!("settings.snapshot.windows_availability")),
                 )
             })
             .when_some(readiness_notice, |body, (notice, needs_model)| {
@@ -320,7 +320,7 @@ impl SettingsView {
                                     ButtonSize::Sm,
                                     &p,
                                 )
-                                .child(ui_text!("settings.snapshot.snapshot_page.open_models"))
+                                .child(ui_text!("settings.snapshot.controls.open_models"))
                                 .on_click(cx.listener(
                                     |this, _, window, cx| {
                                         this.navigate(SettingsSection::Models, true, window, cx);
@@ -349,7 +349,12 @@ impl SettingsView {
         let base = id == "base";
         let inpaint = id == models::INPAINT_PACK_ID;
         let locked = self.snapshot_ui.is_locked();
-        let (label, hint, mark, flag_code) = ocr_pack(id);
+        let OcrPackMeta {
+            label,
+            hint,
+            mark,
+            flag_code,
+        } = ocr_pack(id);
         let size_label = if installed && size > 0 {
             format_bytes(size)
         } else {
@@ -486,7 +491,7 @@ impl SettingsView {
             )
             .disabled(blocked)
             .child(icon(I::DownloadSimple, 16.))
-            .child(ui_text!("settings.snapshot.ocr_row.label_5"))
+            .child(ui_text!("settings.snapshot.ocr_row.download"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.start_direct_download(id, download_label.clone(), cx);
             }))

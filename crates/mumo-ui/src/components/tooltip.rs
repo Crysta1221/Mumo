@@ -11,7 +11,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, rgb,
 };
-use mumo_core::theme::{Oklch, ThemePalette};
+use mumo_core::theme::ThemePalette;
 
 use crate::{
     motion::{EASE_OUT, EASE_SETTLE, PresenceState, PresenceTiming, mix, rgba_alpha},
@@ -19,7 +19,7 @@ use crate::{
     titlebar::overlay_bounds,
 };
 
-/// Render keyboard shortcut keycaps (`Ctrl + 1`, etc.) matching `backup/src/components/shortcut.tsx`.
+/// Render keyboard shortcut keycaps (`Ctrl + 1`, etc.).
 pub fn shortcut_badge(keys: &[&'static str], on_dark_tooltip: bool, palette: &ThemePalette) -> Div {
     keycaps(keys.iter().copied(), on_dark_tooltip, palette)
 }
@@ -30,7 +30,7 @@ pub fn keycaps<'a>(
     on_dark_tooltip: bool,
     palette: &ThemePalette,
 ) -> Div {
-    let dark_theme = Oklch::from_color(palette.background).l < 0.5;
+    let dark_theme = palette.is_dark();
     let (bg, text) = if on_dark_tooltip {
         let cap_alpha = if dark_theme { 0.10 } else { 0.20 };
         (

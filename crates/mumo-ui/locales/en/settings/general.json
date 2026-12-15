@@ -3,6 +3,8 @@
   "auto_check_updates_description": "Check for new releases when Mumo starts",
   "auto_copy.description": "Automatically copy translations to the clipboard when finished",
   "auto_copy.label": "Auto-copy translations",
+  "empty_headline_animation.description": "Rotate the home screen headline across multiple languages. Turn off to show a static headline in your display language.",
+  "empty_headline_animation.label": "Home screen animation",
   "enter_behavior.label": "Enter key behavior",
   "enter_behavior.newline": "Insert newline",
   "enter_behavior.newline_hint": "Enter for newline, Ctrl + Enter to send",

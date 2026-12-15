@@ -80,18 +80,18 @@ impl Composer {
             &picker_entity,
             anchor,
             move |open, _, _| {
-                let mut btn = render_picker_button(
+                let mut btn = render_picker_button(PickerButtonProps {
                     kind,
-                    &label_for_trigger,
-                    matched_for_trigger.as_ref(),
+                    label: &label_for_trigger,
+                    choice: matched_for_trigger.as_ref(),
                     open,
-                    false,
+                    disabled: false,
                     narrow,
                     mode,
                     scheme,
                     model_ready,
-                    &palette,
-                );
+                    palette: &palette,
+                });
                 if track_pair {
                     let weak = weak_self.clone();
                     btn = btn.child(
@@ -136,18 +136,18 @@ impl Composer {
         open: bool,
         disabled: bool,
     ) -> gpui_kit::base::Button {
-        render_picker_button(
+        render_picker_button(PickerButtonProps {
             kind,
             label,
             choice,
             open,
             disabled,
-            self.narrow,
-            self.display.mode,
-            self.display.scheme,
-            self.display.model_ready,
-            &self.display.palette,
-        )
+            narrow: self.narrow,
+            mode: self.display.mode,
+            scheme: self.display.scheme,
+            model_ready: self.display.model_ready,
+            palette: &self.display.palette,
+        })
     }
 
     pub(super) fn sheet_bar(&self, window: &Window, cx: &Context<Self>) -> Div {
@@ -199,14 +199,14 @@ impl Composer {
                 rgba_alpha(palette.muted_foreground, 0.50)
             };
             let swap_tip = if self.display.can_swap {
-                ui_text!("composer.sheet_bar.label").to_owned()
+                ui_text!("composer.languages.swap").to_owned()
             } else {
                 let src_label = if self.display.mode == Mode::Translate {
-                    ui_text!("composer.translation")
+                    ui_text!("composer.languages.source")
                 } else {
-                    ui_text!("composer.title_for_mode.input_language")
+                    ui_text!("composer.languages.input")
                 };
-                ui_fmt!("composer.sheet_bar.error", src_label = src_label)
+                ui_fmt!("composer.languages.auto_swap_unavailable", src_label = src_label)
             };
             let hover = hover_bg(palette);
             let fg: Hsla = rgb(palette.foreground.rgb()).into();
@@ -219,7 +219,7 @@ impl Composer {
                 .justify_center()
                 .flex_shrink_0()
                 .disabled(!self.display.can_swap)
-                .accessibility_label(ui_text!("composer.sheet_bar.label"))
+                .accessibility_label(ui_text!("composer.languages.swap"))
                 .when(!self.display.can_swap, |b| b.opacity(0.50))
                 .when(self.display.can_swap, |b| {
                     b.cursor_pointer()
@@ -301,19 +301,32 @@ impl Composer {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_picker_button(
+struct PickerButtonProps<'a> {
     kind: PickerKind,
-    label: &str,
-    choice: Option<&Choice>,
+    label: &'a str,
+    choice: Option<&'a Choice>,
     open: bool,
     disabled: bool,
     narrow: bool,
     mode: Mode,
     scheme: ColorScheme,
     model_ready: bool,
-    palette: &ThemePalette,
-) -> gpui_kit::base::Button {
+    palette: &'a ThemePalette,
+}
+
+fn render_picker_button(props: PickerButtonProps<'_>) -> gpui_kit::base::Button {
+    let PickerButtonProps {
+        kind,
+        label,
+        choice,
+        open,
+        disabled,
+        narrow,
+        mode,
+        scheme,
+        model_ready,
+        palette,
+    } = props;
     let fg: Hsla = rgb(palette.foreground.rgb()).into();
     let muted: Hsla = rgb(palette.muted_foreground.rgb()).into();
     let is_model = kind == PickerKind::Model;

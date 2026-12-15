@@ -26,8 +26,10 @@ pub(in crate::settings) struct StyleEditor {
 }
 
 impl StyleEditor {
-    pub(in crate::settings) fn is_composing(&self, cx: &App) -> bool {
-        self.name.read(cx).is_composing() || self.instruction.read(cx).is_composing()
+    pub(in crate::settings) fn is_composing(&self, window: &Window, cx: &App) -> bool {
+        (self.name.read(cx).is_composing() && self.name.focus_handle(cx).is_focused(window))
+            || (self.instruction.read(cx).is_composing()
+                && self.instruction.focus_handle(cx).is_focused(window))
     }
 }
 
@@ -55,7 +57,7 @@ impl SettingsView {
                             action("styles-clear", ui_text!("settings.styles.delete_all"), p)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.confirm(
-                                        ui_text!("settings.styles.styles_page.custom_style_delete"),
+                                        ui_text!("settings.styles.customization.custom_style_delete"),
                                         |this, cx| {
                                             this.change(
                                                 SettingsChange::Styles,
@@ -83,7 +85,7 @@ impl SettingsView {
                     .child(
                         mumo_button("styles-add", ButtonVariant::Default, ButtonSize::Sm, &p)
                             .child(icon(I::Plus, 14.))
-                            .child(ui_text!("settings.styles.styles_page.style_add"))
+                            .child(ui_text!("settings.styles.customization.style_add"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.edit_style(None, window, cx)
@@ -94,7 +96,7 @@ impl SettingsView {
         let custom_card = parts::group_surface(&p)
             .when(custom.is_empty(), |group| {
                 group.child(parts::empty_note(
-                    ui_text!("settings.styles.styles_page.custom_style_add"),
+                    ui_text!("settings.styles.customization.custom_style_add"),
                     &p,
                 ))
             })
@@ -110,7 +112,7 @@ impl SettingsView {
             }));
         let preset_group = parts::settings_group(
             parts::section_heading().child(parts::row_copy(
-                ui_text!("settings.styles.styles_page.section_title"),
+                ui_text!("settings.styles.customization.section_title"),
                 None,
                 &p,
             )),
@@ -164,9 +166,13 @@ impl SettingsView {
                             .child(name.to_owned()),
                     )
                     .when(!instruction.is_empty(), |labels| {
+                        let instruction_id: SharedString = match editable_index {
+                            Some(index) => format!("style-instruction-custom-{index}").into(),
+                            None => format!("style-instruction-preset-{name}").into(),
+                        };
                         labels.child(with_tooltip(
                             div()
-                                .id("style-instruction")
+                                .id(instruction_id)
                                 .text_size(px(12.))
                                 .text_color(rgb(p.muted_foreground.rgb()))
                                 .line_clamp(2)
@@ -223,7 +229,7 @@ impl SettingsView {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let name = name.clone();
                             this.confirm(
-                                ui_text!("settings.styles.style_row.style_delete"),
+                                ui_text!("settings.styles.delete_confirmation"),
                                 move |this, cx| {
                                     this.change(
                                         SettingsChange::Styles,
@@ -292,7 +298,7 @@ impl SettingsView {
         .flex()
         .items_center()
         .justify_center()
-        .accessibility_label(ui_text!("settings.styles.styles_form.accessible_name"))
+        .accessibility_label(ui_text!("settings.styles.editor.choose_icon"))
         .child(mark_child);
         let settings = cx.entity().downgrade();
         let popover = MumoPopover::new("style-mark-picker")
@@ -329,8 +335,8 @@ impl SettingsView {
                 }
             });
         let title = editor.original.as_ref().map_or_else(
-            || ui_text!("settings.styles.styles_page.style_add").to_owned(),
-            |name| ui_fmt!("settings.styles.styles_form.edit_title", name),
+            || ui_text!("settings.styles.customization.style_add").to_owned(),
+            |name| ui_fmt!("settings.styles.editor.edit_title", name),
         );
         let header = div()
             .flex()
@@ -340,7 +346,7 @@ impl SettingsView {
                 "style-editor-back",
                 false,
                 &p,
-                cx.listener(|this, _, window, cx| this.close_style_editor(window, cx)),
+                cx.listener(|this, _, window, cx| this.back(window, cx)),
             ))
             .child(
                 div()
@@ -363,7 +369,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(6.))
             .child(parts::field_label(
-                ui_text!("settings.styles.styles_form.name"),
+                ui_text!("settings.styles.editor.name"),
                 &p,
             ))
             .child(
@@ -393,7 +399,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(6.))
             .child(parts::field_label(
-                ui_text!("settings.styles.styles_form.label"),
+                ui_text!("settings.styles.editor.instructions_label"),
                 &p,
             ))
             .child(
@@ -440,7 +446,7 @@ impl SettingsView {
                         && this
                             .style_editor
                             .as_ref()
-                            .is_some_and(|editor| !editor.is_composing(cx))
+                            .is_some_and(|editor| !editor.is_composing(window, cx))
                     {
                         window.prevent_default();
                         cx.stop_propagation();
@@ -467,13 +473,13 @@ impl SettingsView {
     ) {
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(ui_text!("settings.styles.styles_form.name_placeholder"))
+                .placeholder(ui_text!("settings.styles.editor.name_placeholder"))
                 .default_value(existing.map_or("", |style| style.name.as_str()))
         });
         let instruction = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(ui_text!(
-                    "settings.styles.styles_form.instruction_placeholder"
+                    "settings.styles.editor.instruction_placeholder"
                 ))
                 .default_value(existing.map_or("", |style| style.instruction.as_str()))
                 .auto_grow(3, 10)
@@ -539,7 +545,7 @@ impl SettingsView {
         let name = editor.name.read(cx).value().trim().to_owned();
         if name.is_empty() {
             self.show_style_error(
-                ui_text!("settings.styles.save_style.name_input_required").into(),
+                ui_text!("settings.styles.validation.name_required").into(),
                 window,
                 cx,
             );
@@ -556,7 +562,7 @@ impl SettingsView {
             });
         if taken {
             self.show_style_error(
-                ui_fmt!("settings.styles.save_style.label", name = name),
+                ui_fmt!("settings.styles.validation.duplicate_name", name = name),
                 window,
                 cx,
             );

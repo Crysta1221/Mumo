@@ -25,6 +25,13 @@ pub struct Request {
     pub rate: f32,
 }
 
+/// A synthesis model is selectable independently of the speaker's voice.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct TtsModel {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Clone, Serialize)]
 pub struct Voice {
     pub id: String,

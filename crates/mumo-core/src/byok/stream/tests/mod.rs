@@ -2,10 +2,13 @@ use crate::byok::types::ProviderKind;
 use std::time::Duration;
 
 use super::*;
+use crate::byok::types::AuthMode;
+use reqwest::header::HeaderMap;
+use serde_json::json;
 
 #[test]
 fn parses_openai_stream_lines() {
-    let f = StreamFormat::OpenAi;
+    let f = Protocol::OpenAi;
     assert_eq!(
         parse_stream_line(f, r#"data: {"choices":[{"delta":{"content":"こん"}}]}"#),
         StreamItem::Text("こん".to_string())
@@ -32,7 +35,7 @@ fn parses_openai_stream_lines() {
 
 #[test]
 fn parses_anthropic_stream_lines() {
-    let f = StreamFormat::Anthropic;
+    let f = Protocol::Anthropic;
     assert_eq!(
         parse_stream_line(f, "event: content_block_delta"),
         StreamItem::Skip
@@ -69,28 +72,28 @@ fn parses_anthropic_stream_lines() {
 fn parses_gemini_and_ollama_stream_lines() {
     assert_eq!(
         parse_stream_line(
-            StreamFormat::Gemini,
+            Protocol::Gemini,
             r#"data: {"candidates":[{"content":{"parts":[{"text":"Hi"},{"text":"!"}]}}]}"#
         ),
         StreamItem::Text("Hi!".to_string())
     );
     assert_eq!(
         parse_stream_line(
-            StreamFormat::Gemini,
+            Protocol::Gemini,
             r#"data: {"candidates":[{"content":{"parts":[{"text":"plan","thought":true}]}}]}"#
         ),
         StreamItem::Skip
     );
     assert_eq!(
         parse_stream_line(
-            StreamFormat::Ollama,
+            Protocol::Ollama,
             r#"{"message":{"role":"assistant","content":"はい"},"done":false}"#
         ),
         StreamItem::Text("はい".to_string())
     );
     assert_eq!(
         parse_stream_line(
-            StreamFormat::Ollama,
+            Protocol::Ollama,
             r#"{"message":{"role":"assistant","content":""},"done":true}"#
         ),
         StreamItem::Done
@@ -120,7 +123,7 @@ async fn reports_a_gemini_stream_without_answer_text() {
         .send()
         .await
         .unwrap();
-    let error = read_stream(response, StreamFormat::Gemini, &mut |_| {
+    let error = read_stream(response, Protocol::Gemini, &mut |_| {
         panic!("thoughts must not be emitted as answer text");
     })
     .await
@@ -135,13 +138,13 @@ fn splits_lines_across_chunks_and_multibyte_boundaries() {
     let bytes = "data: あ\r\ndata: い\n".as_bytes();
     // Cut inside the three bytes of "あ".
     let (first, second) = bytes.split_at(8);
-    assert!(splitter.push(first).is_empty());
+    assert!(splitter.push(first).unwrap().is_empty());
     assert_eq!(
-        splitter.push(second),
+        splitter.push(second).unwrap(),
         vec!["data: あ".to_string(), "data: い".to_string()]
     );
     assert_eq!(splitter.finish(), None);
-    assert!(splitter.push(b"tail").is_empty());
+    assert!(splitter.push(b"tail").unwrap().is_empty());
     assert_eq!(splitter.finish(), Some("tail".to_string()));
 }
 
@@ -237,32 +240,43 @@ fn puts_the_image_in_each_provider_request_including_fallbacks() {
         ProviderKind::Ollama,
         ProviderKind::AnthropicCompat,
         ProviderKind::Gemini,
+        ProviderKind::Openai,
     ] {
         target.kind = kind;
-        for mut attempt in target.stream_attempts("system", "translate", None) {
-            image.add_to(&mut attempt, "translate");
-            let body = attempt.body;
-            match attempt.format {
-                StreamFormat::OpenAi => assert_eq!(
+        target.auth_mode = if kind == ProviderKind::Openai {
+            AuthMode::OAuth
+        } else {
+            AuthMode::Default
+        };
+        let (primary, fallback) = target.endpoints(true);
+        let prompt = Prompt {
+            system: "system",
+            user: "translate",
+            attachment: Some(&image),
+        };
+        for attempt in std::iter::once(primary).chain(fallback) {
+            let body = attempt.protocol.body(&target, &prompt, None, true);
+            match attempt.protocol {
+                Protocol::OpenAi => assert_eq!(
                     body["messages"][1]["content"],
                     json!([
                         {"type": "text", "text": "translate"},
                         {"type": "image_url", "image_url": {"url": "data:image/png;base64,original"}}
                     ])
                 ),
-                StreamFormat::Ollama => {
+                Protocol::Ollama => {
                     assert_eq!(body["messages"][1]["content"], "translate");
                     assert_eq!(body["messages"][1]["images"], json!(["original"]));
                 }
-                StreamFormat::Anthropic => assert_eq!(
+                Protocol::Anthropic => assert_eq!(
                     body["messages"][0]["content"][1]["source"],
                     json!({"type": "base64", "media_type": "image/png", "data": "original"})
                 ),
-                StreamFormat::Gemini => assert_eq!(
+                Protocol::Gemini => assert_eq!(
                     body["contents"][0]["parts"][1]["inlineData"],
                     json!({"mimeType": "image/png", "data": "original"})
                 ),
-                StreamFormat::OpenAiResponses => assert_eq!(
+                Protocol::OpenAiResponses => assert_eq!(
                     body["input"][0]["content"][1]["image_url"],
                     json!("data:image/png;base64,original")
                 ),
@@ -284,28 +298,40 @@ fn encodes_pdfs_with_each_supported_provider_protocol() {
         ProviderKind::OpenaiCompat,
         ProviderKind::AnthropicCompat,
         ProviderKind::Gemini,
+        ProviderKind::Openai,
     ] {
         target.kind = kind;
-        for mut attempt in target.stream_attempts("system", "user", None) {
-            file.add_to(&mut attempt, "user");
-            match attempt.format {
-                StreamFormat::OpenAi => assert_eq!(
-                    attempt.body["messages"][1]["content"][1],
+        target.auth_mode = if kind == ProviderKind::Openai {
+            AuthMode::OAuth
+        } else {
+            AuthMode::Default
+        };
+        let (primary, fallback) = target.endpoints(true);
+        let prompt = Prompt {
+            system: "system",
+            user: "user",
+            attachment: Some(&file),
+        };
+        for attempt in std::iter::once(primary).chain(fallback) {
+            let body = attempt.protocol.body(&target, &prompt, None, true);
+            match attempt.protocol {
+                Protocol::OpenAi => assert_eq!(
+                    body["messages"][1]["content"][1],
                     json!({"type": "file", "file": {"filename": "notes.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjcK"}}),
                 ),
-                StreamFormat::Anthropic => assert_eq!(
-                    attempt.body["messages"][0]["content"][1],
+                Protocol::Anthropic => assert_eq!(
+                    body["messages"][0]["content"][1],
                     json!({"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": file.data}}),
                 ),
-                StreamFormat::Gemini => assert_eq!(
-                    attempt.body["contents"][0]["parts"][1]["inlineData"],
+                Protocol::Gemini => assert_eq!(
+                    body["contents"][0]["parts"][1]["inlineData"],
                     json!({"mimeType": "application/pdf", "data": file.data}),
                 ),
-                StreamFormat::OpenAiResponses => assert_eq!(
-                    attempt.body["input"][0]["content"][1]["file_data"],
+                Protocol::OpenAiResponses => assert_eq!(
+                    body["input"][0]["content"][1]["file_data"],
                     json!("data:application/pdf;base64,JVBERi0xLjcK"),
                 ),
-                StreamFormat::Ollama => unreachable!(),
+                Protocol::Ollama => unreachable!(),
             }
         }
     }
@@ -457,7 +483,7 @@ async fn responses_stream_requires_explicit_response_completed_event() {
 
     let err1 = read_stream(
         client.get(&url).send().await.unwrap(),
-        StreamFormat::OpenAiResponses,
+        Protocol::OpenAiResponses,
         &mut |_| {},
     )
     .await
@@ -469,7 +495,7 @@ async fn responses_stream_requires_explicit_response_completed_event() {
 
     let err2 = read_stream(
         client.get(&url).send().await.unwrap(),
-        StreamFormat::OpenAiResponses,
+        Protocol::OpenAiResponses,
         &mut |_| {},
     )
     .await
@@ -481,7 +507,7 @@ async fn responses_stream_requires_explicit_response_completed_event() {
 
     let err3 = read_stream(
         client.get(&url).send().await.unwrap(),
-        StreamFormat::OpenAiResponses,
+        Protocol::OpenAiResponses,
         &mut |_| {},
     )
     .await
@@ -491,14 +517,171 @@ async fn responses_stream_requires_explicit_response_completed_event() {
         ByokErrorKind::ChatGptUsageLimitReached
     );
 
-    let ok = read_stream(
+    let mut ok = String::new();
+    read_stream(
         client.get(&url).send().await.unwrap(),
-        StreamFormat::OpenAiResponses,
-        &mut |_| {},
+        Protocol::OpenAiResponses,
+        &mut |piece| ok.push_str(piece),
     )
     .await
     .unwrap();
     assert_eq!(ok, "こんにちは");
 
     server.await.unwrap();
+}
+
+fn event_stream(body: &str) -> crate::test_http::Response {
+    crate::test_http::Response {
+        status: "200 OK",
+        content_type: "text/event-stream",
+        extra_headers: String::new(),
+        body: body.as_bytes().to_vec(),
+    }
+}
+
+#[tokio::test]
+async fn a_stream_error_never_replays_the_prompt_or_poisons_the_temperature_cache() {
+    use crate::test_http::serve;
+
+    let client = Client::builder().no_proxy().build().unwrap();
+    let error = "data: {\"error\":{\"message\":\"Unsupported parameter: temperature\"}}\n\n";
+    for prefix in [
+        "",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n",
+    ] {
+        let (base, server) = serve(vec![event_stream(&format!("{prefix}{error}"))]).await;
+        let mut target = test_target(format!("{base}/v1"));
+        target.model = "stream-refusal".into();
+        let mut text = String::new();
+        let result = target
+            .stream_deltas(&client, "s", "u", None, Some(0.2), &mut |piece| {
+                text.push_str(piece)
+            })
+            .await;
+        assert_eq!(result.unwrap_err(), "Unsupported parameter: temperature");
+        assert_eq!(text, if prefix.is_empty() { "" } else { "part" });
+        assert_eq!(target.effective_temperature(Some(0.2)), Some(0.2));
+        assert_eq!(server.await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn streaming_retries_only_the_endpoint_that_rejected_temperature_once() {
+    use crate::test_http::{Response, serve};
+
+    let reply = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n";
+    let (base, server) = serve(vec![
+        Response::json("404 Not Found", json!({})),
+        Response::json(
+            "400 Bad Request",
+            json!({"error": {
+                "code":"unsupported_parameter", "param":"temperature",
+                "message":"Only default sampling is allowed"
+            }}),
+        ),
+        event_stream(reply),
+    ])
+    .await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let mut target = test_target(base);
+    target.model = "stream-temperature".into();
+    let mut text = String::new();
+    let result = target
+        .stream(&client, "s", "u", Some(0.2), &mut |piece| {
+            text.push_str(piece)
+        })
+        .await
+        .unwrap();
+    assert_eq!(text, "ok");
+    assert_eq!(result.text, text);
+    assert_eq!(target.effective_temperature(Some(0.2)), None);
+    let requests = server.await.unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[0].head.starts_with("POST /chat/completions "));
+    for (i, request) in requests.iter().enumerate() {
+        if i > 0 {
+            assert!(request.head.starts_with("POST /v1/chat/completions "));
+        }
+        let body = serde_json::from_slice::<serde_json::Value>(&request.body).unwrap();
+        assert_eq!(body.get("temperature").is_some(), i < 2);
+        assert_eq!(body["stream"], true);
+    }
+}
+
+#[tokio::test]
+async fn ollama_fallback_encodes_only_the_selected_protocol_for_each_request() {
+    use crate::test_http::{Response, serve};
+    let (base, server) = serve(vec![
+        Response::json("404 Not Found", json!({})),
+        event_stream("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"),
+    ])
+    .await;
+    let mut target = test_target(format!("{base}/v1"));
+    target.kind = ProviderKind::Ollama;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let image = AttachmentInput {
+        name: "test.png".into(),
+        mime_type: "image/png".into(),
+        data: "original".into(),
+    };
+    let result = target
+        .stream_with_attachment(&client, "", "translate", &image, Some(0.1), &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(result.text, "ok");
+    let requests = server.await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].head.starts_with("POST /api/chat "));
+    assert!(requests[1].head.starts_with("POST /v1/chat/completions "));
+    let bodies: Vec<serde_json::Value> = requests
+        .iter()
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    assert_eq!(bodies[0]["messages"][0]["images"], json!(["original"]));
+    assert!(bodies[0]["options"]["temperature"].is_number());
+    assert!(bodies[0].get("temperature").is_none());
+    assert_eq!(
+        bodies[1]["messages"][0]["content"][1]["image_url"]["url"],
+        "data:image/png;base64,original"
+    );
+    assert!(bodies[1]["temperature"].is_number());
+    assert!(bodies[1].get("options").is_none());
+}
+
+#[test]
+fn streaming_and_completion_share_protocol_payloads() {
+    for kind in [
+        ProviderKind::OpenaiCompat,
+        ProviderKind::AnthropicCompat,
+        ProviderKind::Gemini,
+        ProviderKind::Ollama,
+    ] {
+        let mut target = test_target("http://localhost:9".into());
+        target.kind = kind;
+        let prompt = Prompt {
+            system: "instructions",
+            user: "hello",
+            attachment: None,
+        };
+        let (normal, _) = target.endpoints(false);
+        let (streaming, _) = target.endpoints(true);
+        assert_eq!(normal.protocol, streaming.protocol);
+        let mut expected = normal.protocol.body(&target, &prompt, Some(0.2), false);
+        if kind == ProviderKind::Ollama {
+            assert_eq!(expected["stream"], false);
+        } else {
+            assert!(expected.get("stream").is_none());
+        }
+        if kind == ProviderKind::Gemini {
+            assert!(normal.url.ends_with(":generateContent"));
+            assert!(streaming.url.ends_with(":streamGenerateContent"));
+        } else {
+            assert_eq!(normal.url, streaming.url);
+            expected["stream"] = true.into();
+        }
+        assert_eq!(
+            streaming.protocol.body(&target, &prompt, Some(0.2), true),
+            expected
+        );
+    }
 }

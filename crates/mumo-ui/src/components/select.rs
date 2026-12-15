@@ -53,7 +53,7 @@ struct SelectScrollState {
     scroll: ScrollHandle,
 }
 
-/// Accessible dropdown select matching `backup/src/components/ui/select.tsx`.
+/// Accessible dropdown select.
 #[derive(IntoElement)]
 pub struct MumoSelect {
     id: ElementId,
@@ -83,7 +83,7 @@ pub fn mumo_select(
         id: id.into(),
         options,
         selected: selected.into(),
-        placeholder: ui_text!("components.mumo_select.select").into(),
+        placeholder: ui_text!("components.select.placeholder").into(),
         size: SelectSize::Default,
         disabled: false,
         min_w_px: None,
@@ -245,6 +245,8 @@ impl RenderOnce for MumoSelect {
         let item_hover = hover_bg(&palette);
         let min_menu_w = width.or(min_w).unwrap_or(144.0);
         let popup_id = crate::components::keyed_id("mumo-select-popover", &self.id);
+        let opt_base_id = crate::components::keyed_id("mumo-select-opt", &self.id);
+        let scroll_body_id = crate::components::keyed_id("mumo-select-scroll-body", &self.id);
 
         let anchor = self.anchor;
         MumoPopover::new(popup_id.clone())
@@ -264,7 +266,7 @@ impl RenderOnce for MumoSelect {
                     let popover_weak = popover_weak.clone();
 
                     list = list.child(
-                        Button::new(("mumo-select-opt", index))
+                        Button::new(crate::components::indexed_id(&opt_base_id, index))
                             .disabled(opt_disabled)
                             .relative()
                             .flex()
@@ -332,7 +334,7 @@ impl RenderOnce for MumoSelect {
                             .max_h(px(288.))
                             .child(
                                 div()
-                                    .id("mumo-select-scroll-body")
+                                    .id(scroll_body_id.clone())
                                     .max_h(px(288.))
                                     .overflow_y_scroll()
                                     .smooth_scroll(&scroll)

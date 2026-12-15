@@ -18,7 +18,7 @@ struct RevealState {
 
 type RevealContent = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
-/// Smooth `250ms EASE_SETTLE` vertical height + opacity collapse matching `backup/src/components/reveal.tsx`.
+/// Smooth `250ms EASE_SETTLE` vertical height + opacity collapse.
 #[derive(IntoElement)]
 pub struct Reveal {
     id: ElementId,

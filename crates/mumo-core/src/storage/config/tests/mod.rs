@@ -1,6 +1,148 @@
 use super::*;
 use serde_json::json;
 
+use crate::{
+    harness::types::{Approach, DetailLevel, LearnKind, LearnLevel},
+    storage::Mode,
+};
+
+#[test]
+fn typed_preferences_read_existing_settings_without_normalizing_saved_data() {
+    let existing = json!({
+        "__configurate_version__": 3,
+        "theme": "light",
+        "enterToSend": true,
+        "common": {"approach": "直訳", "detail": "詳しく", "glossary": false,
+            "autoMode": true, "futureCommon": [null]},
+        "translate": {"source": "英語", "target": "日本語", "style": "お任せ",
+            "notes": "なし", "preserveTokens": false, "glossary": true,
+            "futureTranslate": {"type": "other"}},
+        "talk": ["invalid"],
+        "learn": {"kind": "特訓", "level": "上級", "readingAid": "あり"},
+        "roleModels": {"translate": "fixture:t", "snapshot": "", "talk": 33, "new": "fixture:f"},
+        "model": "fixture:default",
+        "autoCopy": true,
+        "snapshotEnabled": true,
+        "snapshotCaptureHotkey": "Alt+T",
+        "glossary": [{"source": "Project", "target": "計画", "futureEntry": 4}]
+    });
+    let settings: SettingsFile = serde_json::from_value(existing.clone()).unwrap();
+    assert_eq!(
+        settings.common_settings(),
+        CommonSettings {
+            approach: Approach::Literal,
+            detail: DetailLevel::Detailed,
+            glossary: false,
+            auto_mode: true,
+        }
+    );
+    let translation = settings.mode_settings(Mode::Translate);
+    assert_eq!(
+        translation.languages(),
+        LanguagePair {
+            source: "英語",
+            target: "日本語"
+        }
+    );
+    assert!(!translation.shows_notes());
+    assert!(translation.preserves_tokens());
+    assert!(translation.glossary(false));
+    assert_eq!(
+        settings.mode_settings(Mode::Talk).languages().source,
+        "自動判定"
+    );
+    let learn = settings.mode_settings(Mode::Learn);
+    assert_eq!(learn.languages().target, "英語");
+    assert_eq!(learn.learn_kind(), LearnKind::Drill);
+    assert_eq!(learn.learn_level(), LearnLevel::Advanced);
+    assert!(learn.reading_aid());
+    let models = settings.model_settings();
+    assert_eq!(models.pin(ModelRole::Translate), Some("fixture:t"));
+    assert_eq!(models.pin(ModelRole::Snapshot), Some(""));
+    assert_eq!(models.pin(ModelRole::Talk), None);
+    assert_eq!(models.shared(), Some("fixture:default"));
+    assert!(settings.auto_copy());
+    assert!(settings.snapshot_settings().enabled);
+    assert!(!settings.snapshot_settings().inpaint_enabled);
+    assert_eq!(settings.snapshot_settings().capture_hotkey, "Alt+T");
+    assert_eq!(settings.snapshot_settings().peek_hotkey, "Ctrl+Alt+Space");
+    assert_eq!(settings.glossary_entries()[0].target, "計画");
+    assert_eq!(serde_json::to_value(settings).unwrap(), existing);
+}
+
+#[test]
+fn typed_preference_writes_preserve_unrelated_nested_fields_and_wire_types() {
+    let existing = json!({
+        "__configurate_version__": 1,
+        "theme": "system",
+        "enterToSend": false,
+        "common": {"approach": "自然", "detail": 17, "extra": null},
+        "translate": {"target": "日本語", "notes": "あり", "future": [true]},
+        "learn": {"kind": "添削", "level": "初級", "extra": null},
+        "talk": null,
+        "roleModels": {"translate": "p:a", "futureRole": "p:b"},
+        "futureRoot": ["keep"]
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(directory.path(), directory.path());
+    let path = paths.settings_file();
+    atomic::write_json(&path, &existing).unwrap();
+    let store = SettingsStore::open(&paths).unwrap();
+    store
+        .patch(|s| {
+            s.set_approach(Approach::Literal);
+            s.set_glossary_enabled(false);
+            s.set_auto_mode(false);
+            s.set_languages(
+                Mode::Translate,
+                LanguagePair {
+                    source: "日本語",
+                    target: "英語",
+                },
+            );
+            s.set_mode_option(Mode::Learn, ModeOption::LearnKind, "解説");
+            s.set_mode_option(Mode::Learn, ModeOption::LearnLevel, "not a saved choice");
+            s.set_role_pin(ModelRole::Translate, None);
+            s.set_role_pin(ModelRole::Snapshot, Some("p:c".into()));
+            s.set_shared_model("p:d");
+            s.set_auto_copy(true);
+        })
+        .unwrap();
+    let mut expected = existing;
+    expected["common"]["approach"] = json!("直訳");
+    expected["common"]["glossary"] = json!(false);
+    expected["common"]["autoMode"] = json!(false);
+    expected["translate"]["source"] = json!("日本語");
+    expected["translate"]["target"] = json!("英語");
+    expected["learn"]["kind"] = json!("解説");
+    expected["roleModels"]
+        .as_object_mut()
+        .unwrap()
+        .remove("translate");
+    expected["roleModels"]["snapshot"] = json!("p:c");
+    expected["model"] = json!("p:d");
+    expected["autoCopy"] = json!(true);
+    let saved: Value = atomic::read_json(&path).unwrap();
+    assert_eq!(saved, expected);
+}
+
+#[test]
+fn snapshot_language_edit_keeps_its_legacy_minimal_shape() {
+    let mut settings = SettingsFile::default();
+    let pair = LanguagePair {
+        source: "英語",
+        target: "日本語",
+    };
+    settings.set_snapshot_languages(pair);
+    assert_eq!(
+        settings.extra["translate"],
+        json!({"source": "英語", "target": "日本語"})
+    );
+    settings.extra.insert("translate".into(), Value::Null);
+    settings.set_snapshot_languages(pair);
+    assert_eq!(settings.extra["translate"], Value::Null);
+}
+
 #[test]
 fn unreadable_or_replaced_settings_block_edits_until_recovered() {
     let directory = tempfile::tempdir().unwrap();

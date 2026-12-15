@@ -71,14 +71,14 @@ impl AvatarVariant {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Ghost => ui_text!("components.label.label"),
-            Self::Cloud => ui_text!("components.label.label_2"),
-            Self::Blob => ui_text!("components.label.label_3"),
-            Self::Cat => ui_text!("components.label.label_4"),
-            Self::Fox => ui_text!("components.label.label_5"),
-            Self::Star => ui_text!("components.label.label_6"),
-            Self::Sprout => ui_text!("components.label.label_7"),
-            Self::Orb => ui_text!("components.label.label_8"),
+            Self::Ghost => ui_text!("components.avatar.ghost"),
+            Self::Cloud => ui_text!("components.avatar.cloud"),
+            Self::Blob => ui_text!("components.avatar.blob"),
+            Self::Cat => ui_text!("components.avatar.bubble"),
+            Self::Fox => ui_text!("components.avatar.note"),
+            Self::Star => ui_text!("components.avatar.star"),
+            Self::Sprout => ui_text!("components.avatar.flower"),
+            Self::Orb => ui_text!("components.avatar.orb"),
         }
     }
 }
@@ -386,7 +386,7 @@ struct AvatarAnimState {
     timer_armed: bool,
 }
 
-/// Animated Mumo assistant avatar matching `backup/src/components/assistant-avatar.tsx`.
+/// Animated Mumo assistant avatar.
 #[derive(IntoElement)]
 pub struct AssistantAvatar {
     id: ElementId,

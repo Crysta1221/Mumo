@@ -1,4 +1,3 @@
 {
-  "fetch_voices.speech": "Unknown speech engine.",
-  "load_system_voices.voice": "OS Voice"
+  "os_voice": "OS Voice"
 }

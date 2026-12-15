@@ -1,7 +1,7 @@
 {
-  "document_card.pdf_page": "PDF · {pages} pages",
-  "document_card.pdf_page_2": "PDF · {target} · {pages} pages",
-  "document_card.translation_source": "{count} passage(s) could not be translated and were kept as source text.",
+  "page_count": "PDF · {pages} pages",
+  "target_page_count": "PDF · {target} · {pages} pages",
+  "untranslated_passages": "{count} passage(s) could not be translated and were kept as source text.",
   "pdf_translation_failed": "Failed to translate PDF.",
   "repick_pdf": "Choose another PDF",
   "translated_document": "Translated Document"

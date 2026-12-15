@@ -18,7 +18,7 @@ pub fn surface_border(palette: &ThemePalette) -> Hsla {
     rgba_alpha(palette.border, 0.72)
 }
 
-/// Group container matching `backup/src/features/settings/settings-parts.tsx` (`GROUP_SURFACE`).
+/// Grouped surface container for settings cards.
 pub fn group_surface(palette: &ThemePalette) -> Div {
     div()
         .flex()
@@ -142,7 +142,7 @@ pub fn back_button(
     .into_any_element()
 }
 
-/// Standard settings subpage frame matching `SettingsSubpage` in `backup/src/features/settings/settings-parts.tsx`.
+/// Standard settings subpage frame with header, scrollable body, and optional footer.
 pub fn settings_subpage(
     id: impl Into<ElementId>,
     header_content: AnyElement,
@@ -218,7 +218,7 @@ pub(super) fn settings_subpage_frame(
         .into_any_element()
 }
 
-/// Provider logo matching `backup/src/features/ai/provider-settings/provider-parts.tsx`.
+/// Provider logo icon or brand mark.
 pub fn provider_logo(
     id: &str,
     kind: ProviderKind,
@@ -229,98 +229,34 @@ pub fn provider_logo(
     let muted: Hsla = rgb(palette.muted_foreground.rgb()).into();
     let fg: Hsla = rgb(palette.foreground.rgb()).into();
 
-    if id == "mumo-local" || kind == ProviderKind::ManagedLocal {
-        return div()
+    use crate::providers::presets::{ProviderLogo, logo};
+    match logo(id, kind) {
+        ProviderLogo::Color(name) => color_logo_image(name, px_img)
+            .map(|image| {
+                img(image)
+                    .w(px(size_px))
+                    .h(px(size_px))
+                    .flex_shrink_0()
+                    .into_any_element()
+            })
+            .unwrap_or_else(|| {
+                div()
+                    .text_color(muted)
+                    .child(icon(I::Plug, size_px))
+                    .into_any_element()
+            }),
+        ProviderLogo::Mono(path) => mono_logo_svg(path, size_px, fg).into_any_element(),
+        ProviderLogo::Local => div()
             .text_color(fg)
             .child(icon(I::HardDrives, size_px))
-            .into_any_element();
-    }
-    match id {
-        "anthropic" => {
-            if let Some(image) = color_logo_image("claude-color", px_img) {
-                return img(image)
-                    .w(px(size_px))
-                    .h(px(size_px))
-                    .flex_shrink_0()
-                    .into_any_element();
-            }
-        }
-        "gemini" => {
-            if let Some(image) = color_logo_image("gemini-color", px_img) {
-                return img(image)
-                    .w(px(size_px))
-                    .h(px(size_px))
-                    .flex_shrink_0()
-                    .into_any_element();
-            }
-        }
-        "openai" => {
-            return mono_logo_svg("logos/openai.svg", size_px, fg).into_any_element();
-        }
-        "groq" => {
-            return mono_logo_svg("logos/groq.svg", size_px, fg).into_any_element();
-        }
-        "xai" => {
-            return mono_logo_svg("logos/xai.svg", size_px, fg).into_any_element();
-        }
-        "ollama" => {
-            return mono_logo_svg("logos/ollama.svg", size_px, fg).into_any_element();
-        }
-        "lmstudio" => {
-            return div()
-                .text_color(fg)
-                .child(icon(I::TerminalWindow, size_px))
-                .into_any_element();
-        }
-        "gateway" => {
-            return div()
-                .text_color(muted)
-                .child(icon(I::Globe, size_px))
-                .into_any_element();
-        }
-        _ => {}
-    }
-
-    match kind {
-        ProviderKind::Openai => mono_logo_svg("logos/openai.svg", size_px, fg).into_any_element(),
-        ProviderKind::Anthropic => color_logo_image("claude-color", px_img)
-            .map(|image| {
-                img(image)
-                    .w(px(size_px))
-                    .h(px(size_px))
-                    .flex_shrink_0()
-                    .into_any_element()
-            })
-            .unwrap_or_else(|| {
-                div()
-                    .text_color(muted)
-                    .child(icon(I::Plug, size_px))
-                    .into_any_element()
-            }),
-        ProviderKind::Gemini => color_logo_image("gemini-color", px_img)
-            .map(|image| {
-                img(image)
-                    .w(px(size_px))
-                    .h(px(size_px))
-                    .flex_shrink_0()
-                    .into_any_element()
-            })
-            .unwrap_or_else(|| {
-                div()
-                    .text_color(muted)
-                    .child(icon(I::Plug, size_px))
-                    .into_any_element()
-            }),
-        ProviderKind::Groq => mono_logo_svg("logos/groq.svg", size_px, fg).into_any_element(),
-        ProviderKind::Xai => mono_logo_svg("logos/xai.svg", size_px, fg).into_any_element(),
-        ProviderKind::Ollama => mono_logo_svg("logos/ollama.svg", size_px, fg).into_any_element(),
-        ProviderKind::OpenaiCompat | ProviderKind::AnthropicCompat => div()
+            .into_any_element(),
+        ProviderLogo::Server => div()
+            .text_color(fg)
+            .child(icon(I::TerminalWindow, size_px))
+            .into_any_element(),
+        ProviderLogo::Gateway => div()
             .text_color(muted)
             .child(icon(I::Globe, size_px))
-            .into_any_element(),
-        ProviderKind::ManagedLocal => div()
-            .text_color(fg)
-            .child(icon(I::HardDrives, size_px))
             .into_any_element(),
     }
 }

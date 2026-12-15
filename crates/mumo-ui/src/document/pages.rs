@@ -486,9 +486,10 @@ impl DocumentView {
                 };
                 let border = rgb(self.palette.primary.rgb());
                 let hover = rgba_alpha(self.palette.primary, 0.10);
+                let block_id = ((page + index) * (page + index + 1)) / 2 + index;
                 body = body.child(
                     div()
-                        .id(("pdf-block", index))
+                        .id(("pdf-block", block_id))
                         .test_support()
                         .absolute()
                         .left(px(r.x * scale))

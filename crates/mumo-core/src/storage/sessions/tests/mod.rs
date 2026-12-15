@@ -1,8 +1,76 @@
 use super::*;
+use crate::{
+    harness::types::VerifyBackOutput,
+    quiz::{QuizAttempt, QuizResponse, QuizVerdict},
+    storage::reply::QuizEdit,
+};
 
 const FIRST: &str = "2678f02e-a6de-4eca-b43e-660ea5f8ad07";
 const SECOND: &str = "2678f02e-a6de-4eca-b43e-660ea5f8ad08";
 const MESSAGE: &str = "9678f02e-a6de-4eca-b43e-660ea5f8ad07";
+
+#[test]
+fn a_saved_turn_returns_one_reconciled_index_and_invalidates_stale_snapshots() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(directory.path(), directory.path());
+    let store = SessionStore::new(&paths);
+    let other = SessionStore::new(&paths);
+    let new_session: SessionFile = serde_json::from_value(json!({
+        "id": FIRST, "title": "Before", "createdAt": 1, "messages": []
+    }))
+    .unwrap();
+    let messages: [ChatMessage; 2] = serde_json::from_value(json!([
+        {"role": "user", "id": "q", "mode": "talk", "text": "Question"},
+        {"role": "assistant", "id": "a", "mode": "talk", "reply": {"type": "answer", "markdown": "Answer"}}
+    ])).unwrap();
+    let created = store
+        .append_turn(FIRST, Some(new_session), messages.clone(), 2)
+        .unwrap();
+    assert!(other.is_current_index(&created));
+    assert_eq!(created.entries[0].updated_at, 2);
+    assert!(other.rename(FIRST, "After").unwrap());
+    assert!(!store.is_current_index(&created));
+
+    // Recover an unindexed conversation and keep metadata unknown to this version.
+    atomic::write_json(
+        &store.path(SECOND).unwrap(),
+        &json!({
+            "id": SECOND, "title": "Other", "createdAt": 3,
+            "messages": [{"role": "user", "id": "q", "mode": "learn", "text": "Example"}]
+        }),
+    )
+    .unwrap();
+    let mut on_disk: Value = atomic::read_json(&store.index_path()).unwrap();
+    on_disk["future"] = json!(true);
+    on_disk["sessions"][0]["extraField"] = json!(42);
+    atomic::write_json(&store.index_path(), &on_disk).unwrap();
+
+    let reads = || store.state.index_reads.load(Ordering::Relaxed);
+    let scans = || store.state.directory_scans.load(Ordering::Relaxed);
+    let before = (reads(), scans());
+    let saved = store.append_turn(FIRST, None, messages.clone(), 5).unwrap();
+    assert_eq!((reads(), scans()), (before.0 + 1, before.1 + 1));
+    assert!(other.is_current_index(&saved));
+    assert_eq!(saved.entries.len(), 2);
+    assert_eq!(saved.entries[0].title, "After");
+    assert_eq!(saved.entries[0].extra["extraField"], 42);
+    assert_eq!(saved.entries[1].id, SECOND);
+    assert_eq!(saved.extra["future"], true);
+    let written: Value = atomic::read_json(&store.index_path()).unwrap();
+    assert_eq!(written, serde_json::to_value(&saved).unwrap());
+    assert!(written.get("revision").is_none());
+
+    let replacement = other
+        .replace_assistant(FIRST, messages[1].clone(), 6)
+        .unwrap();
+    assert_eq!((reads(), scans()), (before.0 + 2, before.1 + 2));
+    assert!(!store.is_current_index(&saved));
+    assert!(store.is_current_index(&replacement));
+    assert_eq!(replacement.entries[0].updated_at, 6);
+    store.delete(SECOND).unwrap();
+    assert!(!other.is_current_index(&replacement));
+    assert_eq!(store.load_index().unwrap().entries.len(), 1);
+}
 
 #[test]
 fn appending_a_turn_and_editing_a_reply_preserve_both_changes() {
@@ -28,7 +96,10 @@ fn appending_a_turn_and_editing_a_reply_preserve_both_changes() {
             assert_eq!(
                 store
                     .edit_reply(FIRST, "quiz", 2, |reply| {
-                        reply["attempt"] = json!({"response": 0});
+                        reply.apply_quiz_edit(&QuizEdit::Attempt(QuizAttempt {
+                            response: QuizResponse::Choice(0),
+                            verdict: QuizVerdict::Correct,
+                        }));
                     })
                     .unwrap(),
                 Some(())
@@ -43,7 +114,9 @@ fn appending_a_turn_and_editing_a_reply_preserve_both_changes() {
         }
         append(); // An append retried after a partial save must not duplicate the turn.
         store
-            .edit_reply(FIRST, "quiz", 4, |reply| reply["hintShown"] = json!(true))
+            .edit_reply(FIRST, "quiz", 4, |reply| {
+                reply.apply_quiz_edit(&QuizEdit::ShowHint);
+            })
             .unwrap();
 
         let loaded = store.load(FIRST).unwrap();
@@ -56,9 +129,9 @@ fn appending_a_turn_and_editing_a_reply_preserve_both_changes() {
         else {
             panic!()
         };
-        assert_eq!(reply["attempt"]["response"], 0);
-        assert_eq!(reply["hintShown"], true);
-        assert_eq!(reply["futureField"], 123);
+        assert_eq!(reply.as_value()["attempt"]["response"], 0);
+        assert_eq!(reply.as_value()["hintShown"], true);
+        assert_eq!(reply.as_value()["futureField"], 123);
         let index = store.load_index().unwrap();
         assert_eq!(index.entries[0].mode, Mode::Talk);
         assert_eq!(index.entries[0].updated_at, 4);
@@ -133,7 +206,10 @@ fn edits_the_original_session_and_does_not_recreate_deleted_history() {
     assert_eq!(
         store
             .edit_reply(FIRST, MESSAGE, 2, |reply| {
-                reply["back"] = json!("Back translation");
+                reply.apply_back_translation(&Ok(VerifyBackOutput {
+                    back: "Back translation".into(),
+                    check: None,
+                }));
             })
             .unwrap(),
         Some(())
@@ -152,7 +228,7 @@ fn edits_the_original_session_and_does_not_recreate_deleted_history() {
             panic!()
         };
         assert_eq!(model_ref.as_deref(), Some(expected_ref));
-        assert_eq!(reply["back"], expected_back);
+        assert_eq!(reply.as_value()["back"], expected_back);
     }
     store.delete(FIRST).unwrap();
     assert_eq!(
@@ -270,8 +346,8 @@ fn repairs_index_and_migrates_legacy_replies_and_attachments() {
     else {
         panic!()
     };
-    assert_eq!(reply["sourceText"], "I are.");
-    assert_eq!(reply["cards"][0]["cleanText"], "I am.");
+    assert_eq!(reply.as_value()["sourceText"], "I are.");
+    assert_eq!(reply.as_value()["cards"][0]["cleanText"], "I am.");
     store.rename(FIRST, "renamed").unwrap();
     assert_eq!(store.load(FIRST).unwrap().title, "renamed");
     store.delete(FIRST).unwrap();

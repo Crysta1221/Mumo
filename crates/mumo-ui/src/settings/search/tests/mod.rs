@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn settings_search_uses_catalog_metadata_and_dynamic_language_choices() {
+    for engine in tts_engines() {
+        assert!(
+            search(engine.kind.id()).iter().any(|hit| matches!(
+                hit,
+                SearchResult::Entry(entry) if entry.target == SearchTarget::SpeechEngines
+            )),
+            "missing search result for {}",
+            engine.kind.id()
+        );
+    }
+    assert!(search("Aniwaffle").iter().any(|hit| matches!(
+        hit,
+        SearchResult::Entry(entry) if entry.target == SearchTarget::SpeechEngines
+    )));
+    assert!(search("English").iter().any(|hit| matches!(
+        hit,
+        SearchResult::Item(item) if item.id == "uiLocale"
+    )));
+}
+
+#[test]
 fn settings_search_finds_providers_local_models_and_other_sections() {
     let gemini = search("Gemini");
     assert!(

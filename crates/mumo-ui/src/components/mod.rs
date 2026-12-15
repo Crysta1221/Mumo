@@ -32,7 +32,7 @@ pub(crate) fn indexed_id(id: &gpui_kit::ElementId, index: usize) -> gpui_kit::El
 }
 
 pub use assistant_avatar::{AssistantAvatar, AvatarMood, AvatarVariant, assistant_avatar};
-pub use button::{ButtonSize, ButtonVariant, mumo_button, mumo_icon_button, mumo_toggle_button};
+pub use button::{ButtonSize, ButtonVariant, mumo_button, mumo_icon_button};
 pub use dialog::{DialogSize, MumoDialog, mumo_dialog};
 pub use gradient_text::{GradientText, gradient_text};
 pub use highlight::{
@@ -46,7 +46,7 @@ pub use popover::MumoPopover;
 pub use progress::{MumoProgress, mumo_progress};
 pub use result_card::{ResultCard, result_card};
 pub use reveal::{Reveal, reveal};
-pub use rotating_text::{EmptyHeadline, HEADLINES, Headline, empty_headline};
+pub use rotating_text::{EmptyHeadline, Headline, empty_headline};
 pub(crate) use scroll_area::{SmoothScrollExt, WheelScroll, scroll_to_smooth_item};
 pub use segmented::{SegmentedControl, SegmentedSize, mumo_segmented};
 pub use select::{MumoSelect, SelectOption, SelectSize, mumo_select};

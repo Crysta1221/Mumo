@@ -1,10 +1,10 @@
 {
   "adjust": "調整",
   "ask": "質問",
-  "back_check.label": "問題なく伝わります",
-  "back_check.label_2": "伝わりますが、直せる点があります",
-  "back_check.label_3": "誤りがあります",
-  "back_section.back_translation_error": "戻し訳を取得できませんでした",
-  "translation_card.back_translation": "戻し訳",
-  "translation_card.style": "文体:"
+  "back_check.meaning_preserved": "問題なく伝わります",
+  "back_check.room_for_improvement": "伝わりますが、直せる点があります",
+  "back_check.inaccuracies": "誤りがあります",
+  "back_status.back_translation_error": "戻し訳を取得できませんでした",
+  "result.back_translation": "戻し訳",
+  "result.style": "文体:"
 }
