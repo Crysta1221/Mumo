@@ -106,7 +106,10 @@ impl Quiz {
         let mut lines = vec![format!("[出題] {}", self.prompt)];
         if let QuizQuestion::Choice { choices, .. } = &self.question {
             lines.extend(choices.iter().enumerate().map(|(index, choice)| {
-                let key = "ABCDEF".get(index..=index).unwrap_or("undefined");
+                let key = "ABCDEF"
+                    .get(index..=index)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| (index + 1).to_string());
                 format!("{key}. {choice}")
             }));
         }
