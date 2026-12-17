@@ -214,7 +214,7 @@ impl OnboardingView {
         let name = PRESETS
             .iter()
             .find(|preset| preset.id == theme)
-            .map_or(PRESETS[0].name, |preset| preset.name);
+            .map(crate::preferences::theme_label).unwrap_or_else(|| crate::preferences::theme_label(&PRESETS[0]));
         let models = self.role_models();
         let selected = |role| {
             let pin = super::role_pin(&self.draft, role)?;

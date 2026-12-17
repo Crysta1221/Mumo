@@ -36,6 +36,5 @@
   "required_save": "設定を保存できませんでした",
   "optional_inpaint": "高精度な背景補完を準備できませんでした",
   "optional_inpaint_hint": "翻訳とスナップショットは使えます。背景補完はあとから設定できます。",
-  "optional_snapshot": "スナップショットを準備できませんでした",
-  "required_translate_hint": "ネットワーク接続を確認して、もう一度お試しください。"
+  "optional_snapshot": "スナップショットを準備できませんでした"
 }

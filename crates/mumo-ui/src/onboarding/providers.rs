@@ -97,7 +97,7 @@ impl OnboardingProviderEditor {
             &self.name_input
         } else if self.is_local_server() {
             &self.url_input
-        } else if self.options.shows_key(false) {
+        } else if self.options.shows_key() {
             self.key_input.field()
         } else {
             return;
@@ -347,7 +347,7 @@ impl OnboardingView {
         let advanced_open = !matches!(auth_mode, AuthMode::Default | AuthMode::OAuth)
             || !values.custom_headers.is_empty()
             || !values.query_params.is_empty();
-        let options = ProviderOptions::new(auth_mode, values, window, cx);
+        let options = ProviderOptions::new(auth_mode, values, key_input.clone(), window, cx);
         if preset.is_gateway {
             name_input.focus_handle(cx).focus(window, cx);
         } else if preset.is_local_server {

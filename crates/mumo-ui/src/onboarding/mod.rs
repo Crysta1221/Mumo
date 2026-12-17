@@ -238,8 +238,8 @@ pub struct OnboardingView {
     refreshing_empty_models: bool,
     assign_roles_after_catalog: bool,
     local_setup: Option<LocalModelsState>,
-    local_dialog_focus: FocusHandle,
-    local_dialog_open: bool,
+    dialog_focus: FocusHandle,
+    dialog_open: bool,
     pub(super) chatgpt_welcome: bool,
     cleared_roles: std::collections::HashSet<crate::turn_config::roles::Role>,
     model_pickers: [Entity<ListPopoverList>; 4],
@@ -297,8 +297,8 @@ impl OnboardingView {
             refreshing_empty_models: false,
             assign_roles_after_catalog: false,
             local_setup: None,
-            local_dialog_focus: cx.focus_handle(),
-            local_dialog_open: false,
+            dialog_focus: cx.focus_handle(),
+            dialog_open: false,
             chatgpt_welcome: false,
             cleared_roles: Default::default(),
             model_pickers,
@@ -374,6 +374,12 @@ impl OnboardingView {
     }
 
     pub(super) fn go_to_step(&mut self, next: Step, window: &mut Window, cx: &mut Context<Self>) {
+        // A refreshed catalog can invalidate the translation pin during review edits.
+        let next = if next == Step::Ready && !self.translation_selected() {
+            Step::Models
+        } else {
+            next
+        };
         if next == self.step || self.is_any_busy() {
             return;
         }
@@ -384,9 +390,6 @@ impl OnboardingView {
             self.return_to_review = true;
         }
         if next == Step::Ready {
-            if !self.translation_selected() {
-                return;
-            }
             self.return_to_review = false;
         }
         let now = Instant::now();
@@ -426,7 +429,7 @@ impl OnboardingView {
     }
 
     fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_any_busy() || self.local_dialog_open {
+        if self.is_any_busy() || self.dialog_open {
             return;
         }
         match self.step {
@@ -453,7 +456,9 @@ impl OnboardingView {
             }
             Step::Models if !self.translation_selected() => {}
             Step::Ready => self.final_primary(window, cx),
-            Step::Appearance | Step::Models if self.return_to_review => {
+            Step::Appearance | Step::Models
+                if self.return_to_review && self.translation_selected() =>
+            {
                 self.go_to_step(Step::Ready, window, cx);
             }
             step => self.go_to_step(Step::from_index(step.index() + 1), window, cx),
@@ -838,23 +843,24 @@ impl Render for OnboardingView {
             .as_ref()
             .filter(|_| matches!(self.step, Step::Providers | Step::Models))
             .and_then(|state| state.download_dialog(&self.paths, &p, self.scheme, cx));
-        if self.local_dialog_open != local_dialog.is_some() {
-            self.local_dialog_open = local_dialog.is_some();
-            let target = if self.local_dialog_open {
-                self.local_dialog_focus.clone()
+        let dialog = self.chatgpt_welcome_dialog(cx).or(local_dialog);
+        if self.dialog_open != dialog.is_some() {
+            self.dialog_open = dialog.is_some();
+            let target = if self.dialog_open {
+                self.dialog_focus.clone()
             } else {
                 self.focus.clone()
             };
             window.defer(cx, move |window, cx| target.focus(window, cx));
         }
-        let local_dialog = local_dialog.map(|dialog| {
+        let dialog = dialog.map(|dialog| {
             div()
-                .id("onboarding-local-dialog")
+                .id("onboarding-dialog")
                 .absolute()
                 .inset_0()
-                .track_focus(&self.local_dialog_focus)
+                .track_focus(&self.dialog_focus)
                 .child(dialog)
-                .focus_trap("onboarding-local-focus", &self.local_dialog_focus)
+                .focus_trap("onboarding-dialog-focus", &self.dialog_focus)
         });
         let toast = mumo_toast(
             ("onboarding-toast", self.toast.screen),
@@ -867,7 +873,7 @@ impl Render for OnboardingView {
         }));
         // Bind the toast to the content area so even its exit animation clears the actions.
         // The empty catalog has no body; its retry error needs the uncollapsed overlay.
-        let (body_toast, overlay_toast) = if local_dialog.is_some() || models_empty {
+        let (body_toast, overlay_toast) = if dialog.is_some() || models_empty {
             (None, Some(toast))
         } else {
             (
@@ -904,7 +910,7 @@ impl Render for OnboardingView {
                     return;
                 }
                 if key == "escape" {
-                    if this.local_dialog_open {
+                    if this.dialog_open {
                         this.close_local_variant(cx);
                         cx.stop_propagation();
                     } else if this.step == Step::Providers
@@ -913,8 +919,7 @@ impl Render for OnboardingView {
                         this.back(window, cx);
                         cx.stop_propagation();
                     }
-                } else if key == "enter" && this.focus.is_focused(window) && !this.local_dialog_open
-                {
+                } else if key == "enter" && this.focus.is_focused(window) && !this.dialog_open {
                     if this.step != Step::Welcome
                         || cx.reduce_motion()
                         || this
@@ -967,9 +972,8 @@ impl Render for OnboardingView {
             .when_some(footer, |stage, footer| {
                 stage.child(div().flex_shrink_0().px(gutter).child(footer))
             })
-            .children(local_dialog)
+            .children(dialog)
             .children(overlay_toast)
-            .children(self.chatgpt_welcome_dialog(cx))
     }
 }
 

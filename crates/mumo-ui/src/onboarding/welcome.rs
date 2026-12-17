@@ -120,6 +120,42 @@ impl OnboardingView {
                     .relative()
                     .top(px(mix(14.0, 0.0, cta_t)))
                     .opacity(cta_t)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div().flex().gap(px(4.)).children(
+                            crate::i18n::locales()
+                                .iter()
+                                .enumerate()
+                                .map(|(index, locale)| {
+                                    let active = locale.id == crate::i18n::current_locale_id();
+                                    mumo_button(
+                                        ("onboarding-locale", index),
+                                        if active {
+                                            ButtonVariant::Secondary
+                                        } else {
+                                            ButtonVariant::Ghost
+                                        },
+                                        ButtonSize::Sm,
+                                        &p,
+                                    )
+                                    .disabled(cta_t == 0.)
+                                    .child(locale.name)
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.draft.extra.insert(
+                                                "uiLocale".into(),
+                                                serde_json::json!(locale.id),
+                                            );
+                                            crate::i18n::set_locale(locale.id);
+                                            cx.notify();
+                                        },
+                                    ))
+                                }),
+                        ),
+                    )
                     .child(
                         mumo_button(
                             "onboarding-welcome-continue",

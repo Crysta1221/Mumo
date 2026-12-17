@@ -5,6 +5,7 @@ pub(super) fn apply_draft(current: &mut SettingsFile, draft: &SettingsFile) {
     current.theme.clone_from(&draft.theme);
     for key in [
         "themeId",
+        "uiLocale",
         "roleModels",
         "snapshotEnabled",
         "snapshotInpaintEnabled",
@@ -44,7 +45,9 @@ mod tests {
             .extra
             .insert("roleModels".into(), json!({"translate": "remote:test"}));
         draft.extra.insert("snapshotEnabled".into(), json!(true));
+        draft.extra.insert("uiLocale".into(), json!("en"));
         apply_draft(&mut settings, &draft);
+        assert_eq!(settings.extra["uiLocale"], json!("en"));
         assert!(settings.enter_to_send);
         assert_eq!(settings.theme, "dark");
         assert_eq!(settings.extra["roleModels"], draft.extra["roleModels"]);

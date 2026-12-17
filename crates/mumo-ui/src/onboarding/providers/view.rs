@@ -273,7 +273,7 @@ impl OnboardingView {
                 Self::render_extra_fields(ed, busy, false, false, p, scheme, cx);
             let key_field = ed
                 .options
-                .shows_key(false)
+                .shows_key()
                 .then(|| Self::render_key_input_field(ed, busy, &p, cx));
             return form
                 .child(identity_col)
@@ -335,7 +335,7 @@ impl OnboardingView {
                         input_shell(&p, Input::new(&ed.url_input)).when(busy, |d| d.opacity(0.55)),
                     ),
             );
-        } else if ed.options.shows_key(false) {
+        } else if ed.options.shows_key() {
             form = form.child(Self::render_key_input_field(ed, busy, &p, cx));
         }
 

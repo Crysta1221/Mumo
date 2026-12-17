@@ -94,38 +94,48 @@ pub fn locales() -> &'static [LocaleMeta] {
 /// Returns the active locale ID (for example `"ja"` or `"en"`).
 pub fn current_locale_id() -> &'static str {
     let index = ACTIVE_LOCALE.load(Ordering::Relaxed);
-    LOCALES
-        .get(index)
-        .unwrap_or(&LOCALES[0])
-        .id
+    LOCALES.get(index).unwrap_or(&LOCALES[0]).id
 }
 
-/// Switches the active UI locale by language tag. Falls back to the base locale when unknown.
-pub fn set_locale(id: &str) -> bool {
-    if let Some(index) = LOCALES
-        .iter()
-        .position(|meta| meta.id.eq_ignore_ascii_case(id.trim()))
-    {
-        ACTIVE_LOCALE.store(index, Ordering::Relaxed);
-        true
-    } else {
-        ACTIVE_LOCALE.store(0, Ordering::Relaxed);
-        false
+fn locale_index(tag: &str) -> Option<usize> {
+    let normalized = tag.trim().split(['.', '@']).next()?.replace('_', "-");
+    let mut candidate = normalized.as_str();
+    loop {
+        if let Some(index) = LOCALES
+            .iter()
+            .position(|meta| meta.id.eq_ignore_ascii_case(candidate))
+        {
+            return Some(index);
+        }
+        candidate = candidate.rsplit_once('-')?.0;
     }
 }
 
-/// Reads `settings.extra["uiLocale"]` (defaulting to `"ja"`) and activates it.
+/// Switches the active UI locale, falling back to the base catalog.
+pub fn set_locale(id: &str) -> bool {
+    let index = locale_index(id);
+    ACTIVE_LOCALE.store(index.unwrap_or(0), Ordering::Relaxed);
+    index.is_some()
+}
+
+/// Prefer an explicit setting, then environment overrides and the OS language list.
 pub fn locale_from_settings(settings: &SettingsFile) -> &'static str {
-    let raw = settings
+    let index = settings
         .extra
         .get("uiLocale")
         .and_then(|v| v.as_str())
-        .unwrap_or("ja");
-    LOCALES
-        .iter()
-        .find(|meta| meta.id.eq_ignore_ascii_case(raw.trim()))
-        .map(|meta| meta.id)
-        .unwrap_or(LOCALES[0].id)
+        .and_then(locale_index)
+        .or_else(|| {
+            std::env::var("MUMO_UI_LOCALE")
+                .ok()
+                .as_deref()
+                .and_then(locale_index)
+        })
+        .or_else(|| option_env!("MUMO_UI_LOCALE").and_then(locale_index))
+        .or_else(|| sys_locale::get_locales().find_map(|tag| locale_index(&tag)))
+        .or_else(|| locale_index("en"))
+        .unwrap_or(DEFAULT_LOCALE_INDEX);
+    LOCALES[index].id
 }
 
 /// Applies the UI locale stored in `settings`.
@@ -138,9 +148,7 @@ pub fn apply_settings(settings: &SettingsFile) {
 #[inline]
 pub fn lookup(index: usize) -> &'static str {
     let locale = ACTIVE_LOCALE.load(Ordering::Relaxed);
-    TABLES
-        .get(locale)
-        .unwrap_or(&TABLES[0])[index]
+    TABLES.get(locale).unwrap_or(&TABLES[0])[index]
 }
 
 /// Returns the display label of a language in the active UI locale.

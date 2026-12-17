@@ -36,6 +36,5 @@
   "required_save": "Couldn’t save your settings",
   "optional_inpaint": "Couldn’t set up high-quality background fill",
   "optional_inpaint_hint": "Translation and Snapshot are ready. You can set up background fill later.",
-  "optional_snapshot": "Couldn’t set up Snapshot",
-  "required_translate_hint": "Check your network connection, then try again."
+  "optional_snapshot": "Couldn’t set up Snapshot"
 }

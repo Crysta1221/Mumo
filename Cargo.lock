@@ -4595,6 +4595,7 @@ dependencies = [
  "rfd",
  "rust-embed",
  "serde_json",
+ "sys-locale",
  "tokio",
  "tokio-util",
  "ttf-parser",

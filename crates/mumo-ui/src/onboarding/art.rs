@@ -169,6 +169,10 @@ fn appearance(index: usize, scale: f32) -> Div {
             "dark-muted" => dark.secondary,
             "light-card" => light.card,
             "light-muted" => light.secondary,
+            "light-fg" => light.foreground,
+            "light-outline" => light.muted_foreground,
+            "light-ghost" => light.primary,
+            "light-ink" => light.primary_foreground,
             "preset" => accent,
             _ => return None,
         })

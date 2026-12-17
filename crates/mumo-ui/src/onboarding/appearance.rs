@@ -72,7 +72,7 @@ impl OnboardingView {
                     ButtonSize::Icon,
                     &p,
                 )
-                .accessibility_label(preset.name)
+                .accessibility_label(crate::preferences::theme_label(&preset))
                 .aria_toggled(selected.into())
                 .child(
                     div()
@@ -98,7 +98,7 @@ impl OnboardingView {
                 with_tooltip(
                     button,
                     SharedString::from(format!("ob-preset-tip-{}", preset.id)),
-                    preset.name,
+                    crate::preferences::theme_label(&preset),
                     &p,
                 )
             }));

@@ -16,6 +16,13 @@ fn positional_and_named_formatting() {
 }
 
 #[test]
+fn locale_tags_match_parent_catalogs() {
+    assert_eq!(locale_index(" EN-Latn-US "), locale_index("en"));
+    assert_eq!(locale_index("ja_JP.UTF-8@calendar"), locale_index("ja"));
+    assert_eq!(locale_index("unknown-US"), None);
+}
+
+#[test]
 fn locale_switching_and_fallback() {
     assert!(locales().iter().any(|m| m.id == "ja" && m.name == "日本語"));
     assert!(
