@@ -161,64 +161,6 @@ fn build_ui_text(out: &Path) {
     }
     generated.push_str("];\n\n");
 
-    generated.push_str(
-        r#"pub const fn resolve_key(key: &str) -> usize {
-    let key_bytes = key.as_bytes();
-    let mut lo = 0usize;
-    let mut hi = KEYS.len();
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let mid_bytes = KEYS[mid].as_bytes();
-        let min_len = if key_bytes.len() < mid_bytes.len() {
-            key_bytes.len()
-        } else {
-            mid_bytes.len()
-        };
-        let mut i = 0usize;
-        let mut cmp = 0i8;
-        while i < min_len {
-            if key_bytes[i] < mid_bytes[i] {
-                cmp = -1;
-                break;
-            } else if key_bytes[i] > mid_bytes[i] {
-                cmp = 1;
-                break;
-            }
-            i += 1;
-        }
-        if cmp == 0 {
-            if key_bytes.len() < mid_bytes.len() {
-                cmp = -1;
-            } else if key_bytes.len() > mid_bytes.len() {
-                cmp = 1;
-            }
-        }
-        if cmp == 0 {
-            return mid;
-        } else if cmp < 0 {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    panic!("unknown UI translation key")
-}
-
-"#,
-    );
-
-    generated.push_str("#[macro_export]\nmacro_rules! ui_key {\n");
-    for (index, key) in keys.iter().enumerate() {
-        writeln!(generated, "    ({key:?}) => {{ {index}usize }};").unwrap();
-    }
-    generated.push_str("}\n\n");
-
-    generated.push_str("#[macro_export]\nmacro_rules! ui_text {\n");
-    for (index, key) in keys.iter().enumerate() {
-        writeln!(generated, "    ({key:?}) => {{ $crate::i18n::lookup({index}usize) }};").unwrap();
-    }
-    generated.push_str("}\n");
-
     fs::write(out.join("ui_text.rs"), generated).unwrap();
 }
 
