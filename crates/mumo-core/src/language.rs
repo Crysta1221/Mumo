@@ -107,7 +107,7 @@ pub fn language_of_tag(tag: &str) -> Option<&'static Language> {
     let mut parts = tag.split('-');
     let code = match parts.next()? {
         "zh" => {
-            if parts.any(|part| matches!(part, "hant" | "tw" | "hk" | "mo")) {
+            if matches!(parts.next(), Some("hant" | "tw" | "hk" | "mo")) {
                 "zh-Hant"
             } else {
                 "zh-Hans"
@@ -125,4 +125,15 @@ pub fn is_rtl(value: &str) -> bool {
     find_language(value)
         .or_else(|| language_of_tag(value))
         .is_some_and(|language| language.is_rtl())
+}
+
+#[test]
+fn chinese_script_precedes_region() {
+    for (tag, expected) in [
+        ("zh-Hans-HK", "zh-Hans"),
+        ("zh-Hant-CN", "zh-Hant"),
+        ("zh-HK", "zh-Hant"),
+    ] {
+        assert_eq!(language_of_tag(tag).unwrap().code, expected);
+    }
 }
