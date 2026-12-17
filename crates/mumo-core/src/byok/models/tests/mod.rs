@@ -284,3 +284,64 @@ fn oauth_model_discovery_preserves_order_and_marks_list_models_as_text_chat() {
     let sorted_ids: Vec<&str> = sorted.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(sorted_ids, vec!["a-model", "z-model"]);
 }
+
+#[test]
+fn gemini_generation_support_survives_save_and_reconciliation() {
+    let kind = ProviderKind::Gemini;
+    let base = "https://generativelanguage.googleapis.com/v1beta";
+    let raw = [
+        ("antigravity-preview-05-2026", Some("createInteraction")),
+        ("new-embedding", Some("embedContent")),
+        ("no-methods-available", None),
+        ("unlisted-chat", Some("generateContent")),
+    ]
+    .map(|(id, method)| providers::RawModelItem {
+        id: id.into(),
+        name: None,
+        context_window: None,
+        metadata: method.map_or(
+            Value::Null,
+            |method| json!({"supportedGenerationMethods": [method]}),
+        ),
+    });
+    let models = build_discovered_models(Vec::from(raw), kind, AuthMode::Default, base);
+    let json = serde_json::to_string(
+        &models
+            .into_iter()
+            .map(ProviderModel::from)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let stored = serde_json::from_str::<Vec<ProviderModel>>(&json).unwrap();
+    let reconciled = reconcile_saved_model_modalities(kind, base, &stored);
+    let agent = reconciled[0].as_deref().unwrap();
+    assert!(!agent.generation_supported());
+    assert_eq!(agent.lifecycle(), Some("retired"));
+    let embedding = reconciled[1].as_deref().unwrap();
+    assert!(!embedding.generation_supported());
+    assert!(!embedding.unverified());
+    for i in [2, 3] {
+        let chat = reconciled[i].as_deref().unwrap();
+        assert!(chat.generation_supported());
+        assert!(chat.unverified());
+    }
+}
+
+#[test]
+fn lifecycle_without_modality_metadata_survives_save() {
+    let kind = ProviderKind::Gemini;
+    let base = "https://generativelanguage.googleapis.com/v1beta";
+    let raw = vec![providers::RawModelItem {
+        id: "new-deprecated-model".into(),
+        name: None,
+        context_window: None,
+        metadata: json!({"status":"deprecated","supportedGenerationMethods":["generateContent"]}),
+    }];
+    let models = build_discovered_models(raw, kind, AuthMode::Default, base);
+    let saved: Vec<_> = models.into_iter().map(ProviderModel::from).collect();
+    let reconciled = reconcile_saved_model_modalities(kind, base, &saved);
+    assert_eq!(
+        reconciled[0].as_deref().unwrap().lifecycle(),
+        Some("deprecated")
+    );
+}

@@ -254,6 +254,8 @@ fn provider_models(provider: &ProviderFile) -> Vec<Model> {
                 !disabled_ids.contains(id)
             };
             if !enabled
+                || !modalities.generation_supported()
+                || modalities.lifecycle() == Some("retired")
                 || (modalities.speech_synthesis() && !known_chat)
                 || !(known_chat || unverified || manual)
             {

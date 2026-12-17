@@ -61,3 +61,25 @@ fn parses_gemini_models_and_strips_prefix() {
         "embedContent"
     );
 }
+
+#[test]
+fn skips_question_answer_only_by_capability_not_model_id() {
+    let parsed = parse_gemini_models(&json!({"models": [
+        {"name":"models/new-question-answerer","supportedGenerationMethods":["generateAnswer"]},
+        {"name":"models/new-support","supportedGenerationMethods":["generateAnswer","generateContent"]},
+        {"name":"models/aqa","supportedGenerationMethods":["generateContent"]},
+        {"name":"models/unknown-model"},
+        {"name":"models/qa-and-speech","supportedGenerationMethods":["generateAnswer","synthesizeSpeech"]},
+        {"name":"models/other-unsupported","supportedGenerationMethods":["embedContent"]}
+    ]})).unwrap();
+    assert_eq!(
+        parsed.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+        [
+            "new-support",
+            "aqa",
+            "unknown-model",
+            "qa-and-speech",
+            "other-unsupported",
+        ]
+    );
+}

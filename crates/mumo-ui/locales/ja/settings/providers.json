@@ -136,6 +136,8 @@
   "form.query": "クエリパラメータ",
   "form.save_key_delete": "保存済みキーを削除",
   "form.url": "Base URL",
+  "models.deprecated": "非推奨",
+  "models.unavailable": "利用不可",
   "models.title": "モデル",
   "models.no_matches": "条件に一致するモデルがありません。",
   "models.model_delete": "モデルを削除",

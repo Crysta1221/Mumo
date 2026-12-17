@@ -121,6 +121,20 @@ impl CatalogLoad {
 }
 
 impl SettingsView {
+    pub(crate) fn refresh_model_metadata(&mut self, cx: &mut Context<Self>) {
+        // The provider list holds raw files. Only the editor rows and role pickers
+        // use classified models; leave credentials, inputs and initial sort flags alone.
+        if let Some(editor) = &mut self.providers.editor {
+            editor.model_catalog.get_mut().take();
+            cx.notify();
+        }
+        if self.opened && self.active == SettingsSection::Models {
+            self.providers.invalidate_catalog();
+            self.request_settings_catalog(cx);
+            cx.notify();
+        }
+    }
+
     pub(in crate::settings) fn settings_catalog(
         &mut self,
         cx: &mut Context<Self>,

@@ -36,6 +36,12 @@ Groq は専用の [ProviderKind](../../crates/mumo-core/src/byok/types.rs) を�
 
 通信形式が異なる場合は [providers](../../crates/mumo-core/src/byok/providers/) にモジュールを追加し、モデル一覧の取得（`list_models`）、通常の応答（`complete`）、ストリーミング（`stream_attempts`）の呼び出し先を振り分けます。
 
+### Model capability metadata
+
+The provider's authenticated model list remains authoritative for model availability. Mumo checks the public [models.dev catalog](https://github.com/anomalyco/models.dev#api) in the background at startup when its local copy is due for refresh. It sends no provider API keys or selected model IDs. If the refresh fails, Mumo uses the last valid cache. Without a valid cache, it falls back to bundled metadata and retains previously known capabilities for saved models on official endpoints.
+
+Public catalog metadata supplies input/output capabilities for matching models on official provider endpoints. It does not add models to saved connections or determine provider availability, deprecation, or retirement. Treat an incomplete catalog as missing metadata, not proof that a model was withdrawn.
+
 ### 追加後の確認
 
 `cargo test --locked -p mumo-ui settings::pages::providers::tests` で[プリセットのテスト](../../crates/mumo-ui/src/settings/pages/providers/tests/presets.rs)を実行します。設定を保存して開き直したときに、専用の接続先が汎用ゲートウェイの編集画面に切り替わらないことも確認してください。

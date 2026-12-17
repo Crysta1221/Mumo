@@ -21,6 +21,8 @@ pub struct ProviderModalities {
     #[serde(default, skip_serializing_if = "Stored::is_missing")]
     speech_synthesis: Stored<bool>,
     #[serde(default, skip_serializing_if = "Stored::is_missing")]
+    generation_supported: Stored<bool>,
+    #[serde(default, skip_serializing_if = "Stored::is_missing")]
     unverified: Stored<bool>,
     #[serde(default, skip_serializing_if = "Stored::is_missing")]
     source: Stored<String>,
@@ -38,6 +40,10 @@ impl ProviderModalities {
 
     pub fn speech_synthesis(&self) -> bool {
         self.speech_synthesis.get() == Some(&true)
+    }
+
+    pub fn generation_supported(&self) -> bool {
+        self.generation_supported.get() != Some(&false)
     }
 
     pub fn unverified(&self) -> bool {
@@ -83,6 +89,10 @@ impl From<ModelModalities> for ProviderModalities {
             output: Stored::Typed(m.output.into_iter().map(Stored::Typed).collect()),
             text_chat: Stored::Typed(m.text_chat),
             speech_synthesis: Stored::Typed(m.speech_synthesis),
+            generation_supported: m
+                .generation_supported
+                .map(Stored::Typed)
+                .unwrap_or_default(),
             unverified: Stored::Typed(m.unverified),
             source: m
                 .source

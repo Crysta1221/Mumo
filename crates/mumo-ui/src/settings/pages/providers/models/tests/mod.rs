@@ -46,3 +46,57 @@ fn oauth_provider_preserves_server_model_order() {
     let ids: Vec<&str> = catalog.rows.iter().map(|r| r.id.as_ref()).collect();
     assert_eq!(ids, vec!["gpt-5.4", "gpt-5.4-mini", "gpt-4o"]);
 }
+
+#[test]
+fn cached_gemini_models_distinguish_deprecated_unavailable_and_unverified() {
+    let mut provider = ProviderFile::new(
+        "gemini-test".into(),
+        "Gemini".into(),
+        "gemini".into(),
+        "https://generativelanguage.googleapis.com/v1beta".into(),
+    );
+    provider.models = [
+        "antigravity-preview-05-2026",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+        "gemini-3.5-flash-lite",
+        "new-chat",
+    ]
+    .into_iter()
+    .map(|id| json!({"id": id}).into())
+    .collect();
+    provider.models.push(
+        json!({"id": "new-embedding", "modalities": {
+            "generationSupported": false,
+        }})
+        .into(),
+    );
+    provider.set_model_flag(ModelFlag::Enabled, "new-embedding", true);
+    let catalog = ModelCatalog::new(&provider, &HashMap::new());
+    assert_eq!(catalog.rows.len(), 6);
+    let row = |id: &str| {
+        catalog
+            .rows
+            .iter()
+            .find(|row| row.id.as_ref() == id)
+            .unwrap()
+    };
+    assert_eq!(
+        row("gemini-2.5-flash").status,
+        Some(ModelStatus::Deprecated)
+    );
+    assert_eq!(
+        row("gemini-2.0-flash").status,
+        Some(ModelStatus::Unavailable)
+    );
+    assert_eq!(
+        row("antigravity-preview-05-2026").status,
+        Some(ModelStatus::Unavailable)
+    );
+    let embedding = row("new-embedding");
+    assert_eq!(embedding.status, Some(ModelStatus::Unavailable));
+    assert!(!embedding.usable && !catalog.flags.enabled(embedding));
+    assert!(row("gemini-3.5-flash-lite").status.is_none());
+    let unknown = row("new-chat");
+    assert!(unknown.status.is_none() && unknown.opt_in && !catalog.flags.enabled(unknown));
+}

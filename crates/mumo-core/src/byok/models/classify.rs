@@ -1,9 +1,12 @@
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::byok::http::is_local_url;
 use crate::byok::ollama_template::is_plamo_ollama_model;
 use crate::byok::providers;
 use crate::byok::types::{DiscoveredModel, ModelModalities, ProviderKind};
+
+use super::models_dev::{CURRENT, Catalog, Modes};
 
 fn catalog() -> &'static Value {
     static CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
@@ -24,13 +27,22 @@ pub fn gemini_speech_models() -> impl Iterator<Item = &'static str> {
         .map(|(id, _)| id.as_str())
 }
 
-fn catalog_model(kind: ProviderKind, base_url: &str, id: &str) -> Option<&'static Value> {
+fn catalog_provider(kind: ProviderKind, base_url: &str) -> Option<&'static str> {
     let url = reqwest::Url::parse(base_url).ok()?;
-    if url.scheme() != "https" {
+    if url.scheme() != "https" || url.port().is_some() {
         return None;
     }
-    let provider = providers::catalog_provider(kind, url.host_str()?)?;
-    catalog()["providers"][provider].get(id)
+    providers::catalog_provider(kind, url.host_str()?)
+}
+
+// Protect known TTS, embedding, transcription and media models from a generic chat label.
+fn specialized(model: &Value) -> bool {
+    model["input"]
+        .as_array()
+        .is_some_and(|list| !list.iter().any(|m| m == "text"))
+        || model["output"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|m| m != "text"))
 }
 
 fn read_modality_list(value: &Value) -> Option<Vec<String>> {
@@ -90,7 +102,34 @@ pub(super) fn classify_model(
     id: &str,
     advertised: Option<&Value>,
 ) -> ModelModalities {
-    let catalog = catalog_model(kind, base_url, id);
+    classify_with_catalog(kind, base_url, id, advertised, &CURRENT, None)
+}
+
+pub(super) fn classify_with_catalog(
+    kind: ProviderKind,
+    base_url: &str,
+    id: &str,
+    advertised: Option<&Value>,
+    supplement: &Catalog,
+    previous_catalog: Option<&Value>,
+) -> ModelModalities {
+    let provider = catalog_provider(kind, base_url);
+    let catalog = provider.and_then(|name| catalog()["providers"][name].get(id));
+    let remote = provider
+        .filter(|_| !catalog.is_some_and(specialized))
+        .and_then(|name| supplement.lookup(name, id));
+    // Keep already selectable catalog models usable after cache loss, only on official hosts.
+    let saved = provider
+        .and(previous_catalog)
+        .and_then(|modes| Modes::deserialize(modes).ok())
+        .filter(Modes::valid);
+    let direction_modes = |modes: &Modes, direction: &str| {
+        if direction == "input" {
+            modes.input.clone()
+        } else {
+            modes.output.clone()
+        }
+    };
     // Ollama versions without modality data still expose the documented text-only model.
     let local_plamo = kind == ProviderKind::Ollama && is_plamo_ollama_model(id);
     let read = |direction: &str, field: &str, camel_field: &str| {
@@ -115,9 +154,19 @@ pub(super) fn classify_model(
         match advertised {
             Some(modes) => (modes, true),
             None => (
-                catalog
-                    .and_then(|model| model.get(direction))
-                    .and_then(read_modality_list)
+                remote
+                    .as_ref()
+                    .map(|modes| direction_modes(modes, direction))
+                    .or_else(|| {
+                        catalog
+                            .and_then(|model| model.get(direction))
+                            .and_then(read_modality_list)
+                    })
+                    .or_else(|| {
+                        saved
+                            .as_ref()
+                            .map(|modes| direction_modes(modes, direction))
+                    })
                     .unwrap_or_else(|| {
                         if local_plamo {
                             vec!["text".into()]
@@ -160,16 +209,33 @@ pub(super) fn classify_model(
             catalog
                 .and_then(|model| model.get("lifecycle"))
                 .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            advertised
+                .and_then(|model| model.pointer("/modalities/lifecycle"))
+                .and_then(Value::as_str)
+                .filter(|status| matches!(*status, "active" | "deprecated" | "retired"))
         });
-    let supports_generate = kind != ProviderKind::Gemini
-        || advertised
-            .and_then(|model| model.get("supportedGenerationMethods"))
-            .and_then(Value::as_array)
-            .is_none_or(|methods| {
-                methods
-                    .iter()
-                    .any(|method| method.as_str() == Some("generateContent"))
-            });
+    let generation_supported = if kind != ProviderKind::Gemini {
+        None
+    } else {
+        advertised.and_then(|model| {
+            model
+                .get("supportedGenerationMethods")
+                .and_then(Value::as_array)
+                .map(|methods| {
+                    methods
+                        .iter()
+                        .any(|method| method.as_str() == Some("generateContent"))
+                })
+                .or_else(|| {
+                    model
+                        .pointer("/modalities/generationSupported")
+                        .and_then(Value::as_bool)
+                })
+        })
+    };
+    let supports_generate = generation_supported != Some(false);
 
     let retired = matches!(lifecycle, Some("deprecated" | "retired"));
     // Nothing says what the model returns, and a name proves nothing about it (a music generator lists
@@ -182,7 +248,7 @@ pub(super) fn classify_model(
         && output.iter().all(|mode| mode == "text");
     let source = if input_advertised || output_advertised || speech_advertised.is_some() {
         Some("provider")
-    } else if catalog.is_some() || local_plamo {
+    } else if remote.is_some() || catalog.is_some() || saved.is_some() || local_plamo {
         Some("catalog")
     } else {
         None
@@ -192,6 +258,7 @@ pub(super) fn classify_model(
         output,
         text_chat,
         speech_synthesis,
+        generation_supported,
         unverified,
         source,
         lifecycle: lifecycle.map(str::to_owned),

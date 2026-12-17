@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use mumo_core::{
     byok::{
-        models::byok_fetch_models,
+        models::{byok_fetch_models, load_models_dev_cache, refresh_models_dev_catalog},
         types::{AuthMode, ProviderKind},
     },
     harness::types::QuoteInput,
@@ -81,6 +81,8 @@ impl WorkspaceServices {
             .ok()
             .map(|store| store.snapshot())
             .unwrap_or_default();
+        // Read the bounded local snapshot before both model preload and onboarding routing.
+        load_models_dev_cache(&paths);
         let preload_paths = paths.clone();
         let preload_models =
             Some(runtime.spawn_blocking(move || {
@@ -643,8 +645,36 @@ impl Workspace {
                     this.sync_snapshot();
                     this.refresh_composer(window, cx);
                 }
-                this.models_loaded = true;
+                if !this.models_loaded {
+                    this.models_loaded = true;
+                    this.refresh_model_metadata(window, cx);
+                }
                 this.maybe_signal_ready(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    // Start once after consuming the preload. Readiness never waits for the network.
+    fn refresh_model_metadata(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.services.paths.clone();
+        let task = self
+            .services
+            .runtime
+            .spawn(async move { refresh_models_dev_catalog(&paths).await });
+        cx.spawn_in(window, async move |this, cx| {
+            if !task.await.unwrap_or(false) {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.settings = this.services.settings();
+                this.reload_models(window, cx);
+                if let Some(settings) = &this.settings_view {
+                    settings.update(cx, |view, cx| view.refresh_model_metadata(cx));
+                }
+                if let Some(onboarding) = &this.onboarding_view {
+                    onboarding.update(cx, |view, cx| view.refresh_model_metadata(cx));
+                }
             });
         })
         .detach();

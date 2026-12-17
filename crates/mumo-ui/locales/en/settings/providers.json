@@ -136,6 +136,8 @@
   "form.query": "Query Parameters",
   "form.save_key_delete": "Delete Saved Key",
   "form.url": "Base URL",
+  "models.deprecated": "Deprecated",
+  "models.unavailable": "Unavailable",
   "models.title": "Models",
   "models.no_matches": "No matching models.",
   "models.model_delete": "Delete model",

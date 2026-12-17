@@ -1,4 +1,6 @@
 use super::*;
+use crate::assets::{PhosphorWeight, icon_weighted};
+use crate::typography::{TextRole, TextRoleExt};
 
 impl SettingsView {
     pub(in super::super) fn provider_models_card(
@@ -28,10 +30,7 @@ impl SettingsView {
         let heading = section_heading()
             .child(row_copy(
                 ui_text!("settings.providers.models.title"),
-                Some(&ui_fmt!(
-                    "settings.providers.model_count",
-                    provider.models.len()
-                )),
+                Some(&ui_fmt!("settings.providers.model_count", models.len())),
                 p,
             ))
             .child(
@@ -129,7 +128,7 @@ impl SettingsView {
             );
         }
 
-        if !provider.models.is_empty() {
+        if !models.is_empty() {
             card = card.child(
                 div()
                     .px(px(16.))
@@ -154,7 +153,7 @@ impl SettingsView {
 
         if matching.is_empty() {
             card = card.child(empty_note(
-                if provider.models.is_empty() {
+                if models.is_empty() {
                     ui_text!("settings.providers.models.empty")
                 } else {
                     ui_text!("settings.providers.models.no_matches")
@@ -352,24 +351,29 @@ impl ModelRow {
                     .min_w_0()
                     .gap(px(2.))
                     .child(
-                        div().flex().items_center().gap(px(6.)).child(
-                            div()
-                                .min_w_0()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .truncate()
-                                .text_color(if self.usable {
-                                    rgb(p.foreground.rgb())
-                                } else {
-                                    subtitle_color
-                                })
-                                .child(label),
-                        ),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_role(TextRole::InteractiveItem)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate()
+                                    .text_color(if self.usable {
+                                        rgb(p.foreground.rgb())
+                                    } else {
+                                        subtitle_color
+                                    })
+                                    .child(label),
+                            )
+                            .when_some(self.status, |row, status| row.child(status.badge(p))),
                     )
                     .when(self.name != self.id, |copy| {
                         copy.child(
                             div()
-                                .text_size(px(12.))
+                                .text_role(TextRole::Helper)
                                 .text_color(subtitle_color)
                                 .truncate()
                                 .child(subtitle),
@@ -394,9 +398,7 @@ impl ModelRow {
                 let mid = self.id.clone();
                 row.child(with_tooltip(
                     mumo_button("remove", ButtonVariant::Destructive, ButtonSize::Icon, p)
-                        .accessibility_label(ui_text!(
-                            "settings.providers.models.model_delete"
-                        ))
+                        .accessibility_label(ui_text!("settings.providers.models.model_delete"))
                         .child(icon(I::Trash, 16.))
                         .disabled(busy)
                         .on_click(move |_, _, cx| {
@@ -412,5 +414,41 @@ impl ModelRow {
                     p,
                 ))
             })
+    }
+}
+
+impl ModelStatus {
+    fn badge(self, palette: &ThemePalette) -> impl IntoElement {
+        let (label, symbol, weight, color, background) = match self {
+            Self::Deprecated => {
+                let warning = palette.status.warn;
+                (
+                    ui_text!("settings.providers.models.deprecated"),
+                    I::Warning,
+                    PhosphorWeight::Fill,
+                    warning.color,
+                    rgba_alpha(warning.color, warning.background_alpha),
+                )
+            }
+            Self::Unavailable => (
+                ui_text!("settings.providers.models.unavailable"),
+                I::Minus,
+                PhosphorWeight::Regular,
+                palette.muted_foreground,
+                rgb(palette.muted.rgb()).into(),
+            ),
+        };
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .gap(px(4.))
+            .px(px(6.))
+            .rounded_full()
+            .text_role(TextRole::CompactBadge)
+            .text_color(rgb(color.rgb()))
+            .bg(background)
+            .child(icon_weighted(symbol, 12., weight))
+            .child(label)
     }
 }

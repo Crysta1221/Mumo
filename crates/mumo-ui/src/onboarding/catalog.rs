@@ -60,6 +60,41 @@ impl Catalog {
 }
 
 impl OnboardingView {
+    pub(crate) fn refresh_model_metadata(&mut self, cx: &mut Context<Self>) {
+        let Some(catalog) = &self.catalog else {
+            // Supersede an in-flight setup load without dropping its role assignment request.
+            let local = self
+                .local_setup
+                .as_ref()
+                .map(|state| state.installed.clone());
+            self.refresh_catalog(local, false, cx);
+            return;
+        };
+
+        // Reclassify the visible snapshot, including unsaved providers. Do not run
+        // default role assignment again or clear a picker's active selection.
+        let providers = Arc::clone(&catalog.providers);
+        let local = catalog.local.clone();
+        let settings = self.store.snapshot();
+        self.catalog_request = self.catalog_request.wrapping_add(1);
+        let request = self.catalog_request;
+        let task = self
+            .runtime
+            .spawn_blocking(move || Catalog::from_sources(&settings, providers, local));
+        cx.spawn(async move |weak, cx| {
+            let Ok(catalog) = task.await else {
+                return;
+            };
+            let _ = weak.update(cx, |this, cx| {
+                if this.catalog_request == request {
+                    this.catalog = Some(catalog);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn refresh_catalog(
         &mut self,
         local: Option<Arc<[InstalledModel]>>,
@@ -107,6 +142,33 @@ impl OnboardingView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_refresh_keeps_pending_provider_and_model_flags_without_saving() {
+        use mumo_core::storage::ModelFlag;
+        use serde_json::json;
+
+        let fixture = std::env::temp_dir().join(format!("mumo-catalog-{}", uuid::Uuid::new_v4()));
+        let paths = AppPaths::new(fixture.join("config"), fixture.join("data"));
+        let mut pending = ProviderFile::new(
+            "draft".into(),
+            "Draft".into(),
+            "openai".into(),
+            "https://api.openai.com/v1".into(),
+        );
+        pending.models = vec![
+            json!({"id": "custom-a", "manual": true}).into(),
+            json!({"id": "custom-b", "manual": true}).into(),
+        ];
+        pending.set_model_flag(ModelFlag::Disabled, "custom-b", true);
+        let settings = SettingsFile::default();
+        let initial = Catalog::read(&paths, &settings, Some(Arc::from([])), Some(pending));
+        let refreshed = Catalog::from_sources(&settings, initial.providers.clone(), initial.local);
+        assert!(Arc::ptr_eq(&initial.providers, &refreshed.providers));
+        assert_eq!(refreshed.models.len(), 1);
+        assert_eq!(refreshed.models[0].reference, "draft:custom-a");
+        assert!(ProviderStore::new(&paths).load("draft").is_err());
+    }
 
     #[test]
     fn installed_models_are_shared_with_the_catalog_that_selects_roles() {

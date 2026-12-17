@@ -1,5 +1,7 @@
 mod classify;
+mod models_dev;
 pub use classify::gemini_speech_models;
+pub use models_dev::{load_models_dev_cache, refresh_models_dev_catalog};
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -15,7 +17,8 @@ use crate::byok::providers;
 use crate::storage::{ProviderModalities, ProviderModel};
 #[cfg(test)]
 use classify::enrich_model;
-use classify::{classify_model, enrich_model_with_modalities};
+use classify::{classify_model, classify_with_catalog, enrich_model_with_modalities};
+use models_dev::{CURRENT, Catalog};
 
 fn build_discovered_models(
     raw_items: Vec<providers::RawModelItem>,
@@ -113,11 +116,20 @@ pub fn byok_classify_models(
         .collect()
 }
 
-/// Reconcile cached provider metadata with the bundled catalog without losing provider fields.
+/// Reconcile cached provider metadata with the current catalog without losing provider fields.
 pub fn reconcile_saved_model_modalities<'a>(
     kind: ProviderKind,
     base_url: &str,
     models: &'a [ProviderModel],
+) -> Vec<Option<Cow<'a, ProviderModalities>>> {
+    reconcile_with_catalog(kind, base_url, models, &CURRENT)
+}
+
+fn reconcile_with_catalog<'a>(
+    kind: ProviderKind,
+    base_url: &str,
+    models: &'a [ProviderModel],
+    supplement: &Catalog,
 ) -> Vec<Option<Cow<'a, ProviderModalities>>> {
     let base_url = normalize_base_url(kind, base_url).unwrap_or_default();
     models
@@ -130,7 +142,14 @@ pub fn reconcile_saved_model_modalities<'a>(
             {
                 if !saved.has_speech_synthesis() {
                     let metadata = serde_json::json!({"modalities": saved});
-                    let classified = classify_model(kind, &base_url, id.trim(), Some(&metadata));
+                    let classified = classify_with_catalog(
+                        kind,
+                        &base_url,
+                        id.trim(),
+                        Some(&metadata),
+                        supplement,
+                        None,
+                    );
                     if classified.speech_synthesis {
                         let mut updated = saved.clone();
                         updated.set_speech_synthesis(classified.output);
@@ -139,9 +158,44 @@ pub fn reconcile_saved_model_modalities<'a>(
                 }
                 return Some(Cow::Borrowed(saved));
             }
-            let metadata = model.classification_metadata();
+            let mut metadata = model.classification_metadata();
+            // Catalog directions are a fallback, not a provider advertisement.
+            let mut previous_catalog = None;
+            if let Some(modes) = metadata
+                .get_mut("modalities")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                if modes.get("source").and_then(serde_json::Value::as_str) == Some("catalog") {
+                    previous_catalog = Some(serde_json::Value::Object(
+                        ["input", "output"]
+                            .into_iter()
+                            .filter_map(|key| {
+                                modes.remove(key).map(|value| (key.to_owned(), value))
+                            })
+                            .collect(),
+                    ));
+                } else {
+                    for key in ["input", "output"] {
+                        if modes
+                            .get(key)
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(Vec::is_empty)
+                        {
+                            modes.remove(key);
+                        }
+                    }
+                }
+            }
             Some(Cow::Owned(
-                classify_model(kind, &base_url, id.trim(), Some(&metadata)).into(),
+                classify_with_catalog(
+                    kind,
+                    &base_url,
+                    id.trim(),
+                    Some(&metadata),
+                    supplement,
+                    previous_catalog.as_ref(),
+                )
+                .into(),
             ))
         })
         .collect()

@@ -24,9 +24,16 @@ struct ModelRow {
     enable_label: SharedString,
     search_id: String,
     search_name: String,
+    status: Option<ModelStatus>,
     usable: bool,
     opt_in: bool,
     manual: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModelStatus {
+    Deprecated,
+    Unavailable,
 }
 
 struct ModelFlags {
@@ -59,9 +66,9 @@ impl ModelCatalog {
             .models
             .iter()
             .zip(classify_provider_models(provider))
-            .map(|(model, modalities)| {
+            .filter_map(|(model, modalities)| {
+                let id = model.id()?;
                 let modalities = modalities.as_deref().or_else(|| model.modalities());
-                let id = model.id().unwrap_or_default();
                 let name = model.name().unwrap_or(id);
                 let unverified = modalities.is_some_and(|m| m.unverified());
                 let manual = model.manual();
@@ -69,9 +76,15 @@ impl ModelCatalog {
                 let speech = modalities.is_some_and(|m| m.speech_synthesis());
                 let lifecycle = modalities.and_then(|m| m.lifecycle());
                 let known_chat = modalities.is_some_and(|m| m.known_chat());
-                let usable =
-                    lifecycle != Some("retired") && (known_chat || unverified || manual || speech);
-                ModelRow {
+                let can_generate = modalities.is_none_or(|m| m.generation_supported());
+                let usable = lifecycle != Some("retired")
+                    && (speech || can_generate && (known_chat || unverified || manual));
+                let status = match lifecycle {
+                    Some("deprecated") => Some(ModelStatus::Deprecated),
+                    _ if !usable => Some(ModelStatus::Unavailable),
+                    _ => None,
+                };
+                Some(ModelRow {
                     id: id.to_owned().into(),
                     name: name.to_owned().into(),
                     element_id: format!("provider-model-{id}").into(),
@@ -79,10 +92,11 @@ impl ModelCatalog {
                         .into(),
                     search_id: id.to_lowercase(),
                     search_name: name.to_lowercase(),
+                    status,
                     usable,
                     opt_in,
                     manual,
-                }
+                })
             })
             .collect();
         let preserve_server_order = provider.auth_mode() == Some(AuthMode::OAuth);

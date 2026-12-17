@@ -164,6 +164,9 @@ pub struct ModelModalities {
     pub output: Vec<String>,
     pub text_chat: bool,
     pub speech_synthesis: bool,
+    /// Whether the Gemini catalog explicitly advertises generateContent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation_supported: Option<bool>,
     /// No input or output modalities are known: shown, but off until the user turns it on.
     pub unverified: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

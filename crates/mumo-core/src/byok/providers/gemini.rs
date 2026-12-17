@@ -91,6 +91,19 @@ pub(in crate::byok) fn parse_gemini_models(val: &Value) -> Result<Vec<RawModelIt
         let Some(raw_name) = entry.get("name").and_then(Value::as_str) else {
             continue;
         };
+        // Attributed question answering uses a dedicated endpoint, not the text or speech
+        // generation APIs supported by Mumo. Keep other unsupported models visible.
+        if entry["supportedGenerationMethods"]
+            .as_array()
+            .is_some_and(|methods| {
+                let advertises = |name| methods.iter().any(|method| method.as_str() == Some(name));
+                advertises("generateAnswer")
+                    && !advertises("generateContent")
+                    && !advertises("synthesizeSpeech")
+            })
+        {
+            continue;
+        }
         let id = model_name(raw_name);
         let name = entry
             .get("displayName")
