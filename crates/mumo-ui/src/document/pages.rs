@@ -85,7 +85,12 @@ impl DocumentView {
         };
         let viewport = self.scroll.bounds().size;
         let width = self.page_width(viewport.width.into(), 1.);
-        let height = f32::from(viewport.height) - PADDING - BOTTOM_SPACE;
+        let labels = if self.compare && self.page == 0 {
+            28.
+        } else {
+            0.
+        };
+        let height = f32::from(viewport.height) - PADDING - BOTTOM_SPACE - labels;
         self.zoom = (height / (width * ratio)).clamp(0.01, MAX_ZOOM);
         self.jump_to = Some(self.page);
         cx.notify();
@@ -97,9 +102,19 @@ impl DocumentView {
         anchor: gpui_kit::Point<gpui_kit::Pixels>,
     ) -> gpui_kit::Point<gpui_kit::Pixels> {
         let available = f32::from(self.scroll.bounds().size.width);
+        self.rescaled_offset(available, available, next, anchor)
+    }
+
+    fn rescaled_offset(
+        &self,
+        previous: f32,
+        available: f32,
+        next: f32,
+        anchor: gpui_kit::Point<gpui_kit::Pixels>,
+    ) -> gpui_kit::Point<gpui_kit::Pixels> {
         let offset = self.scroll.offset();
         let before = PageDeck::new(
-            self.page_width(available, self.zoom),
+            self.page_width(previous, self.zoom),
             &self.page_aspects,
             self.compare,
         );
@@ -108,14 +123,15 @@ impl DocumentView {
             &self.page_aspects,
             self.compare,
         );
+        let scale = after.width / before.width;
         let y = f32::from(anchor.y - offset.y);
         let page = before.page_at(y);
         let scaled_y = match (before.rows.get(page), after.rows.get(page)) {
-            (Some(before), Some(after)) => after.start + (y - before.start) * next / self.zoom,
+            (Some(before), Some(after)) => after.start + (y - before.start) * scale,
             _ => y,
         };
         point(
-            anchor.x - (anchor.x - offset.x) * (next / self.zoom),
+            anchor.x - (anchor.x - offset.x) * scale,
             anchor.y - px(scaled_y),
         )
     }
@@ -226,8 +242,19 @@ impl DocumentView {
             self.compare,
         ));
         let scroll = self.scroll.clone();
+        let previous = self.stage_width.replace(available);
         if let Some(page) = self.jump_to.take() {
             scroll.set_offset(point(scroll.offset().x, px(-deck.scroll_top(page))));
+        } else if let Some(previous) = previous
+            && previous != available
+        {
+            // Preserve the visible passage when the editor changes the page width.
+            scroll.set_offset(self.rescaled_offset(
+                previous,
+                available,
+                self.zoom,
+                point(px(0.), px(0.)),
+            ));
         }
         let top = f32::from(-scroll.offset().y);
         let height = f32::from(scroll.bounds().size.height).max(1.);
@@ -422,11 +449,13 @@ impl DocumentView {
             thumbnail: false,
         };
         let image = self.bitmap(key, w, cx);
+        let interactive = translated && !self.hand && matches!(image, Some(Ok(_)));
         let mut body = div()
             .w(px(width))
             .h(px(ph * scale))
             .relative()
-            .bg(rgb(0xffffff))
+            .bg(rgb(self.palette.card.rgb()))
+            .text_color(rgb(self.palette.card_foreground.rgb()))
             .rounded(px(4.))
             .shadow_sm()
             .overflow_hidden()
@@ -453,7 +482,7 @@ impl DocumentView {
                 );
             }
             None => {
-                let color = rgb(0x555555);
+                let color = rgb(self.palette.muted_foreground.rgb());
                 let spinner = if cx.reduce_motion() {
                     icon(I::CircleNotch, 22.).into_any_element()
                 } else {
@@ -474,7 +503,7 @@ impl DocumentView {
                 );
             }
         }
-        if translated && !self.hand {
+        if interactive {
             for (index, block) in self.reply.pages[page]
                 .blocks
                 .iter()

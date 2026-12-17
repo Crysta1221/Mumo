@@ -39,6 +39,11 @@ pub(crate) use images::bitmap_image;
 use pages::{MAX_ZOOM, MIN_ZOOM};
 
 const EDITOR_DRAWER_BREAKPOINT: f32 = 740.;
+const EDITOR_HEIGHT: f32 = 0.48;
+
+fn drawer_width(width: f32) -> f32 {
+    if width >= 1024. { 384. } else { 320. }
+}
 
 pub enum DocumentEvent {
     Changed(DocumentReply),
@@ -62,6 +67,7 @@ pub struct DocumentView {
     jump_to: Option<usize>,
     focus: FocusHandle,
     zoom: f32,
+    stage_width: Option<f32>,
     compare: bool,
     thumbs: bool,
     hand: bool,
@@ -161,6 +167,7 @@ impl DocumentView {
             jump_to: None,
             focus,
             zoom: 1.,
+            stage_width: None,
             compare: true,
             thumbs: true,
             hand: false,
@@ -379,7 +386,14 @@ impl Render for DocumentView {
                     .on_click(cx.listener(|this, _, w, cx| this.save(w, cx))),
             );
         let rail_width = if rail { 104. } else { 0. };
-        let compact = width - rail_width < 360.;
+        let editing = self.editor.selected.is_some();
+        let drawer = if editing && width >= EDITOR_DRAWER_BREAKPOINT {
+            drawer_width(width)
+        } else {
+            0.
+        };
+        let available = width - rail_width - drawer;
+        let compact = available < 400.;
         let page_count = self.reply.pages.len();
         let number_width = (page_count.to_string().len() as f32 * 8. + 16.).max(44.);
         let tool_group = || {
@@ -500,12 +514,14 @@ impl Render for DocumentView {
                         })),
                     ),
             );
-        let stage = self.stage(width - rail_width, window, cx);
-        let editing = self.editor.selected.is_some();
-        let viewer = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
+        let stage = self.stage(available, window, cx);
+        let workspace = div()
+            .absolute()
+            .inset_0()
+            .right(px(drawer))
+            .when(editing && drawer == 0., |area| {
+                area.bottom(gpui_kit::relative(EDITOR_HEIGHT))
+            })
             .flex()
             .when(rail, |row| row.child(self.rail(cx)))
             .child(stage)
@@ -515,17 +531,15 @@ impl Render for DocumentView {
                     .bottom(px(12.))
                     .left(px(rail_width))
                     .right_0()
-                    .when(editing && width >= EDITOR_DRAWER_BREAKPOINT, |bar| {
-                        bar.right(px(if width >= 1024. { 384. } else { 320. }))
-                    })
-                    .when(editing && width < EDITOR_DRAWER_BREAKPOINT, |bar| {
-                        bar.bottom(gpui_kit::relative(0.48)).pb(px(12.))
-                    })
                     .flex()
                     .justify_center()
                     .child(navigation),
             );
-        let viewer = viewer
+        let viewer = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(workspace)
             .children(self.render_editor(width, window, cx))
             .child(
                 div().absolute().inset_0().left(px(rail_width)).child(
@@ -544,10 +558,13 @@ impl Render for DocumentView {
             .track_focus(&self.focus)
             .on_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    if event.keystroke.key != "escape"
-                        || this.editor.input.read(cx).is_composing()
+                    if event.keystroke.key != "escape" {
+                        return;
+                    }
+                    if this.editor.input.read(cx).is_composing()
                         || this.page_input.read(cx).is_composing()
                     {
+                        cx.stop_propagation();
                         return;
                     }
                     if this.save_progress.is_some() {

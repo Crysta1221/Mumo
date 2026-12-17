@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use gpui_kit::{
     App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Window, base::Button, div, prelude::FluentBuilder as _, px, relative,
-    rgb,
+    SharedString, StatefulInteractiveElement, Styled, Window, base::Button, div,
+    prelude::FluentBuilder as _, px, relative, rgb,
 };
 use mumo_core::theme::ThemePalette;
 
@@ -44,7 +44,7 @@ pub struct MumoToast {
     toast: Option<ToastMessage>,
     palette: ThemePalette,
     on_dismiss: Option<ToastDismissHandler>,
-    bottom: f32,
+    bottom: Option<f32>,
 }
 
 pub fn mumo_toast(
@@ -57,13 +57,13 @@ pub fn mumo_toast(
         toast,
         palette: *palette,
         on_dismiss: None,
-        bottom: 24.,
+        bottom: None,
     }
 }
 
 impl MumoToast {
     pub fn bottom_offset(mut self, offset: f32) -> Self {
-        self.bottom = offset;
+        self.bottom = Some(offset);
         self
     }
 
@@ -166,6 +166,9 @@ impl RenderOnce for MumoToast {
             )
             .child(
                 div()
+                    .id(("toast-message", toast.id as usize))
+                    .max_h(window.viewport_size().height * 0.30)
+                    .overflow_y_scroll()
                     .when(narrow, |text| text.flex_1())
                     .min_w_0()
                     .flex()
@@ -173,9 +176,14 @@ impl RenderOnce for MumoToast {
                     .text_role(TextRole::UiBody)
                     .text_color(text_color)
                     .when_some(toast.title, |col, title| {
-                        col.child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                        col.child(
+                            div()
+                                .flex_shrink_0()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
                     })
-                    .child(div().child(SharedString::from(toast.text))),
+                    .child(div().flex_shrink_0().child(SharedString::from(toast.text))),
             )
             .when_some(dismiss, |box_el, cb| {
                 box_el.child(
@@ -202,7 +210,7 @@ impl RenderOnce for MumoToast {
             });
         div()
             .absolute()
-            .bottom(px(if narrow { 16. } else { self.bottom }))
+            .bottom(px(self.bottom.unwrap_or(if narrow { 16. } else { 24. })))
             .left(px(16.))
             .right(px(16.))
             .flex()

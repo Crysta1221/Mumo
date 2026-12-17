@@ -91,7 +91,12 @@ impl PassageEditor {
 
 impl DocumentView {
     pub(crate) fn set_passage_model(&mut self, paths: AppPaths, input: RunTurnInput) {
-        self.editor.translation = Some((paths, input));
+        self.editor.translation = input
+            .mode_targets
+            .translate
+            .provider
+            .is_some()
+            .then_some((paths, input));
     }
 
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -286,7 +291,7 @@ impl DocumentView {
                             .top_0()
                             .bottom_0()
                             .right(px(-12. * (1. - progress)))
-                            .w(px(if width >= 1024. { 384. } else { 320. }))
+                            .w(px(super::drawer_width(width)))
                             .border_l_1()
                     },
                     |panel| {
@@ -294,7 +299,7 @@ impl DocumentView {
                             .left_0()
                             .right_0()
                             .bottom(px(-8. * (1. - progress)))
-                            .h(gpui_kit::relative(0.48))
+                            .h(gpui_kit::relative(super::EDITOR_HEIGHT))
                             .border_t_1()
                     },
                 )
@@ -498,9 +503,11 @@ impl DocumentView {
                             .disabled(disabled)
                             .child(icon(I::Shuffle, 14.))
                             .child(ui_text!("pdf.editor.alternative_translation"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.request_passage(PassageRequest::Alternative, window, cx)
-                            })),
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.request_passage(PassageRequest::Alternative, window, cx)
+                                },
+                            )),
                         )
                     })
                     .when(self.editor.suggestion.is_some(), |row| {
@@ -513,12 +520,14 @@ impl DocumentView {
                             )
                             .disabled(disabled)
                             .child(ui_text!("pdf.editor.use_translation"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if let Some(text) = this.editor.suggestion.take() {
-                                    this.apply_passage(text, cx);
-                                    this.close_editor(window, cx);
-                                }
-                            })),
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    if let Some(text) = this.editor.suggestion.take() {
+                                        this.apply_passage(text, cx);
+                                        this.close_editor(window, cx);
+                                    }
+                                },
+                            )),
                         )
                     }),
             )
