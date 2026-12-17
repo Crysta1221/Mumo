@@ -1,4 +1,5 @@
 {
+  "version": "バージョン {version}",
   "build_number.copy": "ビルド番号をコピー",
   "build_number.copied": "ビルド番号をコピーしました。",
   "updates.download_update": "ダウンロードして更新",
@@ -14,8 +15,8 @@
   "updates.available": "バージョン {} を利用できます",
   "check_updates": "更新を確認",
   "updates.release_missing": "リリース情報が見つかりませんでした。",
-  "for_translators": "for translators.",
-  "made_with": "Made with",
+  "for_translators": "を込めて",
+  "made_with": "翻訳者の皆さんへ",
   "repository_description": "ソースコード・開発への参加",
   "updates": "アップデート"
 }

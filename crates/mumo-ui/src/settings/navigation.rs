@@ -162,7 +162,6 @@ impl SettingsView {
                 this.closing_at = None;
                 this.form = None;
                 this.dialog_prompt = None;
-                this.about = None;
                 this.providers.editor = None;
                 this.providers.invalidate_catalog();
                 this.style_editor = None;

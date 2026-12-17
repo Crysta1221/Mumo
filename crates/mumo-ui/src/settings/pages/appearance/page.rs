@@ -28,9 +28,7 @@ impl SettingsView {
         let scheme = self.scheme;
         let mode_choice = appearance_setting(settings);
         let active = active_theme(settings, scheme);
-        let active_label = ui_fmt!("settings.appearance.active_theme",
-            name = active.name
-        );
+        let active_label = ui_fmt!("settings.appearance.active_theme", name = active.name);
         let swatches = ThemeSwatches {
             light: Swatch::from_palette(&theme_palette(settings, ColorScheme::Light)),
             dark: Swatch::from_palette(&theme_palette(settings, ColorScheme::Dark)),
@@ -94,13 +92,15 @@ impl SettingsView {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let next_theme = value_owned.clone();
-                        this.change(
+                        if this.change(
                             SettingsChange::Theme,
                             move |s| {
                                 s.theme = next_theme;
                             },
                             cx,
-                        );
+                        ) {
+                            this.stop_theme_preview(cx);
+                        }
                     }))
             }),
         );
@@ -335,7 +335,8 @@ impl SettingsView {
                     .items_center()
                     .justify_between()
                     .gap(px(8.))
-                    .child(div().flex_1().min_w_0().truncate().child(ui_fmt!("settings.appearance.active_theme",
+                    .child(div().flex_1().min_w_0().truncate().child(ui_fmt!(
+                        "settings.appearance.active_theme",
                         name = active.name,
                     )))
                     .child(self.theme_import_picker(cx)),

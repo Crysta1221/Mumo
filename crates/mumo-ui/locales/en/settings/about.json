@@ -1,4 +1,5 @@
 {
+  "version": "Version {version}",
   "build_number.copy": "Copy build number",
   "build_number.copied": "Build number copied.",
   "updates.download_update": "Download & Update",

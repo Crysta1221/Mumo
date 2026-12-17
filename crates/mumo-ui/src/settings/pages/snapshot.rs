@@ -1,8 +1,8 @@
 mod dialog;
 mod view;
 
-use crate::settings::{SettingsChange, SettingsSection, SettingsView, flag, format_bytes, parts};
 use crate::components::snapshot_download::DownloadPhase;
+use crate::settings::{SettingsChange, SettingsSection, SettingsView, flag, format_bytes, parts};
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, flag_image, icon, icon_weighted, spinning_svg},
     components::{
@@ -11,8 +11,8 @@ use crate::{
     motion::rgba_alpha,
 };
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, Styled, div,
-    img, prelude::FluentBuilder as _, px, rgb,
+    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, Styled, div, img,
+    prelude::FluentBuilder as _, px, rgb,
 };
 use mumo_core::{snapshot::models, storage::SettingsFile};
 
@@ -246,9 +246,6 @@ impl SettingsView {
         }
         self.snapshot_ui.removing = true;
         cx.notify();
-        let snapshot_settings = self.store.snapshot();
-        let enabled = flag(&snapshot_settings, "snapshotEnabled");
-        let inpaint_enabled = flag(&snapshot_settings, "snapshotInpaintEnabled");
         let pack_owned = pack_id.to_owned();
         let task = self
             .runtime
@@ -261,15 +258,22 @@ impl SettingsView {
                     Ok(Ok(status)) => {
                         this.ocr = Some(status);
                         this.snapshot_ui.deleting = None;
-                        if pack_id == "base" && enabled {
-                            this.set_extra(SettingsChange::Snapshot, "snapshotEnabled", false, cx);
-                        } else if pack_id == models::INPAINT_PACK_ID && inpaint_enabled {
-                            this.set_extra(
+                        let key = match pack_id {
+                            "base" => Some("snapshotEnabled"),
+                            models::INPAINT_PACK_ID => Some("snapshotInpaintEnabled"),
+                            _ => None,
+                        };
+                        if let Some(key) = key
+                            && flag(&this.store.snapshot(), key)
+                            && !this.change(
                                 SettingsChange::Snapshot,
-                                "snapshotInpaintEnabled",
-                                false,
+                                |settings| {
+                                    settings.extra.insert(key.into(), false.into());
+                                },
                                 cx,
-                            );
+                            )
+                        {
+                            return;
                         }
                         this.status(
                             ui_fmt!(

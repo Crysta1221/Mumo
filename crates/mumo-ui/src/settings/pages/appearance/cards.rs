@@ -258,7 +258,7 @@ impl SettingsView {
             })
             .on_click(cx.listener({
                 let id = theme.id.clone();
-                move |this, _, _, cx| this.select_theme(&id, native.unwrap_or(this.scheme), cx)
+                move |this, _, window, cx| this.select_theme(&id, native, window, cx)
             }));
         let view = cx.weak_entity();
         let palette = *p;
@@ -371,13 +371,20 @@ impl SettingsView {
             .child(actions)
     }
 
-    fn select_theme(&mut self, id: &str, side: ColorScheme, cx: &mut Context<Self>) {
-        let current = self.scheme;
-        self.change(
+    fn select_theme(
+        &mut self,
+        id: &str,
+        native: Option<ColorScheme>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.change(
             SettingsChange::Theme,
-            |settings| choose_theme(settings, id, side, current),
+            |settings| choose_theme(settings, id, native, window.appearance()),
             cx,
-        );
+        ) {
+            self.stop_theme_preview(cx);
+        }
     }
 
     fn duplicate_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {

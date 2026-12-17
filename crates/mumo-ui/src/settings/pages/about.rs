@@ -36,7 +36,7 @@ pub(in crate::settings) fn auto_check_enabled(settings: &SettingsFile) -> bool {
 }
 
 impl SettingsView {
-    /// Initializes the page state for the current dialog session.
+    /// Keep update progress and staged installers across dialog sessions.
     pub(in crate::settings) fn begin_about(&mut self, cx: &mut Context<Self>) {
         if self.about.is_some() {
             return;
@@ -236,10 +236,7 @@ impl SettingsView {
                         .min(100.0) as u32;
                     format!(
                         "{} ({} / {})",
-                        ui_fmt!(
-                            "settings.about.updates.downloading_pct",
-                            percent = percent
-                        ),
+                        ui_fmt!("settings.about.updates.downloading_pct", percent = percent),
                         format_bytes(*received),
                         format_bytes(*total),
                     )
@@ -374,9 +371,11 @@ impl SettingsView {
                     .when_some(download_progress, |col, (received, total)| {
                         let fraction =
                             (total > 0).then(|| (received as f32 / total as f32).min(1.0));
-                        col.child(div().px(px(16.)).pb(px(12.)).child(
-                            mumo_progress("about-update-progress", fraction, &p).height(5.),
-                        ))
+                        col.child(
+                            div().px(px(16.)).pb(px(12.)).child(
+                                mumo_progress("about-update-progress", fraction, &p).height(5.),
+                            ),
+                        )
                     }),
             )
             .child(
@@ -409,10 +408,7 @@ impl SettingsView {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
                                         build.to_owned(),
                                     ));
-                                    this.status(
-                                        ui_text!("settings.about.build_number.copied"),
-                                        cx,
-                                    );
+                                    this.status(ui_text!("settings.about.build_number.copied"), cx);
                                 },
                             )),
                             "about-copy-version-tip",
@@ -515,7 +511,7 @@ fn about_header(version: &str, p: &ThemePalette) -> AnyElement {
             div()
                 .text_role(TextRole::UiBody)
                 .text_color(muted)
-                .child(format!("Version {version}")),
+                .child(ui_fmt!("settings.about.version", version = version)),
         )
         .into_any_element()
 }

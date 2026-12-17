@@ -34,7 +34,8 @@ impl SettingsView {
                 .to_owned();
             let parsed = match fs::read_to_string(&path) {
                 Ok(text) => parse_theme(&text, Some(&file_name)),
-                Err(err) => Err(ui_fmt!("settings.appearance.theme_import.file_error",
+                Err(err) => Err(ui_fmt!(
+                    "settings.appearance.theme_import.file_error",
                     err = err
                 )),
             };
@@ -168,9 +169,7 @@ impl SettingsView {
                 },
                 Err(label) => {
                     self.error(
-                        ui_fmt!("settings.appearance.colors.invalid",
-                            label = label
-                        ),
+                        ui_fmt!("settings.appearance.colors.invalid", label = label),
                         cx,
                     );
                     return;
@@ -225,7 +224,8 @@ impl SettingsView {
             "delete-theme-confirm",
             true,
             ui_text!("settings.appearance.theme_confirmation.theme_delete"),
-            ui_fmt!("settings.appearance.theme_confirmation.delete",
+            ui_fmt!(
+                "settings.appearance.theme_confirmation.delete",
                 del_name = del_name
             ),
             ui_text!("common.delete"),
@@ -287,6 +287,7 @@ impl SettingsView {
                 ) && let Some(s) = &mut this.appearance
                 {
                     s.deleting_theme = None;
+                    this.stop_deleted_preview(&del_id, cx);
                 }
                 cx.notify();
             }),

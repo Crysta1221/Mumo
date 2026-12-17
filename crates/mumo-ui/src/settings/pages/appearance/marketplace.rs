@@ -189,6 +189,9 @@ impl SettingsView {
         let Some(marketplace) = self.theme_marketplace() else {
             return;
         };
+        if marketplace.installing.is_some() {
+            return;
+        }
         let offset = if more {
             let Some(offset) = marketplace.next_offset.filter(|_| !marketplace.loading) else {
                 return;
@@ -267,6 +270,9 @@ impl SettingsView {
         };
         let id = marketplace.id;
         marketplace.installing = Some(listing.id_prefix().into());
+        marketplace
+            .input
+            .update(cx, |input, cx| input.set_disabled(true, cx));
         let pack = listing.id_prefix().trim_end_matches('/').to_owned();
         let title = listing.title.clone();
         let cancel = marketplace.lifetime.clone();
@@ -289,6 +295,9 @@ impl SettingsView {
                     return;
                 };
                 marketplace.installing = None;
+                marketplace
+                    .input
+                    .update(cx, |input, cx| input.set_disabled(false, cx));
                 let Some(installed) = result else {
                     this.error(
                         ui_text!("settings.appearance.marketplace.install_error"),
@@ -318,11 +327,10 @@ impl SettingsView {
                     cx,
                 ) {
                     let message = if skipped == 0 {
-                        ui_fmt!("settings.appearance.marketplace.installed",
-                            count = count
-                        )
+                        ui_fmt!("settings.appearance.marketplace.installed", count = count)
                     } else {
-                        ui_fmt!("settings.appearance.marketplace.partially_installed",
+                        ui_fmt!(
+                            "settings.appearance.marketplace.partially_installed",
                             count = count,
                             skipped = skipped
                         )
@@ -553,6 +561,7 @@ impl SettingsView {
                                         ButtonSize::Default,
                                         p,
                                     )
+                                    .disabled(marketplace.installing.is_some())
                                     .child(if marketplace.failed {
                                         ui_text!("settings.appearance.marketplace.retry")
                                     } else {
@@ -610,6 +619,7 @@ impl SettingsView {
                             p,
                             self.scheme,
                         )
+                        .disabled(marketplace.installing.is_some())
                         .width(150.)
                         .accessibility_label(ui_text!("settings.appearance.marketplace.sort"))
                         .on_change(cx.listener(|this, key, _, cx| {
@@ -617,7 +627,10 @@ impl SettingsView {
                             else {
                                 return;
                             };
-                            if let Some(marketplace) = this.theme_marketplace() {
+                            if let Some(marketplace) = this
+                                .theme_marketplace()
+                                .filter(|item| item.installing.is_none())
+                            {
                                 marketplace.sort = *sort;
                                 this.search_theme_marketplace(false, Duration::ZERO, cx);
                             }

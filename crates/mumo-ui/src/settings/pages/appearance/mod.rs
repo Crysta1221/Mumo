@@ -71,7 +71,9 @@ pub(crate) struct ThemeSwatches {
 }
 
 pub(crate) fn theme_to_app_theme(preset: &mumo_core::theme::ThemePreset) -> Theme {
-    preset.to_theme()
+    let mut theme = preset.to_theme();
+    theme.name = crate::preferences::theme_label(preset).to_owned();
+    theme
 }
 
 pub fn custom_themes(settings: &SettingsFile) -> Vec<Theme> {
@@ -127,7 +129,14 @@ impl ThemeCategory {
     }
 }
 
-fn choose_theme(settings: &mut SettingsFile, id: &str, side: ColorScheme, current: ColorScheme) {
+fn choose_theme(
+    settings: &mut SettingsFile,
+    id: &str,
+    native: Option<ColorScheme>,
+    appearance: gpui_kit::WindowAppearance,
+) {
+    let current = crate::workspace::color_scheme(settings, appearance);
+    let side = native.unwrap_or(current);
     if let Some(pack) = marketplace_pack_id(id) {
         set_marketplace_option(settings, pack, scheme_key(side), id.to_owned());
     }
@@ -209,11 +218,11 @@ fn preferred_variant<'a>(
 fn active_theme(settings: &SettingsFile, scheme: ColorScheme) -> Theme {
     let id = active_theme_id(settings);
     if let Some(preset) = preset(id) {
-        return preset.to_theme();
+        return theme_to_app_theme(preset);
     }
     let themes = custom_themes(settings);
     let Some(active) = themes.iter().find(|theme| theme.id == id) else {
-        return PRESETS[0].to_theme();
+        return theme_to_app_theme(&PRESETS[0]);
     };
     if let Some(pack) = marketplace_pack_id(id) {
         let variants: Vec<_> = themes
@@ -322,9 +331,7 @@ impl AppearanceState {
                 }
                 let raw = state.read(cx).value();
                 let trimmed = raw.trim();
-                if let Ok(parsed) = trimmed.parse::<f64>()
-                    && parsed.is_finite()
-                {
+                if let Some(parsed) = parse_opacity(trimmed) {
                     let sanitized = background_image::sanitize_opacity(parsed);
                     state.update(cx, |input, cx| {
                         input.set_value(format!("{sanitized}"), window, cx);
@@ -336,6 +343,10 @@ impl AppearanceState {
                         cx,
                     );
                 } else {
+                    this.error(
+                        ui_text!("settings.appearance.customization.background_image_region"),
+                        cx,
+                    );
                     let current = background_opacity(&this.store.snapshot());
                     state.update(cx, |input, cx| {
                         input.set_value(format!("{current}"), window, cx);
@@ -395,6 +406,12 @@ pub fn background_path(settings: &SettingsFile) -> String {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned()
+}
+
+fn parse_opacity(raw: &str) -> Option<f64> {
+    raw.parse::<f64>()
+        .ok()
+        .filter(|value| (0.0..=1.0).contains(value))
 }
 
 pub fn background_opacity(settings: &SettingsFile) -> f64 {

@@ -33,7 +33,9 @@ impl SettingsView {
         }
         if marketplace_pack_id(&theme.id).is_none() {
             state.preview = Some(ThemePreview {
-                scheme: native_side(&theme).unwrap_or(self.scheme),
+                scheme: native_side(&theme).unwrap_or_else(|| {
+                    crate::workspace::color_scheme(&self.store.snapshot(), window.appearance())
+                }),
                 previous: theme.clone(),
                 candidate: theme,
             });
@@ -70,7 +72,9 @@ impl SettingsView {
                 };
                 if let Some(fresh) = result {
                     let candidate = updated_colors(&pending.previous, fresh);
-                    let scheme = native_side(&candidate).unwrap_or(this.scheme);
+                    let scheme = native_side(&candidate).unwrap_or_else(|| {
+                        crate::workspace::color_scheme(&this.store.snapshot(), window.appearance())
+                    });
                     state.preview = Some(ThemePreview {
                         previous: pending.previous,
                         candidate,
@@ -106,7 +110,18 @@ impl SettingsView {
         Some((preview.scheme, preview.candidate.palette(preview.scheme)))
     }
 
-    fn stop_theme_preview(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop_deleted_preview(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self
+            .appearance
+            .as_ref()
+            .and_then(|state| state.preview.as_ref())
+            .is_some_and(|preview| preview.candidate.id == id)
+        {
+            self.stop_theme_preview(cx);
+        }
+    }
+
+    pub(super) fn stop_theme_preview(&mut self, cx: &mut Context<Self>) {
         if self
             .appearance
             .as_mut()
@@ -132,9 +147,8 @@ impl SettingsView {
         if self.change(
             SettingsChange::Theme,
             |settings| {
-                let current = crate::workspace::color_scheme(settings, window.appearance());
                 if preset(&candidate.id).is_some() {
-                    choose_theme(settings, &candidate.id, side, current);
+                    choose_theme(settings, &candidate.id, Some(side), window.appearance());
                     applied = true;
                     return;
                 }
@@ -143,7 +157,7 @@ impl SettingsView {
                     let id = candidate.id.clone();
                     *slot = candidate;
                     settings.extra.insert("customThemes".into(), json!(themes));
-                    choose_theme(settings, &id, side, current);
+                    choose_theme(settings, &id, Some(side), window.appearance());
                     applied = true;
                 }
             },
@@ -166,7 +180,8 @@ impl SettingsView {
     pub(crate) fn theme_preview_banner(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let preview = self.appearance.as_ref()?.preview.as_ref()?;
         let p = &self.palette;
-        let title = ui_fmt!("settings.appearance.preview_active",
+        let title = ui_fmt!(
+            "settings.appearance.preview_active",
             name = preview.candidate.name
         );
         Some(
