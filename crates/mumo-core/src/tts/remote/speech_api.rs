@@ -23,21 +23,14 @@ pub(in crate::tts) const SPEC: EngineSpec = EngineSpec {
     ..EngineSpec::new(EngineSettings {
         default_url: Some(DEFAULT_URL),
         address: Some(Address::Http),
-        api_key: Some(ApiKeyRule {
-            required: false,
-            missing_message: None,
-        }),
+        api_key: Some(ApiKeyRule { required: false }),
         voice: VoiceChoice::Manual,
         model_choice: ModelChoice::Manual,
         ..EngineSettings::new(
-            "OpenAI Speech 互換",
+            "OpenAI Speech",
             &[
                 preset("Irodori TTS", Some(DEFAULT_URL), Some("irodori-tts")),
-                preset(
-                    "OpenAI Speech 互換",
-                    Some("https://api.openai.com/v1"),
-                    None,
-                ),
+                preset("OpenAI Speech", Some("https://api.openai.com/v1"), None),
             ],
         )
     })
@@ -54,7 +47,7 @@ pub(super) fn compatible_voices(value: &Value) -> Result<Vec<Voice>, String> {
         .as_array()
         .or_else(|| value.get("data").and_then(Value::as_array))
         .or_else(|| value.get("voices").and_then(Value::as_array))
-        .ok_or("接続先は音声一覧の取得に対応していません。音声 ID を入力してください。")?;
+        .ok_or("tts.manual_voice")?;
     Ok(entries
         .iter()
         .filter_map(|entry| {
@@ -102,7 +95,7 @@ async fn synthesize(request: &Request, key: Option<&str>) -> Result<Audio, Strin
         .model
         .as_deref()
         .filter(|model| !model.is_empty())
-        .ok_or("読み上げモデルを設定してください。")?;
+        .ok_or("tts.model")?;
     let post = speech_post(url, key, request, Some(model), Some(request.rate))?;
     Ok((bounded(checked(post).await?, AUDIO_LIMIT).await?, 1.0))
 }

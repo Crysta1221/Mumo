@@ -31,8 +31,6 @@
   "language_voices.connection_edit": "接続を編集",
   "language_voices.external_voice": "{lang_name}の音声",
   "language_voices.os_default": "自動（OS 標準）",
-  "playback.stop_accessible_suffix": "のテスト再生を停止",
-  "playback.test_accessible_suffix": "をテスト再生",
   "playback.stop": "停止",
   "playback.test": "テスト再生",
   "language_voices.language_delete": "言語を削除",
@@ -52,5 +50,11 @@
   "language_voices.voice_none_for_lang": "この言語に対応した音声が見つかりません",
   "language_voices.voice_select": "音声を選択",
   "speech_rate": "読み上げ速度",
-  "voice": "音声"
+  "voice": "音声",
+  "playback.stop_accessible": "{lang_name}のテスト再生を停止",
+  "playback.test_accessible": "{lang_name}をテスト再生",
+  "engine.speech_api": "OpenAI Speech 互換",
+  "engine.voicevox": "VOICEVOX 互換",
+  "engine.gemini_hint": "Google の Gemini API に接続します。",
+  "validation.gemini_key": "Gemini API キーを入力してください"
 }

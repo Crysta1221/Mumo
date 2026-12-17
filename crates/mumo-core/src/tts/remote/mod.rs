@@ -36,7 +36,7 @@ pub(super) async fn synthesize(request: &Request, key: Option<&str>) -> Result<A
         .kind
         .spec()
         .synthesize
-        .ok_or("読み上げエンジンを確認できませんでした。")?;
+        .ok_or("tts.engine")?;
     run(request, key).await
 }
 

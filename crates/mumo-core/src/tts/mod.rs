@@ -56,21 +56,28 @@ pub async fn tts_list_voices(connection: Connection) -> Result<Vec<Voice>, Strin
     #[cfg(windows)]
     return os_windows::voices().await;
     #[cfg(not(windows))]
-    Err("この読み上げエンジンは Windows で使用できます。".into())
+    Err("tts.windows_only".into())
 }
 
-pub async fn tts_start(
+/// Register in caller order, even when workers poll the futures out of order.
+pub fn tts_start(
     service: &Arc<Service>,
     request: Request,
     on_event: UnboundedSender<PlaybackEvent>,
-) -> Result<(), String> {
-    validate_request(&request)?;
-    let Some(job) = service.begin(request.id.clone()) else {
-        return Ok(());
-    };
-    let result = speak(service, &job, request, on_event).await;
-    service.finish(&job);
-    if job.is_cancelled() { Ok(()) } else { result }
+) -> impl Future<Output = Result<(), String>> + use<> {
+    let service = Arc::clone(service);
+    let pending = validate_request(&request).map(|()| service.begin(request.id.clone()));
+    async move {
+        let Some(job) = pending? else {
+            return Ok(());
+        };
+        if job.is_cancelled() {
+            return Ok(());
+        }
+        let result = speak(&service, &job, request, on_event).await;
+        service.finish(&job);
+        if job.is_cancelled() { Ok(()) } else { result }
+    }
 }
 
 pub fn tts_stop(service: &Arc<Service>, id: String) -> Result<(), String> {

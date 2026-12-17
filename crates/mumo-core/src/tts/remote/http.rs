@@ -13,14 +13,14 @@ pub(super) const JSON_LIMIT: usize = 4 * 1024 * 1024;
 pub(super) const AUDIO_LIMIT: usize = 32 * 1024 * 1024;
 
 pub(super) fn parse_url(value: &str) -> Result<Url, String> {
-    let url = Url::parse(value.trim()).map_err(|_| "接続先 URL が正しくありません。")?;
+    let url = Url::parse(value.trim()).map_err(|_| "tts.url")?;
     if !url.has_host()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("接続先 URL にはホストと必要なパスのみを指定してください。".into());
+        return Err("tts.url_parts".into());
     }
     Ok(url)
 }
@@ -47,18 +47,16 @@ fn valid_web_endpoint(url: &Url) -> bool {
 pub(super) fn endpoint(connection: &Connection, parts: &[&str]) -> Result<Url, String> {
     let settings = connection.kind.spec().settings;
     let Some(address) = settings.address else {
-        return Err("このエンジンは接続先 URL を指定できません。".into());
+        return Err("tts.fixed_url".into());
     };
     let base = connection
         .url
         .as_deref()
         .or(settings.default_url)
-        .ok_or("接続先 URL を指定してください。")?;
+        .ok_or("tts.missing_url")?;
     let url = parse_url(base)?;
     if matches!(address, Address::LocalHttp) && !loopback(&url) {
-        return Err(
-            "このエンジンは同じ PC 上の接続先（localhost / 127.0.0.1）のみ指定できます。".into(),
-        );
+        return Err("tts.local_only".into());
     }
     endpoint_from_url(url, parts)
 }
@@ -69,10 +67,10 @@ pub(super) fn endpoint_from(base: &str, parts: &[&str]) -> Result<Url, String> {
 
 fn endpoint_from_url(mut url: Url, parts: &[&str]) -> Result<Url, String> {
     if !valid_web_endpoint(&url) {
-        return Err("同じ PC 以外の接続先には HTTPS を指定してください。".into());
+        return Err("tts.https".into());
     }
     url.path_segments_mut()
-        .map_err(|_| "接続先のパスが正しくありません。")?
+        .map_err(|_| "tts.path")?
         .pop_if_empty()
         .extend(parts);
     Ok(url)
@@ -88,9 +86,7 @@ fn build_client(is_loopback: bool, limit: Duration) -> Result<Client, String> {
     } else {
         builder
     };
-    builder
-        .build()
-        .map_err(|_| "読み上げ用の HTTP 接続を初期化できませんでした。".into())
+    builder.build().map_err(|_| "tts.http".into())
 }
 
 pub(super) fn client(url: &Url, limit: Duration) -> Result<Client, String> {
@@ -121,11 +117,11 @@ pub(super) fn client(url: &Url, limit: Duration) -> Result<Client, String> {
 
 pub(super) fn network_error(error: reqwest::Error) -> String {
     if error.is_timeout() {
-        "読み上げサーバーとの通信がタイムアウトしました。".into()
+        "tts.timeout".into()
     } else if error.is_connect() {
-        "読み上げサーバーに接続できませんでした。起動状態と URL を確認してください。".into()
+        "tts.connection".into()
     } else {
-        "読み上げサーバーとの通信に失敗しました。".into()
+        "tts.network".into()
     }
 }
 
@@ -136,23 +132,13 @@ pub(super) async fn checked(request: RequestBuilder) -> Result<Response, String>
 pub(super) fn check_status(response: Response) -> Result<Response, String> {
     match response.status() {
         status if status.is_success() => Ok(response),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(format!(
-            "読み上げサーバーの認証に失敗しました（{}）。",
-            response.status().as_u16()
-        )),
-        StatusCode::NOT_FOUND => {
-            Err("読み上げ API が見つかりません（404）。URL やモデルを確認してください。".into())
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            Err(format!("tts.auth:{}", response.status().as_u16()))
         }
-        StatusCode::TOO_MANY_REQUESTS => {
-            Err("読み上げサーバーのリクエスト上限に達しました（429）。".into())
-        }
-        StatusCode::SERVICE_UNAVAILABLE => {
-            Err("読み上げサーバーが準備中か混雑しています（503）。".into())
-        }
-        status => Err(format!(
-            "読み上げサーバーがエラーを返しました（{}）。",
-            status.as_u16()
-        )),
+        StatusCode::NOT_FOUND => Err("tts.not_found".into()),
+        StatusCode::TOO_MANY_REQUESTS => Err("tts.rate_limit".into()),
+        StatusCode::SERVICE_UNAVAILABLE => Err("tts.unavailable".into()),
+        status => Err(format!("tts.status:{}", status.as_u16())),
     }
 }
 
@@ -162,7 +148,7 @@ pub(super) async fn bounded(response: Response, limit: usize) -> Result<Vec<u8>,
     read_bounded(response, limit)
         .await
         .map_err(|err| match err {
-            BodyError::TooLarge => "読み上げサーバーの応答が大きすぎます。".into(),
+            BodyError::TooLarge => "tts.response_size".into(),
             BodyError::Network(err) => network_error(err),
         })
 }
@@ -179,8 +165,7 @@ pub(super) async fn json_body<T: serde::de::DeserializeOwned>(
     limit: usize,
 ) -> Result<T, String> {
     let bytes = bounded(response, limit).await?;
-    serde_json::from_slice(&bytes)
-        .map_err(|_| "読み上げサーバーの応答形式が正しくありません。".into())
+    serde_json::from_slice(&bytes).map_err(|_| "tts.response_format".into())
 }
 
 pub(super) fn bearer(request: RequestBuilder, api_key: Option<&str>) -> RequestBuilder {

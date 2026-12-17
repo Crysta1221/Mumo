@@ -319,7 +319,68 @@ pub enum SpeechEvent {
 }
 
 pub(crate) fn speech_error_message(error: String) -> String {
+    if let Some((code, detail)) = error.split_once(':') {
+        match code {
+            "tts.windows_start" => {
+                return ui_fmt!("speech_controller.error.windows_start", detail = detail);
+            }
+            "tts.windows_list" => {
+                return ui_fmt!("speech_controller.error.windows_list", detail = detail);
+            }
+            "tts.windows_synthesis" => {
+                return ui_fmt!("speech_controller.error.windows_synthesis", detail = detail);
+            }
+            "tts.auth" => return ui_fmt!("speech_controller.error.auth", detail = detail),
+            "tts.status" => return ui_fmt!("speech_controller.error.status", detail = detail),
+            _ => {}
+        }
+    }
     match error.as_str() {
+        "tts.credentials" => ui_text!("speech_controller.error.credentials"),
+        "tts.read_key" => ui_text!("speech_controller.error.read_key"),
+        "tts.invalid_key" => ui_text!("speech_controller.error.invalid_key"),
+        "tts.save_key" => ui_text!("speech_controller.error.save_key"),
+        "tts.delete_key" => ui_text!("speech_controller.error.delete_key"),
+        "tts.windows_only" => ui_text!("speech_controller.error.windows_only"),
+        "tts.windows_interrupted" => ui_text!("speech_controller.error.windows_interrupted"),
+        "tts.windows_voice" => ui_text!("speech_controller.error.windows_voice"),
+        "tts.windows_size" => ui_text!("speech_controller.error.windows_size"),
+        "tts.windows_truncated" => ui_text!("speech_controller.error.windows_truncated"),
+        "tts.interrupted" => ui_text!("speech_controller.error.interrupted"),
+        "tts.wav" => ui_text!("speech_controller.error.wav"),
+        "tts.decode" => ui_text!("speech_controller.error.decode"),
+        "tts.output" => ui_text!("speech_controller.error.output"),
+        "tts.voice_id" => ui_text!("speech_controller.error.voice_id"),
+        "tts.style_id" => ui_text!("speech_controller.error.style_id"),
+        "tts.gemini_key" => ui_text!("speech_controller.error.gemini_key"),
+        "tts.gemini_empty" => ui_text!("speech_controller.error.gemini_empty"),
+        "tts.gemini_format" => ui_text!("speech_controller.error.gemini_format"),
+        "tts.gemini_size" => ui_text!("speech_controller.error.gemini_size"),
+        "tts.url" => ui_text!("speech_controller.error.url"),
+        "tts.url_parts" => ui_text!("speech_controller.error.url_parts"),
+        "tts.fixed_url" => ui_text!("speech_controller.error.fixed_url"),
+        "tts.missing_url" => ui_text!("speech_controller.error.missing_url"),
+        "tts.local_only" => ui_text!("speech_controller.error.local_only"),
+        "tts.https" => ui_text!("speech_controller.error.https"),
+        "tts.path" => ui_text!("speech_controller.error.path"),
+        "tts.http" => ui_text!("speech_controller.error.http"),
+        "tts.timeout" => ui_text!("speech_controller.error.timeout"),
+        "tts.connection" => ui_text!("speech_controller.error.connection"),
+        "tts.network" => ui_text!("speech_controller.error.network"),
+        "tts.not_found" => ui_text!("speech_controller.error.not_found"),
+        "tts.rate_limit" => ui_text!("speech_controller.error.rate_limit"),
+        "tts.unavailable" => ui_text!("speech_controller.error.unavailable"),
+        "tts.response_size" => ui_text!("speech_controller.error.response_size"),
+        "tts.response_format" => ui_text!("speech_controller.error.response_format"),
+        "tts.engine" => ui_text!("speech_controller.error.engine"),
+        "tts.manual_voice" => ui_text!("speech_controller.error.manual_voice"),
+        "tts.model" => ui_text!("speech_controller.error.model"),
+        "tts.id" => ui_text!("speech_controller.error.id"),
+        "tts.empty_text" => ui_text!("speech_controller.error.empty_text"),
+        "tts.invalid_text" => ui_text!("speech_controller.error.invalid_text"),
+        "tts.rate" => ui_text!("speech_controller.error.rate"),
+        "tts.voice" => ui_text!("speech_controller.error.voice"),
+        "tts.missing_voice" => ui_text!("speech_controller.error.missing_voice"),
         tts::ANIWAFFLE_CREDIT_ERROR => ui_text!("settings.speech.aniwaffle.credit"),
         tts::ANIWAFFLE_LENGTH_ERROR => ui_text!("settings.speech.aniwaffle.length"),
         tts::ANIWAFFLE_KEY_ERROR => ui_text!("settings.speech.aniwaffle.key"),
@@ -388,19 +449,27 @@ impl EventEmitter<SpeechEvent> for SpeechController {}
 
 impl Drop for SpeechController {
     fn drop(&mut self) {
-        if let Some(status) = self.current.take()
-            && status.state.is_busy()
-        {
-            let service = self.service.clone();
-            let id = status.slot_id;
-            self.runtime.spawn_blocking(move || {
-                let _ = tts_stop(&service, id);
-            });
-        }
+        self.cancel_current();
     }
 }
 
+fn request_id(generation: u64) -> String {
+    format!("speech-{generation}")
+}
+
 impl SpeechController {
+    fn cancel_current(&mut self) {
+        if self
+            .current
+            .take()
+            .is_some_and(|status| status.state.is_busy())
+        {
+            // Stop only signals the job. Audio teardown stays on the playback worker.
+            let _ = tts_stop(&self.service, request_id(self.generation));
+        }
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     pub fn new(runtime: TokioHandle, cx: &mut Context<Self>) -> Self {
         let mut controller = Self {
             service: Arc::new(Service::default()),
@@ -438,7 +507,11 @@ impl SpeechController {
                 .presets
                 .iter()
                 .map(move |preset| SpeechPreset {
-                    name: preset.name,
+                    name: if engine.kind == Engine::SpeechApi && preset.model.is_none() {
+                        ui_text!("settings.speech.engine.speech_api")
+                    } else {
+                        preset.name
+                    },
                     kind: engine.kind,
                     url: preset.url,
                     model: preset.model,
@@ -560,7 +633,7 @@ impl SpeechController {
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
             let _ = weak.update(cx, |this, cx| {
-                let error = this.system_voices.finish(result);
+                let error = this.system_voices.finish(result).map(speech_error_message);
                 cx.emit(SpeechEvent::SystemVoicesUpdated { error });
                 cx.notify();
             });
@@ -569,16 +642,7 @@ impl SpeechController {
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        self.generation = self.generation.wrapping_add(1);
-        let prev = self.current.take();
-        if let Some(status) = prev {
-            let service = self.service.clone();
-            let runtime = self.runtime.clone();
-            let slot = status.slot_id;
-            runtime.spawn_blocking(move || {
-                let _ = tts_stop(&service, slot);
-            });
-        }
+        self.cancel_current();
         cx.emit(SpeechEvent::Updated);
         cx.notify();
     }
@@ -672,17 +736,7 @@ impl SpeechController {
             )
         };
 
-        if let Some(prev) = self.current.take()
-            && prev.state.is_busy()
-        {
-            let service = self.service.clone();
-            let prev_id = prev.slot_id;
-            self.runtime.spawn_blocking(move || {
-                let _ = tts_stop(&service, prev_id);
-            });
-        }
-
-        self.generation = self.generation.wrapping_add(1);
+        self.cancel_current();
         let play_gen = self.generation;
         self.current = Some(SpeechStatus {
             slot_id: slot_id.clone(),
@@ -701,7 +755,7 @@ impl SpeechController {
         let runtime = self.runtime.clone();
         let request = Request {
             gemini_provider_id,
-            id: slot_id.clone(),
+            id: request_id(play_gen),
             connection,
             voice_id,
             text,
@@ -721,9 +775,9 @@ impl SpeechController {
             }
         });
 
+        let playback = tts_start(&service, request, raw_tx);
         runtime.spawn(async move {
-            let outcome = tts_start(&service, request, raw_tx).await;
-            match outcome {
+            match playback.await {
                 Ok(()) => {
                     let _ = tx.send(InternalEvent::Done);
                 }

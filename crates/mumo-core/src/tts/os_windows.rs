@@ -37,9 +37,8 @@ async fn run_mta<T: Send + 'static>(
                 .and_then(|_apartment| work());
             let _ = tx.send(result);
         })
-        .map_err(|e| format!("Windows の読み上げを開始できませんでした: {e}"))?;
-    rx.await
-        .map_err(|_| "Windows の読み上げが中断されました。")?
+        .map_err(|e| format!("tts.windows_start:{e}"))?;
+    rx.await.map_err(|_| "tts.windows_interrupted")?
 }
 
 fn installed() -> WinResult<Vec<(VoiceInformation, Voice)>> {
@@ -61,7 +60,7 @@ pub(super) async fn voices() -> Result<Vec<Voice>, String> {
     run_mta(|| {
         installed()
             .map(|voices| voices.into_iter().map(|(_, voice)| voice).collect())
-            .map_err(|e| format!("Windows の音声一覧を取得できませんでした: {e}"))
+            .map_err(|e| format!("tts.windows_list:{e}"))
     })
     .await
 }
@@ -96,10 +95,7 @@ fn synthesize_on_mta(
             .min_by_key(|(rank, _)| *rank)
             .map(|(_, entry)| entry)
             .ok_or_else(|| {
-                windows::core::Error::new(
-                    windows::Win32::Foundation::E_FAIL,
-                    "この言語に対応した音声が見つかりません",
-                )
+                windows::core::Error::new(windows::Win32::Foundation::E_FAIL, "tts.windows_voice")
             })?;
         synth.SetVoice(native)?;
         synth.Options()?.SetSpeakingRate(f64::from(rate))?;
@@ -110,7 +106,7 @@ fn synthesize_on_mta(
         if size > 64 * 1024 * 1024 {
             return Err(windows::core::Error::new(
                 windows::Win32::Foundation::E_FAIL,
-                "音声のサイズが上限を超えました。",
+                "tts.windows_size",
             ));
         }
         let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
@@ -118,14 +114,20 @@ fn synthesize_on_mta(
         if u64::from(count) != size {
             return Err(windows::core::Error::new(
                 windows::Win32::Foundation::E_FAIL,
-                "音声データが途中で終了しました。",
+                "tts.windows_truncated",
             ));
         }
         let mut bytes = vec![0; count as usize];
         reader.ReadBytes(&mut bytes)?;
         Ok(bytes)
     })();
-    result.map_err(|e| format!("Windows の音声を合成できませんでした: {e}"))
+    result.map_err(|e| {
+        let message = e.message();
+        match message.as_str() {
+            "tts.windows_voice" | "tts.windows_size" | "tts.windows_truncated" => message,
+            _ => format!("tts.windows_synthesis:{e}"),
+        }
+    })
 }
 
 #[cfg(test)]

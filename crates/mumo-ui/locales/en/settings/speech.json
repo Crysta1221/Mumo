@@ -31,8 +31,6 @@
   "language_voices.connection_edit": "Edit Connection",
   "language_voices.external_voice": "Voice for {lang_name}",
   "language_voices.os_default": "Auto (OS default)",
-  "playback.stop_accessible_suffix": " stop test playback",
-  "playback.test_accessible_suffix": " test playback",
   "playback.stop": "Stop",
   "playback.test": "Test",
   "language_voices.language_delete": "Remove language",
@@ -52,5 +50,11 @@
   "language_voices.voice_none_for_lang": "No voice available for this language",
   "language_voices.voice_select": "Select voice",
   "speech_rate": "Speech Rate",
-  "voice": "Voice"
+  "voice": "Voice",
+  "playback.stop_accessible": "Stop test playback for {lang_name}",
+  "playback.test_accessible": "Test playback for {lang_name}",
+  "engine.speech_api": "OpenAI Speech compatible",
+  "engine.voicevox": "VOICEVOX compatible",
+  "engine.gemini_hint": "Connects to the Google Gemini API.",
+  "validation.gemini_key": "Enter a Gemini API key."
 }

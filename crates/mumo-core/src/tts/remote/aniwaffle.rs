@@ -27,10 +27,7 @@ pub(in crate::tts) const SPEC: EngineSpec = EngineSpec {
         })
     }),
     ..EngineSpec::new(EngineSettings {
-        api_key: Some(ApiKeyRule {
-            required: true,
-            missing_message: None,
-        }),
+        api_key: Some(ApiKeyRule { required: true }),
         model_choice: ModelChoice::Optional,
         manual_voice_fallback: true,
         languages: &["ja", "en"],

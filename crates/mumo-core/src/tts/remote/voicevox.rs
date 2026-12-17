@@ -21,7 +21,7 @@ pub(in crate::tts) const SPEC: EngineSpec = EngineSpec {
         address: Some(Address::Http),
         always_show_label: true,
         ..EngineSettings::new(
-            "VOICEVOX 互換",
+            "VOICEVOX",
             &[
                 preset("VOICEVOX", Some(DEFAULT_URL), None),
                 preset("VOICEVOX Nemo", Some("http://127.0.0.1:50121"), None),
@@ -93,10 +93,7 @@ pub(super) async fn voices(
 #[cfg(any(windows, test))]
 async fn synthesize(request: &Request) -> Result<Audio, String> {
     let connection = &request.connection;
-    let speaker: i64 = request
-        .voice_id
-        .parse()
-        .map_err(|_| "音声 ID が正しくありません。")?;
+    let speaker: i64 = request.voice_id.parse().map_err(|_| "tts.voice_id")?;
     let speaker = speaker.to_string();
     let mut query_url = endpoint(connection, &["audio_query"])?;
     query_url

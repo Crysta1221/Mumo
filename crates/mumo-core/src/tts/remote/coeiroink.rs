@@ -28,13 +28,8 @@ pub(in crate::tts) const SPEC: EngineSpec = EngineSpec {
 #[cfg(any(windows, test))]
 async fn synthesize(request: &Request) -> Result<Audio, String> {
     let connection = &request.connection;
-    let (speaker, style) = request
-        .voice_id
-        .split_once(':')
-        .ok_or("音声 ID が正しくありません。")?;
-    let style: i64 = style
-        .parse()
-        .map_err(|_| "音声スタイル ID が正しくありません。")?;
+    let (speaker, style) = request.voice_id.split_once(':').ok_or("tts.voice_id")?;
+    let style: i64 = style.parse().map_err(|_| "tts.style_id")?;
     let url = endpoint(connection, &["v1", "synthesis"])?;
     let post = client(&url, SYNTH_TIMEOUT)?.post(url).json(&json!({
         "speakerUuid": speaker, "styleId": style, "text": request.text,

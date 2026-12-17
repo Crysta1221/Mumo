@@ -138,7 +138,7 @@ async fn aniwaffle_requires_credentials_without_changing_speech_api_requirements
         synthesize(&request(legacy, "fixture"), None)
             .await
             .unwrap_err(),
-        "読み上げモデルを設定してください。",
+        "tts.model",
     );
 }
 

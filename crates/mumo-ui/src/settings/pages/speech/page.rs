@@ -103,8 +103,11 @@ impl SettingsView {
 
         let p = self.palette;
         let Some(speech_ctrl) = self.speech.clone() else {
-            return empty_note(ui_text!("settings.speech.language_voices.speech_feature"), &p)
-                .into_any_element();
+            return empty_note(
+                ui_text!("settings.speech.language_voices.speech_feature"),
+                &p,
+            )
+            .into_any_element();
         };
 
         // Return early for ConnectionEditor before syncing main-page lists and row inputs.
@@ -207,7 +210,7 @@ impl SettingsView {
             for preset in ctrl_ref.presets() {
                 if !preset_added(&preset, connections) {
                     preset_items
-                        .push(PopoverItem::new(preset.name, preset.name).with_group(group_label));
+                        .push(PopoverItem::new(preset.id(), preset.name).with_group(group_label));
                 }
             }
             preset_items.sort_by_cached_key(|item| item.label.to_lowercase());
@@ -235,6 +238,15 @@ impl SettingsView {
 
         let used_set: HashSet<&str> = lang_codes.iter().map(String::as_str).collect();
         st.retain_languages(&used_set);
+        let locale = crate::i18n::current_locale_id();
+        if st.engine_list_locale != locale {
+            st.engine_list_locale = locale;
+            for list in st.row_engine_lists.values() {
+                list.update(cx, |list, cx| {
+                    list.set_search_title(ui_text!("settings.models.model"), window, cx);
+                });
+            }
+        }
         let mut add_lang_items: Vec<PopoverItem> = LANGUAGES
             .iter()
             .filter(|lang| !used_set.contains(lang.code))
@@ -397,9 +409,13 @@ impl SettingsView {
         } else {
             for (index, conn) in connections.iter().enumerate() {
                 let engine_meta = ctrl_read.engine_meta(&conn.kind);
-                let label_text = engine_meta.map_or(conn.kind.as_str(), |m| m.label);
+                let label_text = match Engine::from_id(&conn.kind) {
+                    Some(Engine::SpeechApi) => ui_text!("settings.speech.engine.speech_api"),
+                    Some(Engine::Voicevox) => ui_text!("settings.speech.engine.voicevox"),
+                    _ => engine_meta.map_or(conn.kind.as_str(), |m| m.label),
+                };
                 let show_kind =
-                    engine_meta.is_some_and(|m| m.always_show_label || m.label != conn.name);
+                    engine_meta.is_some_and(|m| m.always_show_label || label_text != conn.name);
                 let subtitle = [
                     show_kind.then_some(label_text),
                     conn.url.as_deref().filter(|u| !u.is_empty()),
@@ -469,7 +485,9 @@ impl SettingsView {
         let lang_heading = section_heading()
             .child(row_copy(
                 ui_text!("settings.speech.language_voices.language_voice"),
-                Some(ui_text!("settings.speech.language_voices.language_voice_desc")),
+                Some(ui_text!(
+                    "settings.speech.language_voices.language_voice_desc"
+                )),
                 &p,
             ))
             .child(
@@ -668,14 +686,17 @@ impl SettingsView {
                     mumo_icon_button(
                         ("speech-test", index),
                         if busy { I::Stop } else { I::SpeakerHigh },
-                        format!(
-                            "{lang_name}{}",
-                            if busy {
-                                ui_text!("settings.speech.playback.stop_accessible_suffix")
-                            } else {
-                                ui_text!("settings.speech.playback.test_accessible_suffix")
-                            }
-                        ),
+                        if busy {
+                            ui_fmt!(
+                                "settings.speech.playback.stop_accessible",
+                                lang_name = lang_name
+                            )
+                        } else {
+                            ui_fmt!(
+                                "settings.speech.playback.test_accessible",
+                                lang_name = lang_name
+                            )
+                        },
                         ButtonSize::IconSm,
                         &p,
                     )
@@ -829,11 +850,9 @@ impl SettingsView {
                 .px(px(12.))
                 .text_role(TextRole::ControlCompact)
                 .text_color(rgb(p.muted_foreground.rgb()))
-                .child(
-                    div()
-                        .truncate()
-                        .child(ui_text!("settings.speech.language_voices.voice_none_for_lang")),
-                )
+                .child(div().truncate().child(ui_text!(
+                    "settings.speech.language_voices.voice_none_for_lang"
+                )))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -929,7 +948,10 @@ impl SettingsView {
         {
             let label = route.voice_label.as_deref().unwrap_or(id);
             let message = if cached.is_some() {
-                ui_fmt!("settings.speech.language_voices.missing_voice", voice = label)
+                ui_fmt!(
+                    "settings.speech.language_voices.missing_voice",
+                    voice = label
+                )
             } else {
                 ui_fmt!("settings.speech.language_voices.saved_voice", voice = label)
             };
@@ -945,7 +967,9 @@ impl SettingsView {
                 div()
                     .text_role(TextRole::Helper)
                     .text_color(rgb(p.muted_foreground.rgb()))
-                    .child(ui_text!("settings.speech.language_voices.voice_none_for_lang")),
+                    .child(ui_text!(
+                        "settings.speech.language_voices.voice_none_for_lang"
+                    )),
             );
         }
         controls_col

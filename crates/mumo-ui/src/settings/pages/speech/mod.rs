@@ -28,6 +28,7 @@ use crate::{
     speech_controller::{
         OsVoicesStatus, SavedTtsConnection, SavedTtsRoute, SpeechController, SpeechPreset,
         allows_voice_input, load_connections, load_extra_languages, load_os_voices, load_routes,
+        speech_error_message,
     },
 };
 
@@ -148,6 +149,7 @@ pub(in crate::settings) fn classify_connection_voice_availability(
 pub(in crate::settings) struct SpeechState {
     pub(in crate::settings) add_conn_list: Entity<ListPopoverList>,
     pub(in crate::settings) add_lang_list: Entity<ListPopoverList>,
+    engine_list_locale: &'static str,
     row_engine_lists: HashMap<String, Entity<ListPopoverList>>,
     pub(in crate::settings) row_voice_lists: HashMap<String, Entity<ListPopoverList>>,
     pub(in crate::settings) manual_voice_inputs: HashMap<String, Entity<InputState>>,
@@ -163,15 +165,20 @@ impl SpeechState {
             ListPopoverList::new(ui_text!("settings.speech.fields.engine"), true, window, cx)
         });
         let add_lang_list = cx.new(|cx| {
-            ListPopoverList::new(ui_text!("settings.speech.fields.language"), true, window, cx)
+            ListPopoverList::new(
+                ui_text!("settings.speech.fields.language"),
+                true,
+                window,
+                cx,
+            )
         });
         let mut subs = Vec::new();
         subs.push(cx.subscribe_in(
             &add_conn_list,
             window,
             |this, _, ev: &ListPopoverSelected, window, cx| {
-                if let ListPopoverSelected::Item(preset_name) = ev {
-                    this.speech_pick_preset(preset_name, window, cx);
+                if let ListPopoverSelected::Item(preset_id) = ev {
+                    this.speech_pick_preset(preset_id, window, cx);
                 }
             },
         ));
@@ -187,6 +194,7 @@ impl SpeechState {
         Self {
             add_conn_list,
             add_lang_list,
+            engine_list_locale: crate::i18n::current_locale_id(),
             row_engine_lists: HashMap::new(),
             row_voice_lists: HashMap::new(),
             manual_voice_inputs: HashMap::new(),
@@ -271,9 +279,7 @@ impl SpeechState {
             let initial = route.voice_id.clone().unwrap_or_default();
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder(ui_text!(
-                        "settings.speech.fields.voice_id_placeholder"
-                    ))
+                    .placeholder(ui_text!("settings.speech.fields.voice_id_placeholder"))
                     .default_value(initial)
             });
             let code_owned = code.to_owned();

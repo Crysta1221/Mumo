@@ -95,12 +95,11 @@ impl SpeechConnectionEditor {
             && (key_editing || (meta.api_key.is_some_and(|rule| rule.required) && !self.key_saved))
         {
             return Err(InvalidSpeechEdit {
-                message: meta
-                    .api_key
-                    .and_then(|rule| rule.missing_message)
-                    .unwrap_or(ui_text!(
-                        "settings.speech.validation.api_key_input_required"
-                    )),
+                message: if self.initial.kind == Engine::Gemini.id() {
+                    ui_text!("settings.speech.validation.gemini_key")
+                } else {
+                    ui_text!("settings.speech.validation.api_key_input_required")
+                },
                 field: Some(self.key_input.field().clone()),
             });
         }
@@ -147,14 +146,14 @@ impl SpeechConnectionEditor {
 impl SettingsView {
     pub(in crate::settings) fn speech_pick_preset(
         &mut self,
-        preset_name: &str,
+        preset_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(speech) = &self.speech else {
             return;
         };
-        let preset = speech.read(cx).presets().find(|p| p.name == preset_name);
+        let preset = speech.read(cx).presets().find(|p| p.id() == preset_id);
         let Some(preset) = preset else {
             return;
         };
@@ -241,7 +240,7 @@ impl SettingsView {
                             Err(error) => {
                                 // Unknown key presence must not allow changing the destination.
                                 st.editor = None;
-                                this.error(error, cx);
+                                this.error(speech_error_message(error), cx);
                             }
                         }
                         cx.notify();
@@ -295,7 +294,7 @@ impl SettingsView {
                         editor.original_key = key;
                         field.field().focus_handle(cx).focus(window, cx);
                     }
-                    Err(error) => this.error(error, cx),
+                    Err(error) => this.error(speech_error_message(error), cx),
                 }
                 cx.notify();
             });
@@ -400,16 +399,13 @@ impl SettingsView {
                     }
                 }
                 if let Err(err) = result {
-                    this.error(err, cx);
+                    this.error(speech_error_message(err), cx);
                 } else {
                     if let Some(ctrl) = &this.speech {
                         ctrl.update(cx, |c, _| c.invalidate_catalogs(&id));
                     }
                     cx.emit(SettingsEvent::Changed(SettingsChange::Speech));
-                    this.status(
-                        ui_text!("settings.providers.deletion.key_removed"),
-                        cx,
-                    );
+                    this.status(ui_text!("settings.providers.deletion.key_removed"), cx);
                 }
                 cx.notify();
             });
@@ -509,7 +505,7 @@ impl SettingsView {
                     this.error(
                         ui_fmt!(
                             "settings.navigation.settings_save_error",
-                            error = error
+                            error = speech_error_message(error.to_string())
                         ),
                         cx,
                     );

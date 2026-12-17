@@ -27,12 +27,8 @@ pub(in crate::tts) const SPEC: EngineSpec = EngineSpec {
     #[cfg(windows)]
     linked_provider_key: true,
     ..EngineSpec::new(EngineSettings {
-        api_key: Some(ApiKeyRule {
-            required: true,
-            missing_message: Some("Gemini API キーを入力してください"),
-        }),
+        api_key: Some(ApiKeyRule { required: true }),
         model_choice: ModelChoice::Manual,
-        hint: Some("Google の Gemini API に接続します。"),
         ..EngineSettings::new(
             "Gemini TTS",
             &[preset("Gemini TTS", None, Some(DEFAULT_GEMINI_MODEL))],
@@ -68,7 +64,7 @@ fn voices() -> &'static [Voice] {
 
 #[cfg(any(windows, test))]
 async fn synthesize(request: &Request, key: Option<&str>) -> Result<Audio, String> {
-    let key = key.ok_or("Gemini の API キーを設定してください。")?;
+    let key = key.ok_or("tts.gemini_key")?;
     let url = reqwest::Url::parse(GEMINI_ENDPOINT).expect("valid Gemini URL");
     let post = client(&url, SYNTH_TIMEOUT)?
         .post(url)
@@ -136,12 +132,10 @@ pub(super) fn gemini_audio(response: &Value) -> Result<Vec<u8>, String> {
         .filter(|part| part["type"] == "audio")
         .filter_map(|part| part["data"].as_str())
         .next_back()
-        .ok_or("Gemini の応答に音声が含まれていません。")?;
-    let bytes = STANDARD
-        .decode(audio)
-        .map_err(|_| "Gemini の音声形式が正しくありません。")?;
+        .ok_or("tts.gemini_empty")?;
+    let bytes = STANDARD.decode(audio).map_err(|_| "tts.gemini_format")?;
     if bytes.len() > AUDIO_LIMIT {
-        return Err("Gemini の音声データが大きすぎます。".into());
+        return Err("tts.gemini_size".into());
     }
     Ok(bytes)
 }

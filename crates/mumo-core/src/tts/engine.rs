@@ -90,8 +90,6 @@ pub enum Address {
 #[serde(rename_all = "camelCase")]
 pub struct ApiKeyRule {
     pub required: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub missing_message: Option<&'static str>,
 }
 
 /// A named starting point for a connection: a vendor on an engine, with its usual address.
@@ -133,8 +131,6 @@ pub struct EngineSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_key: Option<ApiKeyRule>,
     pub always_show_label: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hint: Option<&'static str>,
     pub presets: &'static [Preset],
     #[serde(skip)]
     pub(super) default_url: Option<&'static str>,
@@ -152,7 +148,6 @@ impl EngineSettings {
             address: None,
             api_key: None,
             always_show_label: false,
-            hint: None,
             presets,
             default_url: None,
             languages: &[],
@@ -230,7 +225,7 @@ impl EngineSpec {
     }
 }
 
-const SYSTEM: EngineSpec = EngineSpec::new(EngineSettings::new("OS 標準", &[]));
+const SYSTEM: EngineSpec = EngineSpec::new(EngineSettings::new("System", &[]));
 
 impl Engine {
     pub(super) fn needs_voice(self) -> bool {

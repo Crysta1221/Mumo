@@ -322,3 +322,25 @@ fn system_voice_reload_is_single_flight_and_keeps_the_last_snapshot_while_pendin
     assert!(catalog.finish(Ok(Vec::new())).is_none());
     assert_eq!(catalog.status, OsVoicesStatus::Loaded);
 }
+
+#[test]
+fn replay_uses_distinct_valid_request_ids() {
+    let service = Arc::new(Service::default());
+    assert_ne!(request_id(1), request_id(2));
+    for generation in [1, 2, u64::MAX] {
+        tts_stop(&service, request_id(generation)).unwrap();
+    }
+}
+
+#[test]
+fn speech_errors_localize_validation_and_keep_diagnostics() {
+    assert_eq!(
+        speech_error_message("tts.id".into()),
+        ui_text!("speech_controller.error.id")
+    );
+    assert!(speech_error_message("tts.auth:401".into()).contains("401"));
+    assert_eq!(
+        speech_error_message("device: disconnected".into()),
+        "device: disconnected"
+    );
+}

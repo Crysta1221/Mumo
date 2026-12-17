@@ -54,12 +54,12 @@ pub(super) async fn speak(
         let job = job.clone();
         tokio::task::spawn_blocking(move || play_ordered(&service, &job, audio, on_event))
             .await
-            .map_err(|_| "読み上げ処理が中断されました。")?
+            .map_err(|_| "tts.interrupted")?
     }
     #[cfg(not(windows))]
     {
         let _ = (service, job, request, on_event);
-        Err("この読み上げエンジンは Windows で使用できます。".into())
+        Err("tts.windows_only".into())
     }
 }
 
@@ -78,13 +78,11 @@ fn play_ordered(
         return Ok(());
     }
     if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err("読み上げエンジンの応答が WAV 音声ではありません。".into());
+        return Err("tts.wav".into());
     }
-    let source = rodio::Decoder::try_from(Cursor::new(bytes))
-        .map_err(|_| "読み上げ音声をデコードできませんでした。")?;
+    let source = rodio::Decoder::try_from(Cursor::new(bytes)).map_err(|_| "tts.decode")?;
     if stream.is_none() {
-        let mut device = rodio::DeviceSinkBuilder::open_default_sink()
-            .map_err(|_| "音声の出力先を開けませんでした。")?;
+        let mut device = rodio::DeviceSinkBuilder::open_default_sink().map_err(|_| "tts.output")?;
         device.log_on_drop(false);
         *stream = Some(device);
     }

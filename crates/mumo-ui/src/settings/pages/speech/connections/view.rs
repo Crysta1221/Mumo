@@ -16,7 +16,8 @@ impl SettingsView {
             return div().into_any_element();
         };
         let meta = speech_ctrl.read(cx).engine_meta(&ed.initial.kind);
-        let hint = meta.and_then(|m| m.hint);
+        let hint = (ed.initial.kind == Engine::Gemini.id())
+            .then(|| ui_text!("settings.speech.engine.gemini_hint"));
         let address_kind = meta.and_then(|m| m.address);
         let has_auth = meta.is_some_and(|m| m.api_key.is_some());
         let busy = ed.busy();
@@ -51,10 +52,7 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(field_label(
-                        ui_text!("settings.speech.fields.base_url"),
-                        &p,
-                    ))
+                    .child(field_label(ui_text!("settings.speech.fields.base_url"), &p))
                     .child(input_shell(&p, Input::new(&ed.url_input)))
                     .into_any_element(),
             );
@@ -66,10 +64,7 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(field_label(
-                        ui_text!("settings.speech.fields.model"),
-                        &p,
-                    ))
+                    .child(field_label(ui_text!("settings.speech.fields.model"), &p))
                     .child(input_shell(&p, Input::new(&ed.model_input)))
                     .into_any_element(),
             );
