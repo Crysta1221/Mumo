@@ -9,7 +9,7 @@ use super::{
         should_show_quantization_picker, variant_viewport_height,
     },
     installed_repo,
-    jobs::download_feedback,
+    jobs::{download_feedback, validate_search},
     preferred_variant_file,
 };
 
@@ -73,6 +73,30 @@ fn recommendations_disable_installed_repositories_regardless_of_case_or_variant(
     assert!(installed_repo(&installed, "Qwen/Qwen3-4B-GGUF"));
     assert!(!installed_repo(&installed, PRIMARY_LOCAL_MODEL_REPO));
     assert!(!installed_repo(&[], "Qwen/Qwen3-4B-GGUF"));
+}
+
+#[test]
+fn search_rejects_installed_repository_ids_and_hub_urls() {
+    let installed = [InstalledModel {
+        id: "test".into(),
+        repo: PRIMARY_LOCAL_MODEL_REPO.into(),
+        file: "plamo-3-translate-0.8b-Q4_K_M.gguf".into(),
+        size: 1,
+        profile: managed_local::Profile::Plamo,
+    }];
+    for source in [
+        "  pfnet/plamo-3-translate-0.8b-gguf  ",
+        "https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/tree/main",
+        "https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/model.gguf",
+    ] {
+        assert_eq!(
+            validate_search(&installed, source).unwrap_err(),
+            ui_text!("settings.providers.local_models.already_installed")
+        );
+    }
+    assert!(validate_search(&installed, "pfnet/plamo-3-translate-2b-GGUF").is_ok());
+    assert!(validate_search(&[], PRIMARY_LOCAL_MODEL_REPO).is_ok());
+    assert!(validate_search(&installed, " ").is_err());
 }
 
 #[test]

@@ -2,7 +2,7 @@ mod dialog;
 mod view;
 
 use crate::settings::{SettingsChange, SettingsSection, SettingsView, flag, format_bytes, parts};
-use crate::snapshot_download::DownloadPhase;
+use crate::components::snapshot_download::DownloadPhase;
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, flag_image, icon, icon_weighted, spinning_svg},
     components::{

@@ -30,6 +30,7 @@
   "auth_mode.x_api_key": "x-api-key header",
   "auth_mode.api_key": "api-key header",
   "local_models.input_required": "Please enter a Hugging Face repository ID.",
+  "local_models.already_installed": "This model is already installed.",
   "fields.optional_key_placeholder": "Optional (leave blank if not required)",
   "fields.key": "Key",
   "auth_mode.protocol_default": "Protocol default",

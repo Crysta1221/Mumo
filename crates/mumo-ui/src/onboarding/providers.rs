@@ -1,3 +1,5 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use crate::components::provider_options::{
     GATEWAY_KINDS, ProviderOptions, ProviderValues, requires_api_key,
 };
@@ -15,12 +17,13 @@ use gpui_kit::{
 };
 use mumo_core::{
     byok::{
-        models::byok_test_connection,
-        oauth::{OAuthStatus, sign_out_chatgpt_oauth},
-        types::{AuthMode, ByokErrorKind, ProviderKind},
+        keys::byok_store_api_key,
+        models::{byok_fetch_models, byok_test_connection},
+        oauth::{OAuthStatus, sign_out_chatgpt_oauth, start_chatgpt_oauth},
+        types::{AuthMode, ByokErrorKind, ProviderKind, ProviderTransport},
     },
     paths::AppPaths,
-    storage::{ProviderConnectionStatus, ProviderFile, ProviderStore},
+    storage::{ProviderConnectionStatus, ProviderFile, ProviderStore, SettingsFile, SettingsStore},
 };
 
 use crate::{
@@ -37,17 +40,16 @@ use crate::{
     providers::{
         Draft, MissingField, OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, SetupMode,
         api_key_guide, format_byok_error, key_placeholder, mark_chatgpt_welcome, option_values,
-        refresh_models, register_provider_id, render_api_key_guide, render_chatgpt_sign_in_button,
-        render_chatgpt_usage_banner, render_chatgpt_welcome, save_edit, sign_in,
+        register_provider_id, render_api_key_guide, render_chatgpt_sign_in_button,
+        render_chatgpt_usage_banner, render_chatgpt_welcome,
     },
     settings::{
         SettingsChange,
         parts::{
-            SETTINGS_CARD_RADIUS, field_label, group_row, group_surface, input_shell, logo_tile,
-            row_copy, surface_border,
+            field_label, group_row, group_surface, input_shell, logo_tile, row_copy, surface_border,
         },
     },
-    turn_config::local_model_label,
+    turn_config::{local_model_label, merge_discovered_models},
 };
 
 use super::{OnboardingView, Step};
@@ -65,7 +67,7 @@ pub(super) struct OnboardingProviderEditor {
     pub(super) key_guide_open: bool,
     pub(super) testing: bool,
     pub(super) saving: bool,
-    pub(super) key_saved: bool,
+    previous: Option<ProviderFile>,
     pub(super) oauth_status: OAuthStatus,
     pub(super) oauth_signing_in: bool,
     pub(super) models_fetch_failed: bool,
@@ -90,6 +92,19 @@ impl OnboardingProviderEditor {
         ProviderPreset::by_id(&self.preset_id).is_some_and(|preset| preset.is_local_server)
     }
 
+    fn focus(&self, window: &mut Window, cx: &mut Context<OnboardingView>) {
+        let input = if self.is_gateway {
+            &self.name_input
+        } else if self.is_local_server() {
+            &self.url_input
+        } else if self.options.shows_key(false) {
+            self.key_input.field()
+        } else {
+            return;
+        };
+        input.focus_handle(cx).focus(window, cx);
+    }
+
     pub(super) fn set_inputs_disabled(&self, disabled: bool, cx: &mut Context<OnboardingView>) {
         for input in [&self.name_input, &self.url_input, self.key_input.field()] {
             input.update(cx, |state, cx| state.set_disabled(disabled, cx));
@@ -99,6 +114,19 @@ impl OnboardingProviderEditor {
 }
 
 impl LocalModelHost for OnboardingView {
+    const QUEUE_ONLY: bool = true;
+
+    fn confirm_local_variant(&mut self, cx: &mut Context<Self>) {
+        self.queue_local_variant(cx);
+    }
+
+    fn planned_file(&self, repo: &str) -> Option<String> {
+        self.local_plan
+            .pending()
+            .find(|(repository, _)| repository.repo.eq_ignore_ascii_case(repo))
+            .map(|(_, variant)| variant.file.clone())
+    }
+
     fn local_state(&mut self) -> Option<&mut LocalModelsState> {
         self.local_setup.as_mut()
     }
@@ -142,25 +170,95 @@ impl LocalModelHost for OnboardingView {
         } else {
             self.focus.focus(window, cx);
         }
-        self.start_local_transition(page != LocalPage::Library, cx);
+        self.start_local_transition(cx);
     }
 }
 
-enum OnboardingSaveOutcome {
-    Success,
-    FailedAtSave(String),
-    FailedAtModelFetch {
-        provider_id: String,
-        key_saved: bool,
-        err: String,
-        usage_limit: bool,
-    },
+#[derive(Clone)]
+pub(super) struct PendingProvider {
+    pub(super) file: ProviderFile,
+    previous: Option<ProviderFile>,
+    key: Option<String>,
 }
 
-fn preset_is_ready(provider: &ProviderFile) -> bool {
-    provider.enabled
-        && !provider.models.is_empty()
-        && provider.connection_status() != Some(ProviderConnectionStatus::Failed)
+impl PendingProvider {
+    pub(super) fn from_saved_for_model_retry(file: &ProviderFile) -> Self {
+        Self {
+            file: file.clone(),
+            previous: Some(file.clone()),
+            key: None,
+        }
+    }
+
+    pub(super) fn can_retry_models(&self) -> bool {
+        self.file.enabled
+            && ProviderTransport::from_file(&self.file).is_some_and(|transport| {
+                transport.kind != ProviderKind::ManagedLocal
+                    && (transport.auth_mode == AuthMode::None
+                        || (transport.auth_mode != AuthMode::OAuth
+                            && self.key.as_ref().is_some_and(|key| !key.trim().is_empty()))
+                        || self
+                            .previous
+                            .as_ref()
+                            .and_then(ProviderTransport::from_file)
+                            .as_ref()
+                            == Some(&transport))
+            })
+    }
+
+    pub(super) async fn retry_models(&mut self, paths: &AppPaths) -> Result<(), String> {
+        if !self.can_retry_models() {
+            return Err(ui_text!("settings.providers.refresh.connection_auth_error").to_owned());
+        }
+        if let Some(previous) = &self.previous {
+            // Retry only the same saved connection that supplied the credentials.
+            ProviderStore::new(paths)
+                .check_current(previous)
+                .map_err(|err| err.to_string())?;
+        }
+        self.fetch_models().await
+    }
+
+    async fn fetch_models(&mut self) -> Result<(), String> {
+        let input = ProviderTransport::from_file(&self.file)
+            .ok_or_else(|| ui_text!("settings.providers.refresh.connection_auth_error").to_owned())?
+            .fetch_models_input(self.key.clone());
+        let fetched = byok_fetch_models(input).await;
+        self.file.models = merge_discovered_models(&self.file.models, fetched)?;
+        let fetched_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        self.file.record_connection_result(Some(fetched_at));
+        Ok(())
+    }
+
+    pub(super) fn commit(
+        &self,
+        paths: &AppPaths,
+        settings: &SettingsStore,
+        edit: impl FnOnce(&mut SettingsFile),
+    ) -> std::io::Result<()> {
+        ProviderStore::new(paths).save_edit(&self.file, self.previous.as_ref(), false, || {
+            settings.patch_with_cleanup(
+                |settings| {
+                    register_provider_id(settings, &self.file.id);
+                    if self.file.auth_mode() == Some(AuthMode::OAuth) {
+                        mark_chatgpt_welcome(settings);
+                    }
+                    edit(settings);
+                },
+                || {
+                    if let Some(key) = self.key.as_deref() {
+                        byok_store_api_key(&self.file.id, Some(key))
+                            .map_err(std::io::Error::other)?;
+                    }
+                    Ok(())
+                },
+            )
+        })?;
+        Ok(())
+    }
 }
 
 impl OnboardingView {
@@ -177,6 +275,40 @@ impl OnboardingView {
         })
     }
 
+    pub(super) fn selected_provider_is_local(&self) -> bool {
+        self.selected_preset
+            .and_then(ProviderPreset::by_id)
+            .is_some_and(|preset| preset.kind == ProviderKind::ManagedLocal)
+    }
+
+    fn select_preset(&mut self, preset: ProviderPreset, cx: &mut Context<Self>) {
+        if self.is_any_busy() || self.selected_preset == Some(preset.preset_id) {
+            return;
+        }
+        if self.selected_provider_is_local() && preset.kind != ProviderKind::ManagedLocal {
+            self.local_plan.clear();
+        }
+        if self.pending_provider.take().is_some() {
+            self.refresh_catalog(None, false, cx);
+        }
+        self.selected_preset = Some(preset.preset_id);
+        self.toast.change_screen();
+        cx.notify();
+    }
+
+    pub(super) fn suspend_provider_editor(&mut self) {
+        if let Some(editor) = self.editor.take() {
+            self.suspended_provider_editors
+                .insert(editor.preset_id.clone(), editor);
+        }
+    }
+
+    pub(super) fn open_selected_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(preset) = self.selected_preset.and_then(ProviderPreset::by_id) {
+            self.open_preset_editor(preset, window, cx);
+        }
+    }
+
     pub(super) fn open_preset_editor(
         &mut self,
         preset: ProviderPreset,
@@ -190,13 +322,17 @@ impl OnboardingView {
             self.open_local_setup(window, cx);
             return;
         }
+        self.local_setup = None;
+        if let Some(editor) = self.suspended_provider_editors.remove(preset.preset_id) {
+            editor.focus(window, cx);
+            self.editor = Some(editor);
+            self.start_local_transition(cx);
+            return;
+        }
         let Some(catalog) = &self.catalog else {
             return;
         };
         let existing = preset.existing(&catalog.providers);
-        if existing.is_some_and(preset_is_ready) && preset.default_auth_mode != AuthMode::OAuth {
-            return;
-        }
         let preset_name = (preset.name)().to_owned();
         let name = existing.map_or(&preset_name, |file| &file.name);
         let url = existing.map_or(preset.default_url, |file| file.base_url.as_str());
@@ -233,7 +369,6 @@ impl OnboardingView {
             }
         }
 
-        self.toast.change_screen();
         self.editor = Some(OnboardingProviderEditor {
             preset_id: preset.preset_id.to_owned(),
             preset_name,
@@ -247,14 +382,14 @@ impl OnboardingView {
             key_guide_open: false,
             testing: false,
             saving: false,
-            key_saved: false,
+            previous: existing.cloned(),
             oauth_status,
             oauth_signing_in: false,
             models_fetch_failed,
             usage_limit_reached: false,
             saved_provider_id,
         });
-        cx.notify();
+        self.start_local_transition(cx);
     }
 
     pub(super) fn open_local_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -274,13 +409,21 @@ impl OnboardingView {
             }
         };
         self.local_setup = Some(state);
+        if !self.translation_selected()
+            && let Some(id) = self
+                .local_setup
+                .as_ref()
+                .and_then(|state| state.installed.first())
+                .map(|model| model.id.clone())
+        {
+            self.choose_installed_local(&id, cx);
+        }
         self.focus.focus(window, cx);
-        self.start_local_transition(true, cx);
+        self.start_local_transition(cx);
     }
 
-    fn start_local_transition(&mut self, forward: bool, cx: &mut Context<Self>) {
+    fn start_local_transition(&mut self, cx: &mut Context<Self>) {
         self.toast.change_screen();
-        self.step_dir = if forward { 1. } else { -1. };
         self.step_started_at = Some(std::time::Instant::now());
         self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         cx.notify();
@@ -297,7 +440,7 @@ impl OnboardingView {
         if local.page == LocalPage::Library {
             self.local_setup = None;
             self.focus.focus(window, cx);
-            self.start_local_transition(false, cx);
+            self.start_local_transition(cx);
         } else {
             self.navigate_local(LocalPage::Library, window, cx);
         }
@@ -356,16 +499,14 @@ impl OnboardingView {
         if ed.is_busy() {
             return;
         }
-        let clean_name = {
-            let s = ed.name_input.read(cx).value().trim().to_owned();
-            if s.is_empty() {
-                ed.preset_name.clone()
-            } else {
-                s
-            }
+        let name = ed.name_input.read(cx).value().trim().to_owned();
+        let name = if name.is_empty() {
+            ed.preset_name.clone()
+        } else {
+            name
         };
         let draft = Draft::read(ed.kind, &ed.url_input, &ed.key_input, &ed.options, cx);
-        if let Err(missing) = draft.validate(ed.key_saved) {
+        if let Err(missing) = draft.validate(ed.previous.is_some()) {
             let (field, message) = match missing {
                 MissingField::Url => (&ed.url_input, ui_text!("onboarding.providers.url_required")),
                 MissingField::ApiKey => (
@@ -377,110 +518,69 @@ impl OnboardingView {
             self.show_error(message, cx);
             return;
         }
-        if ed.options.auth_mode == AuthMode::OAuth && !ed.oauth_status.connected {
+        let uses_oauth = ed.options.auth_mode == AuthMode::OAuth;
+        if uses_oauth && (!ed.oauth_status.connected || ed.oauth_status.needs_reauth) {
             self.show_error(ui_text!("onboarding.providers.sign_in_required"), cx);
             return;
         }
-        let preset_id = ed.preset_id.clone();
-        let existing_id = ed.saved_provider_id.clone();
-        let existing = existing_id.is_some();
-        let already_key_saved = ed.key_saved;
-
         let store = ProviderStore::new(&self.paths);
-        let provider_id = match ProviderPreset::resolve_id(&store, &preset_id, existing_id) {
-            Ok(id) => id,
-            Err(message) => {
-                self.show_error(message, cx);
-                return;
-            }
+        let provider_id =
+            match ProviderPreset::resolve_id(&store, &ed.preset_id, ed.saved_provider_id.clone()) {
+                Ok(id) => id,
+                Err(message) => {
+                    self.show_error(message, cx);
+                    return;
+                }
+            };
+        ed.saved_provider_id = Some(provider_id.clone());
+        let (file, key) = draft.into_edit(
+            &provider_id,
+            name,
+            &ed.preset_id,
+            ed.previous.as_ref(),
+            SetupMode::Onboarding,
+        );
+        let mut pending = PendingProvider {
+            file,
+            previous: ed.previous.clone(),
+            key: if uses_oauth { None } else { key },
         };
-
         ed.saving = true;
         ed.set_inputs_disabled(true, cx);
         cx.notify();
 
-        let settings = self.store.clone();
         let task = self.runtime.spawn(async move {
-            let previous = match existing.then(|| store.load(&provider_id)).transpose() {
-                Ok(value) => value,
-                Err(err) => {
-                    return OnboardingSaveOutcome::FailedAtSave(ui_fmt!(
-                        "onboarding.providers.save_failed",
-                        err = err
-                    ));
-                }
-            };
-            let (mut file, key) = draft.into_edit(
-                &provider_id,
-                clean_name,
-                &preset_id,
-                previous.as_ref(),
-                SetupMode::Onboarding,
-            );
-            let key_saved = already_key_saved || key.is_some();
-            if let Err(err) = save_edit(
-                &store,
-                &settings,
-                &file,
-                previous.as_ref(),
-                key,
-                SetupMode::Onboarding,
-            ) {
-                return OnboardingSaveOutcome::FailedAtSave(ui_fmt!(
-                    "onboarding.providers.save_failed",
-                    err = err
-                ));
-            }
-            match refresh_models(&store, &mut file, SetupMode::Onboarding).await {
-                Ok(()) => OnboardingSaveOutcome::Success,
-                Err(err) => OnboardingSaveOutcome::FailedAtModelFetch {
-                    provider_id,
-                    key_saved,
-                    usage_limit: ByokErrorKind::classify(&err)
-                        == ByokErrorKind::ChatGptUsageLimitReached,
-                    err,
-                },
-            }
+            pending.fetch_models().await?;
+            Ok::<_, String>(pending)
         });
-
         cx.spawn_in(window, async move |weak, cx| {
-            let outcome = task
-                .await
-                .unwrap_or_else(|e| OnboardingSaveOutcome::FailedAtSave(e.to_string()));
+            let outcome = task.await.unwrap_or_else(|err| Err(err.to_string()));
             let _ = weak.update_in(cx, |this, window, cx| {
-                if let Some(ed) = &mut this.editor {
-                    ed.saving = false;
-                }
-                if let Some(ed) = &this.editor {
-                    ed.set_inputs_disabled(ed.is_busy(), cx);
-                }
-                this.refresh_catalog(None, false, cx);
+                let Some(ed) = this.editor.as_mut() else {
+                    return;
+                };
+                ed.saving = false;
+                ed.set_inputs_disabled(ed.is_busy(), cx);
                 match outcome {
-                    OnboardingSaveOutcome::Success => {
-                        cx.emit(super::OnboardingEvent::Changed(SettingsChange::Providers));
+                    Ok(pending) => {
+                        ed.models_fetch_failed = false;
+                        ed.usage_limit_reached = false;
+                        this.pending_provider = Some(pending);
+                        this.refresh_catalog(None, true, cx);
                         this.go_to_step(Step::Models, window, cx);
                     }
-                    OnboardingSaveOutcome::FailedAtSave(err) => {
-                        this.show_error(format_byok_error(&err), cx);
-                    }
-                    OnboardingSaveOutcome::FailedAtModelFetch {
-                        provider_id,
-                        key_saved,
-                        err,
-                        usage_limit,
-                    } => {
-                        // Preserve saved provider ID and saved API key so retrying only re-fetches
-                        // models without creating a duplicate provider or forcing re-entry.
-                        if let Some(ed) = &mut this.editor {
-                            ed.saved_provider_id = Some(provider_id.clone());
-                            ed.key_saved = key_saved;
-                            ed.models_fetch_failed = true;
-                            ed.usage_limit_reached = usage_limit;
+                    Err(err) => {
+                        let kind = ByokErrorKind::classify(&err);
+                        ed.models_fetch_failed = true;
+                        ed.usage_limit_reached = kind == ByokErrorKind::ChatGptUsageLimitReached;
+                        if kind == ByokErrorKind::OAuthReauthRequired {
+                            ed.oauth_status.connected = false;
                         }
-                        cx.emit(super::OnboardingEvent::Changed(SettingsChange::Providers));
-                        let clean_err = format_byok_error(&err);
                         this.show_error(
-                            ui_fmt!("onboarding.providers.fetch_failed", err = clean_err),
+                            ui_fmt!(
+                                "onboarding.providers.fetch_failed",
+                                err = format_byok_error(&err)
+                            ),
                             cx,
                         );
                     }

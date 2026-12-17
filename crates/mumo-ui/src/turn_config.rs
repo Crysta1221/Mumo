@@ -116,34 +116,48 @@ pub(crate) fn models_from_catalog(
                 settings.extra.get("localTranslationOnlyModelIds"),
                 &model.id,
             );
-        let reference = format!("{MANAGED_LOCAL_PROVIDER_ID}:{}", model.id);
-        let name = local_model_label(&model.file);
-        let raw_model_id = model.id.clone();
-        let target = ProviderTarget {
-            provider_id: MANAGED_LOCAL_PROVIDER_ID.into(),
-            kind: ProviderKind::ManagedLocal,
-            base_url: String::new(),
-            model: raw_model_id.clone(),
-            auth_mode: Default::default(),
-            auth_header_name: None,
-            auth_header_prefix: None,
-            custom_headers: Vec::new(),
-            query_params: Vec::new(),
+        local_model(
+            &model.id,
+            local_model_label(&model.file),
+            profile.as_str().map(str::to_owned),
             translation_only,
-        };
-        Model {
-            reference,
-            name,
-            provider_name: ui_text!("settings.providers.local_llm").into(),
-            kind: ProviderKind::ManagedLocal,
-            raw_model_id,
-            target,
-            local_profile: profile.as_str().map(str::to_owned),
-            supports_image: false,
-            supports_pdf: false,
-        }
+        )
     }));
     models
+}
+
+/// Managed-local picker entries share the same provider identity before and after installation.
+pub(crate) fn local_model(
+    id: &str,
+    name: String,
+    local_profile: Option<String>,
+    translation_only: bool,
+) -> Model {
+    let reference = format!("{MANAGED_LOCAL_PROVIDER_ID}:{id}");
+    let raw_model_id = id.to_owned();
+    let target = ProviderTarget {
+        provider_id: MANAGED_LOCAL_PROVIDER_ID.into(),
+        kind: ProviderKind::ManagedLocal,
+        base_url: String::new(),
+        model: raw_model_id.clone(),
+        auth_mode: Default::default(),
+        auth_header_name: None,
+        auth_header_prefix: None,
+        custom_headers: Vec::new(),
+        query_params: Vec::new(),
+        translation_only,
+    };
+    Model {
+        reference,
+        name,
+        provider_name: ui_text!("settings.providers.local_llm").into(),
+        kind: ProviderKind::ManagedLocal,
+        raw_model_id,
+        target,
+        local_profile,
+        supports_image: false,
+        supports_pdf: false,
+    }
 }
 
 /// Never import an API key override or unknown fields from the saved extension map.

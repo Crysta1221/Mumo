@@ -1,8 +1,9 @@
+use crate::typography::{TextRole, TextRoleExt};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
     base::{Button, Scrollbar, ScrollbarMode},
-    div, phi,
+    div,
     prelude::FluentBuilder as _,
     px, rgb,
 };
@@ -107,7 +108,7 @@ fn render_repository_picker<T: LocalModelHost>(
             .gap(px(8.))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_role(TextRole::Helper)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(p.muted_foreground.rgb()))
                     .child(SharedString::from(
@@ -167,14 +168,14 @@ fn render_repository_picker<T: LocalModelHost>(
                         .gap(px(8.))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_role(TextRole::Label)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(p.muted_foreground.rgb()))
                                 .child(ui_text!("settings.providers.local_models.quantization")),
                         )
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_role(TextRole::Secondary)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(p.foreground.rgb()))
                                 .child(SharedString::from(quant)),
@@ -213,8 +214,7 @@ fn render_repository_picker<T: LocalModelHost>(
         // Total download size line (immediately updates on quantization switch)
         summary_card = summary_card.child(
             div()
-                .text_size(px(12.))
-                .line_height(px(17.))
+                .text_role(TextRole::Helper)
                 .text_color(rgb(p.foreground.rgb()))
                 .child(SharedString::from(total_summary)),
         );
@@ -245,8 +245,7 @@ fn render_repository_picker<T: LocalModelHost>(
     if !platform_ok {
         container = container.child(
             div()
-                .text_size(px(12.))
-                .line_height(px(17.))
+                .text_role(TextRole::Helper)
                 .text_color(rgb(p.status.warn.color.rgb()))
                 .child(ui_text!(
                     "settings.providers.local_models.unsupported_platform"
@@ -285,9 +284,20 @@ fn render_repository_picker<T: LocalModelHost>(
                     &p,
                 )
                 .disabled(!platform_ok || active_variant.is_none())
-                .child(icon(I::DownloadSimple, 15.))
-                .child(ui_text!("settings.providers.local_models.download_and_add"))
-                .on_click(cx.listener(|this, _, _, cx| this.start_download(cx))),
+                .when_else(
+                    T::QUEUE_ONLY,
+                    |button| {
+                        button
+                            .min_w(px(72.))
+                            .child(ui_text!("onboarding.models.confirm_variant"))
+                    },
+                    |button| {
+                        button
+                            .child(icon(I::DownloadSimple, 15.))
+                            .child(ui_text!("settings.providers.local_models.download_and_add"))
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.confirm_local_variant(cx))),
             ),
         )
         .into_any_element()
@@ -421,7 +431,7 @@ fn render_download_progress(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_role(TextRole::Helper)
                         .text_color(rgb(p.foreground.rgb()))
                         .child(SharedString::from(status_text)),
                 )
@@ -466,7 +476,7 @@ impl LocalModelsState {
             render_repository_picker(id_prefix, paths, repo, self, &p, cx)
         } else {
             div()
-                .text_size(px(13.))
+                .text_role(TextRole::Secondary)
                 .child(ui_text!("settings.providers.local_models.checking"))
                 .into_any_element()
         };
@@ -485,7 +495,7 @@ impl LocalModelsState {
                     .gap(px(10.))
                     .child(
                         div()
-                            .text_size(px(17.))
+                            .text_role(TextRole::SmallHeading)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(ui_text!("settings.providers.local_models.add")),
                     )
@@ -542,8 +552,6 @@ fn variant_row(
         .accessibility_label(SharedString::from(format!("{quant} · {file_label}")))
         .disabled(disabled)
         .w_full()
-        // Button defaults to 1em, which compresses both lines compared with a plain row.
-        .line_height(phi())
         .min_h(px(VARIANT_MIN_HEIGHT))
         .flex_shrink_0()
         .flex()
@@ -582,7 +590,7 @@ fn variant_row(
                         .gap(px(6.))
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_role(TextRole::Secondary)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(palette.foreground.rgb()))
                                 .child(SharedString::from(quant)),
@@ -595,7 +603,7 @@ fn variant_row(
                                     .rounded_full()
                                     .bg(rgba_alpha(palette.primary, 0.14))
                                     .text_color(rgb(palette.primary.rgb()))
-                                    .text_size(px(10.))
+                                    .text_role(TextRole::CompactBadge)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(ui_text!(
                                         "settings.providers.local_models.recommended_badge"
@@ -606,7 +614,7 @@ fn variant_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(11.))
+                        .text_role(TextRole::Caption)
                         .text_color(rgb(palette.muted_foreground.rgb()))
                         .child(SharedString::from(file_label)),
                 ),
@@ -614,7 +622,7 @@ fn variant_row(
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(px(12.))
+                .text_role(TextRole::Helper)
                 .text_color(rgb(palette.muted_foreground.rgb()))
                 .child(SharedString::from(size)),
         )

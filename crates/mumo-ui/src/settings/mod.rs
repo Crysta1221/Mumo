@@ -8,7 +8,8 @@ mod search;
 mod section;
 
 use crate::components::local_models;
-pub(crate) use pages::appearance::{Swatch, ThemeSwatches, mode_preview, theme_palette};
+use crate::typography::{TextRole, TextRoleExt};
+pub(crate) use pages::appearance::theme_palette;
 pub(crate) use pages::snapshot::snapshot_download_details;
 use pages::{about, appearance, providers, snapshot, speech};
 pub use section::SettingsSection;
@@ -462,7 +463,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(div().text_size(px(12.)).child(label));
+            .child(div().text_role(TextRole::Label).child(label));
         if let Some(input) = self
             .form
             .as_ref()

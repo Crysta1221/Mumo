@@ -1,10 +1,13 @@
 mod appearance;
+mod art;
 mod catalog;
+mod draft;
 mod models;
 mod providers;
 mod ready;
 mod welcome;
 
+use crate::typography::{TextRole, TextRoleExt};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -21,32 +24,65 @@ use gpui_kit::{
 };
 use mumo_core::{
     paths::AppPaths,
-    snapshot::{Snapshot, models::OcrStatus},
-    storage::{ProviderStore, SettingsFile, SettingsStore},
+    snapshot::Snapshot,
+    storage::{SettingsFile, SettingsStore},
     theme::{ColorScheme, ThemePalette},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{
-        AvatarMood, AvatarVariant, ButtonSize, ButtonVariant, ListPopoverList, SmoothScrollExt,
-        ToastMessage, ToastTone, assistant_avatar, local_models::LocalModelsState, mumo_button,
-        mumo_icon_button, mumo_toast,
+        ButtonSize, ButtonVariant, ListPopoverList, SmoothScrollExt, ToastMessage, ToastTone,
+        local_models::{LocalModelsState, LocalPage},
+        mumo_button, mumo_toast,
     },
-    motion::{EASE_SETTLE, Transition, entrance, mix, rgba_alpha},
+    motion::{EASE_SETTLE, Transition, entrance, rgba_alpha},
     settings::{
         SettingsChange,
-        parts::{logo_tile, surface_border},
+        parts::{provider_logo, surface_border},
     },
 };
 
+use art::{OnboardingArt, render_art, render_art_in_slot};
 use providers::OnboardingProviderEditor;
-use ready::SnapshotDownloadDialog;
 
-const STEP_SLIDE_DURATION: Duration = Duration::from_millis(230);
+const STEP_FADE_DURATION: Duration = Duration::from_millis(260);
 const DOT_DURATION: Duration = Duration::from_millis(250);
-const FOOTER_HEIGHT: f32 = 58.;
+const FLOW_WIDTH: f32 = 492.;
+
+struct StageLayout {
+    inset: f32,
+    art_height: f32,
+    list_height: f32,
+}
+
+impl StageLayout {
+    fn for_window(window: &Window) -> Self {
+        Self::below_caption(f32::from(
+            crate::window::titlebar::overlay_bounds(window).size.height,
+        ))
+    }
+
+    fn below_caption(height: f32) -> Self {
+        // Use one stage for every step, capped to avoid sending the footer off on its own.
+        const HEADING: f32 =
+            12. + TextRole::StepHeading.line_height() + 7. + TextRole::UiBody.line_height() + 18.;
+        const ACTIONS: f32 = 20. + crate::components::button::DEFAULT_BUTTON_HEIGHT + 18. + 21.;
+        const MAX_STAGE: f32 = 156. + HEADING + 322. + ACTIONS;
+        let inset = ((height - MAX_STAGE) / 2.).max(7.);
+        let art_height = (136. + (height - 604.) * 0.5).clamp(86., 156.);
+        let available = height - 2. * inset - art_height - HEADING - ACTIONS;
+        // A partially visible next row would paint its divider over the card corners.
+        let full_rows = ((available - 2.) / 64.).floor();
+        let list_height = (full_rows * 64. + 2.).clamp(112., 322.);
+        Self {
+            inset,
+            art_height,
+            list_height,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
@@ -54,15 +90,17 @@ pub(super) enum Step {
     Appearance = 1,
     Providers = 2,
     Models = 3,
-    Ready = 4,
+    Snapshot = 4,
+    Ready = 5,
 }
 
 impl Step {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Welcome,
         Self::Appearance,
         Self::Providers,
         Self::Models,
+        Self::Snapshot,
         Self::Ready,
     ];
 
@@ -76,6 +114,7 @@ impl Step {
             1 => Self::Appearance,
             2 => Self::Providers,
             3 => Self::Models,
+            4 => Self::Snapshot,
             _ => Self::Ready,
         }
     }
@@ -86,6 +125,7 @@ impl Step {
             Self::Appearance => ui_text!("onboarding.step.appearance"),
             Self::Providers => ui_text!("onboarding.step.providers"),
             Self::Models => ui_text!("onboarding.step.models"),
+            Self::Snapshot => ui_text!("onboarding.step.snapshot"),
             Self::Ready => ui_text!("onboarding.step.ready"),
         }
     }
@@ -93,48 +133,59 @@ impl Step {
 
 pub enum OnboardingEvent {
     Changed(SettingsChange),
+    ThemePreview,
     Completed,
 }
 
-pub fn should_show_onboarding(paths: &AppPaths, store: &SettingsStore) -> bool {
+pub(super) fn initial_step(paths: &AppPaths, store: &SettingsStore) -> Option<Step> {
     if std::env::var("MUMO_DEBUG_ONBOARDING")
         .ok()
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            )
+        })
     {
-        return true;
+        return Some(Step::Welcome);
     }
     let settings = store.snapshot();
-    if let Some(done) = settings
-        .extra
-        .get("onboardingCompleted")
-        .and_then(Value::as_bool)
-    {
-        return !done;
-    }
-    // Existing users who already configured providers skip onboarding automatically.
-    let has_providers = !list_providers(paths).is_empty()
+    let providers = mumo_core::storage::ProviderStore::new(paths);
+    let saved = crate::turn_config::merged_provider_ids(&providers, &settings);
+    let configured = saved
+        .iter()
+        .filter_map(|id| providers.load(id).ok())
+        .any(|file| {
+            file.enabled && mumo_core::byok::types::ProviderTransport::from_file(&file).is_some()
+        });
+    let local = mumo_core::byok::managed_local::local_models_list(paths).unwrap_or_default();
+    let has_connection = configured || !local.is_empty();
+    let pin =
+        crate::turn_config::roles::role_pin(&settings, crate::turn_config::roles::Role::Translate)
+            .or_else(|| settings.extra.get("model").and_then(Value::as_str));
+    let has_translation = has_connection
+        && pin.is_some_and(|pin| {
+            crate::turn_config::load_models(paths, &settings)
+                .iter()
+                .any(|model| model.reference == pin)
+        });
+    let existing = !saved.is_empty()
+        || pin.is_some()
         || settings
             .extra
-            .get("providerIds")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| !arr.is_empty());
-    if has_providers {
-        let _ = store.patch(|s| {
-            s.extra.insert("onboardingCompleted".into(), json!(true));
-        });
-        return false;
-    }
-    true
+            .get("onboardingCompleted")
+            .and_then(Value::as_bool)
+            == Some(true);
+    validate_start(existing, has_connection, has_translation)
 }
 
-pub(super) fn list_providers(paths: &AppPaths) -> Vec<mumo_core::storage::ProviderFile> {
-    let store = ProviderStore::new(paths);
-    let Ok(ids) = store.list_ids() else {
-        return Vec::new();
-    };
-    ids.into_iter()
-        .filter_map(|id| store.load(&id).ok())
-        .collect()
+fn validate_start(existing: bool, has_connection: bool, has_translation: bool) -> Option<Step> {
+    match (has_connection, has_translation, existing) {
+        (true, true, _) => None,
+        (true, false, _) => Some(Step::Models),
+        (false, _, true) => Some(Step::Providers),
+        (false, _, false) => Some(Step::Welcome),
+    }
 }
 
 #[derive(Default)]
@@ -165,31 +216,34 @@ impl ScreenToast {
 pub struct OnboardingView {
     pub(super) paths: AppPaths,
     pub(super) store: Arc<SettingsStore>,
+    draft: SettingsFile,
     pub(super) runtime: tokio::runtime::Handle,
     pub(super) snapshot: Option<Snapshot>,
     pub(super) palette: ThemePalette,
     pub(super) scheme: ColorScheme,
     step: Step,
-    step_dir: f32,
     step_started_at: Option<Instant>,
     max_visited: usize,
     pub(super) welcome_started_at: Option<Instant>,
-    dot_widths: [Transition<1>; 5],
+    dot_widths: [Transition<1>; 6],
+    provider_scroll: ScrollHandle,
+    selected_preset: Option<&'static str>,
+    pending_provider: Option<providers::PendingProvider>,
+    suspended_provider_editors: std::collections::HashMap<String, OnboardingProviderEditor>,
+    local_plan: models::LocalPlan,
+    return_to_review: bool,
     editor: Option<OnboardingProviderEditor>,
     catalog: Option<catalog::Catalog>,
     catalog_request: u64,
+    refreshing_empty_models: bool,
     assign_roles_after_catalog: bool,
     local_setup: Option<LocalModelsState>,
     local_dialog_focus: FocusHandle,
     local_dialog_open: bool,
-    pub(super) other_presets_open: bool,
-    chatgpt_connected: bool,
     pub(super) chatgpt_welcome: bool,
-    pub(super) models_overrides_open: bool,
     cleared_roles: std::collections::HashSet<crate::turn_config::roles::Role>,
     model_pickers: [Entity<ListPopoverList>; 4],
-    ocr: Option<OcrStatus>,
-    snapshot_dialog: Option<SnapshotDownloadDialog>,
+    setup: ready::SetupState,
     toast: ScreenToast,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -204,56 +258,55 @@ impl Focusable for OnboardingView {
 }
 
 impl OnboardingView {
-    pub fn new(
+    pub(super) fn new(
         paths: AppPaths,
         store: Arc<SettingsStore>,
         runtime: tokio::runtime::Handle,
         snapshot: Option<Snapshot>,
-        (palette, scheme): (ThemePalette, ColorScheme),
+        (step, palette, scheme): (Step, ThemePalette, ColorScheme),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let model_pickers = Self::init_model_pickers(window, cx);
         let focus = cx.focus_handle();
+        let draft = store.snapshot();
         let mut view = Self {
             paths,
             store,
+            draft,
             runtime,
             snapshot,
             palette,
             scheme,
-            step: Step::Welcome,
-            step_dir: 1.0,
+            step,
             step_started_at: None,
-            max_visited: 0,
+            max_visited: step.index(),
             welcome_started_at: None,
-            dot_widths: [
-                Transition::new([24.0]),
-                Transition::new([7.0]),
-                Transition::new([7.0]),
-                Transition::new([7.0]),
-                Transition::new([7.0]),
-            ],
+            dot_widths: std::array::from_fn(|i| {
+                Transition::new([if step.index() == i { 24. } else { 7. }])
+            }),
+            provider_scroll: ScrollHandle::new(),
+            selected_preset: None,
+            pending_provider: None,
+            suspended_provider_editors: Default::default(),
+            local_plan: Default::default(),
+            return_to_review: false,
             editor: None,
             catalog: None,
             catalog_request: 0,
+            refreshing_empty_models: false,
             assign_roles_after_catalog: false,
             local_setup: None,
             local_dialog_focus: cx.focus_handle(),
             local_dialog_open: false,
-            other_presets_open: true,
-            chatgpt_connected: false,
             chatgpt_welcome: false,
-            models_overrides_open: false,
             cleared_roles: Default::default(),
             model_pickers,
-            ocr: None,
-            snapshot_dialog: None,
+            setup: Default::default(),
             toast: ScreenToast::default(),
             scroll: ScrollHandle::new(),
             focus,
         };
-        view.load_ocr_status(cx);
         view.refresh_catalog(None, false, cx);
         view
     }
@@ -271,8 +324,19 @@ impl OnboardingView {
 
     /// Starts the Welcome step intro choreography once the window is actually visible.
     pub fn start_welcome_intro(&mut self, cx: &mut Context<Self>) {
-        self.welcome_started_at = Some(Instant::now());
+        self.welcome_started_at.get_or_insert_with(Instant::now);
         cx.notify();
+    }
+
+    pub(super) fn theme_preview_palette(
+        &self,
+        appearance: gpui_kit::WindowAppearance,
+    ) -> (ColorScheme, ThemePalette) {
+        let scheme = crate::workspace::color_scheme(&self.draft, appearance);
+        (
+            scheme,
+            crate::workspace::resolve_palette(&self.draft, scheme),
+        )
     }
 
     pub(super) fn patch_settings(
@@ -281,17 +345,10 @@ impl OnboardingView {
         edit: impl FnOnce(&mut SettingsFile),
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Err(err) = self.store.patch(edit) {
-            self.show_error(
-                ui_fmt!("onboarding.providers.settings_save_failed", err = err),
-                cx,
-            );
-            return false;
+        edit(&mut self.draft);
+        if change == SettingsChange::Theme {
+            cx.emit(OnboardingEvent::ThemePreview);
         }
-        if change == SettingsChange::Providers {
-            self.refresh_catalog(None, false, cx);
-        }
-        cx.emit(OnboardingEvent::Changed(change));
         cx.notify();
         true
     }
@@ -310,7 +367,7 @@ impl OnboardingView {
         if self.editor.is_none() || self.is_any_busy() {
             return;
         }
-        self.editor = None;
+        self.suspend_provider_editor();
         self.toast.change_screen();
         self.focus.focus(window, cx);
         cx.notify();
@@ -320,12 +377,19 @@ impl OnboardingView {
         if next == self.step || self.is_any_busy() {
             return;
         }
+        if self.step == Step::Ready {
+            if !self.final_back_allowed() {
+                return;
+            }
+            self.return_to_review = true;
+        }
+        if next == Step::Ready {
+            if !self.translation_selected() {
+                return;
+            }
+            self.return_to_review = false;
+        }
         let now = Instant::now();
-        self.step_dir = if next.index() >= self.step.index() {
-            1.0
-        } else {
-            -1.0
-        };
         self.step = next;
         self.toast.change_screen();
         if next == Step::Providers
@@ -337,8 +401,7 @@ impl OnboardingView {
         self.max_visited = self.max_visited.max(next.index());
         // Restart only the step transition, preserving the welcome intro on Back.
         self.step_started_at = Some(now);
-        self.editor = None;
-        self.local_setup = None;
+        self.suspend_provider_editor();
         self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
 
         if next == Step::Models {
@@ -362,26 +425,56 @@ impl OnboardingView {
         cx.notify();
     }
 
-    fn finish(&mut self, cx: &mut Context<Self>) {
-        if self.is_any_busy() || self.chatgpt_welcome {
+    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_any_busy() || self.local_dialog_open {
             return;
         }
-        if let Err(err) = self.store.patch(|s| {
-            s.extra.insert("onboardingCompleted".into(), json!(true));
-        }) {
-            self.show_error(
-                ui_fmt!("onboarding.providers.settings_save_failed", err = err),
-                cx,
-            );
-            return;
+        match self.step {
+            Step::Providers if let Some(editor) = &self.editor => {
+                if !editor.is_chatgpt_oauth()
+                    || (editor.oauth_status.connected && !editor.oauth_status.needs_reauth)
+                {
+                    self.save_provider_and_advance(window, cx);
+                }
+            }
+            Step::Providers if self.local_setup.is_some() => {
+                if self.translation_selected() {
+                    self.go_to_step(Step::Models, window, cx);
+                }
+            }
+            Step::Providers if self.selected_preset.is_some() => {
+                self.open_selected_provider(window, cx);
+            }
+            Step::Providers => {}
+            Step::Models if self.models_empty() => {
+                if self.can_retry_empty_models() {
+                    self.retry_empty_models(cx);
+                }
+            }
+            Step::Models if !self.translation_selected() => {}
+            Step::Ready => self.final_primary(window, cx),
+            Step::Appearance | Step::Models if self.return_to_review => {
+                self.go_to_step(Step::Ready, window, cx);
+            }
+            step => self.go_to_step(Step::from_index(step.index() + 1), window, cx),
         }
-        cx.emit(OnboardingEvent::Completed);
     }
 
-    fn has_any_configured_provider(&self) -> bool {
-        self.catalog
-            .as_ref()
-            .is_some_and(|catalog| !catalog.models.is_empty())
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_any_busy() {
+            return;
+        }
+        if self.step == Step::Providers && self.editor.is_some() {
+            self.back_from_editor(window, cx);
+        } else if self.step == Step::Providers && self.local_setup.is_some() {
+            self.back_from_local_setup(window, cx);
+        } else {
+            self.go_to_step(
+                Step::from_index(self.step.index().saturating_sub(1)),
+                window,
+                cx,
+            );
+        }
     }
 
     fn catalog_loading(&self) -> AnyElement {
@@ -401,118 +494,145 @@ impl OnboardingView {
                 .local_setup
                 .as_ref()
                 .is_some_and(LocalModelsState::is_busy)
-            || self.is_snapshot_download_active()
+            || self.refreshing_empty_models
+            || self.final_busy()
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_header(&self, models_empty: bool, layout: &StageLayout) -> Option<AnyElement> {
         let p = self.palette;
-        if self.step == Step::Welcome {
-            return None;
-        }
-        if self.step == Step::Providers
-            && let Some(ed) = &self.editor
-        {
-            let busy = ed.is_busy();
-            return Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .w_full()
-                    .child(
-                        mumo_icon_button(
-                            "ob-ed-back",
-                            I::ArrowLeft,
-                            ui_text!("onboarding.footer.back"),
-                            ButtonSize::Icon,
-                            &p,
-                        )
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.back_from_editor(window, cx);
-                        })),
-                    )
-                    .child(logo_tile(&ed.preset_id, ed.kind, &p))
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(ed.preset_name.clone()),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if self.step == Step::Providers
-            && let Some(local) = &self.local_setup
-        {
-            let busy = local.is_busy();
-            return Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .w_full()
-                    .child(
-                        mumo_icon_button(
-                            "ob-local-back",
-                            I::ArrowLeft,
-                            ui_text!("onboarding.footer.back"),
-                            ButtonSize::Icon,
-                            &p,
-                        )
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.back_from_local_setup(window, cx);
-                        })),
-                    )
-                    .child(logo_tile(
-                        "mumo-local",
-                        mumo_core::byok::types::ProviderKind::ManagedLocal,
-                        &p,
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(
-                                local
-                                    .page
-                                    .title(ui_text!("onboarding.providers.local_title")),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-        }
-
-        let is_ready = self.step == Step::Ready;
-        let mood = if is_ready {
-            AvatarMood::Happy
+        // Connection details use a smaller, shared badge so there is room for their form.
+        let details =
+            self.step == Step::Providers && (self.editor.is_some() || self.local_setup.is_some());
+        let slot = if details {
+            layout.art_height.min(100.)
         } else {
-            AvatarMood::Neutral
+            layout.art_height
+        };
+        let illustration = |art| render_art_in_slot(art, &p, slot);
+        let badge = |logo: AnyElement| {
+            div()
+                .size(px(66.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(rgb(p.secondary.rgb()))
+                .child(logo)
+        };
+        let (image, title, description): (_, gpui_kit::SharedString, _) = match self.step {
+            Step::Ready if self.final_back_allowed() => (
+                illustration(OnboardingArt::Confirm),
+                ui_text!("onboarding_final.review").into(),
+                Some(ui_text!("onboarding_final.edit_hint")),
+            ),
+            Step::Welcome | Step::Ready => return None,
+            Step::Providers if let Some(ed) = &self.editor => {
+                let logo = if ed.is_chatgpt_oauth()
+                    && (ed.oauth_status.needs_reauth || ed.models_fetch_failed)
+                {
+                    div()
+                        .w(px(36.))
+                        .child(render_art(OnboardingArt::AuthFailure, &p))
+                        .into_any_element()
+                } else {
+                    provider_logo(&ed.preset_id, ed.kind, 34., &p)
+                };
+                (
+                    badge(logo),
+                    ui_fmt!(
+                        "onboarding.providers.connect_heading",
+                        name = ed.preset_name
+                    )
+                    .into(),
+                    ed.is_chatgpt_oauth()
+                        .then(|| ui_text!("onboarding.providers.oauth_description")),
+                )
+            }
+            Step::Providers if let Some(local) = &self.local_setup => (
+                badge(icon(I::Desktop, 34.).into_any_element()),
+                local
+                    .page
+                    .title(ui_text!("onboarding.providers.local_heading"))
+                    .into(),
+                (local.page == LocalPage::Library)
+                    .then(|| ui_text!("onboarding.providers.local_description")),
+            ),
+            Step::Appearance => {
+                let active = self.draft.extra.get("themeId").and_then(Value::as_str);
+                let selected_preset = mumo_core::theme::PRESETS
+                    .iter()
+                    .position(|preset| Some(preset.id) == active)
+                    .unwrap_or_default();
+                (
+                    illustration(OnboardingArt::Appearance { selected_preset }),
+                    self.step.title().into(),
+                    Some(ui_text!("onboarding.appearance.description")),
+                )
+            }
+            Step::Providers => (
+                illustration(OnboardingArt::Provider),
+                self.step.title().into(),
+                Some(ui_text!("onboarding.providers.description")),
+            ),
+            Step::Snapshot => (
+                illustration(OnboardingArt::Snapshot),
+                self.step.title().into(),
+                Some(ui_text!("onboarding.snapshot.description")),
+            ),
+            Step::Models if models_empty => (
+                render_art(OnboardingArt::EmptyModels, &p),
+                ui_text!("onboarding.models.empty_heading").into(),
+                Some(if self.can_retry_empty_models() {
+                    ui_text!("onboarding.models.empty_subtitle")
+                } else {
+                    ui_text!("onboarding.models.empty_back_subtitle")
+                }),
+            ),
+            Step::Models => (
+                illustration(self.models_art()),
+                self.step.title().into(),
+                Some(ui_text!("onboarding.models.description")),
+            ),
         };
         Some(
             div()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(6.))
-                .child(assistant_avatar(
-                    "onboarding-header-avatar",
-                    AvatarVariant::Ghost,
-                    mood,
-                    50.,
-                ))
+                .w_full()
+                .when(!models_empty, |header| header.pb(px(18.)))
                 .child(
                     div()
-                        .text_size(if is_ready { px(26.) } else { px(21.) })
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.step.title()),
+                        .flex()
+                        .w_full()
+                        .h(px(if models_empty { 36. } else { slot }))
+                        .items_center()
+                        .justify_center()
+                        .mb(px(12.))
+                        .child(image),
                 )
+                .child(
+                    div()
+                        .text_role(TextRole::StepHeading)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_center()
+                        .child(title),
+                )
+                .when_some(description, |header, description| {
+                    header.child(
+                        div()
+                            .mt(px(7.))
+                            .text_role(TextRole::UiBody)
+                            .text_color(rgb(p.muted_foreground.rgb()))
+                            .text_center()
+                            .child(description),
+                    )
+                })
                 .into_any_element(),
         )
     }
 
-    fn render_footer(&self, now: Instant, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_stepper(&self, now: Instant, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let idx = self.step.index();
         let reduce_motion = cx.reduce_motion();
@@ -526,14 +646,17 @@ impl OnboardingView {
         let mut dots = div()
             .flex()
             .items_center()
-            .gap(px(7.))
-            .px(px(10.))
-            .py(px(6.))
+            .gap(px(1.))
+            .px(px(7.))
             .rounded_full()
             .bg(rgba_alpha(p.muted, 0.55))
             .border_1()
             .border_color(surface_border(&p));
 
+        let can_jump_back = self.editor.is_none()
+            && !(self.step == Step::Providers && self.local_setup.is_some())
+            && !self.is_any_busy()
+            && self.step != Step::Ready;
         for (i, step) in Step::ALL.into_iter().enumerate() {
             let ([width], moving) = self.dot_widths[i].sample(now, duration, EASE_SETTLE);
             if moving {
@@ -541,10 +664,6 @@ impl OnboardingView {
             }
             let active = i == idx;
             let done = i < idx;
-            let clickable = i <= self.max_visited
-                && !active
-                && self.editor.is_none()
-                && self.local_setup.is_none();
             let dot_bg: gpui_kit::Hsla = if active {
                 rgb(p.primary.rgb()).into()
             } else if done {
@@ -552,200 +671,136 @@ impl OnboardingView {
             } else {
                 rgba_alpha(p.muted_foreground, 0.35)
             };
-            dots = dots.child(
-                div()
-                    .id(("ob-step-dot", i))
-                    .w(px(width))
-                    .h(px(7.))
-                    .rounded_full()
-                    .bg(dot_bg)
-                    .when(clickable, |d| {
-                        d.cursor_pointer()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.go_to_step(step, window, cx);
-                            }))
-                    }),
-            );
+            // Keep the seven-pixel mark while extending its target into the surrounding space.
+            let dot = div().w(px(width)).h(px(7.)).rounded_full().bg(dot_bg);
+            let target_width = px(width + 6.);
+            if done && can_jump_back {
+                dots = dots.child(
+                    mumo_button(
+                        ("ob-step-dot", i),
+                        ButtonVariant::Ghost,
+                        ButtonSize::IconXs,
+                        &p,
+                    )
+                    .w(target_width)
+                    .h(px(19.))
+                    .accessibility_label(step.title())
+                    .focus_visible(move |button| button.bg(rgba_alpha(p.ring, 0.18)))
+                    .child(dot)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.go_to_step(step, window, cx);
+                    })),
+                );
+            } else {
+                dots = dots.child(div().w(target_width).px(px(3.)).py(px(6.)).child(dot));
+            }
         }
         if any_dot_anim {
             window.request_animation_frame();
         }
+        dots.into_any_element()
+    }
 
-        let left: AnyElement = if self.step == Step::Welcome {
-            div().into_any_element()
-        } else if let Some(ed) = &self.editor {
-            mumo_button(
-                "ob-bottom-ed-back",
-                ButtonVariant::Ghost,
-                ButtonSize::Default,
-                &p,
+    fn render_footer(
+        &self,
+        now: Instant,
+        models_empty: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let (label, blocked) = if models_empty {
+            (
+                ui_text!("onboarding.models.empty_retry"),
+                self.is_any_busy(),
             )
-            .disabled(ed.is_busy())
-            .child(icon(I::ArrowLeft, 15.))
-            .child(ui_text!("onboarding.footer.back"))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.back_from_editor(window, cx);
-            }))
-            .into_any_element()
-        } else if let Some(local) = &self.local_setup {
-            mumo_button(
-                "ob-bottom-local-back",
-                ButtonVariant::Ghost,
-                ButtonSize::Default,
-                &p,
-            )
-            .disabled(local.is_busy())
-            .child(icon(I::ArrowLeft, 15.))
-            .child(ui_text!("onboarding.footer.back"))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.back_from_local_setup(window, cx);
-            }))
-            .into_any_element()
-        } else {
-            mumo_button("ob-prev", ButtonVariant::Ghost, ButtonSize::Default, &p)
-                .child(icon(I::ArrowLeft, 15.))
-                .child(ui_text!("onboarding.footer.back"))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    let prev = Step::from_index(this.step.index().saturating_sub(1));
-                    this.go_to_step(prev, window, cx);
-                }))
-                .into_any_element()
-        };
-
-        let right: AnyElement = if self.step == Step::Welcome {
-            div().into_any_element()
+        } else if self.step == Step::Ready {
+            (self.final_primary_label(), self.is_any_busy())
         } else if let Some(ed) = &self.editor {
-            let busy = ed.is_busy();
-            if ed.is_chatgpt_oauth() {
-                if ed.oauth_status.connected && ed.models_fetch_failed {
-                    mumo_button(
-                        "ob-provider-retry-oauth",
-                        ButtonVariant::Default,
-                        ButtonSize::Default,
-                        &p,
-                    )
-                    .disabled(busy)
-                    .child(if ed.saving {
-                        ui_text!("onboarding.footer.saving")
-                    } else {
-                        ui_text!("onboarding.footer.retry_fetch")
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.retry_onboarding_oauth_model_fetch(window, cx);
-                    }))
-                    .into_any_element()
-                } else if ed.oauth_status.connected {
-                    mumo_button(
-                        "ob-provider-oauth-next",
-                        ButtonVariant::Default,
-                        ButtonSize::Default,
-                        &p,
-                    )
-                    .disabled(busy)
-                    .child(ui_text!("onboarding.footer.next"))
-                    .child(icon(I::ArrowRight, 14.))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.go_to_step(Step::Models, window, cx);
-                    }))
-                    .into_any_element()
-                } else {
-                    div().into_any_element()
-                }
-            } else {
-                let primary_label = if ed.saving {
-                    ui_text!("onboarding.footer.saving")
-                } else if ed.can_retry_fetch() {
+            (
+                if ed.can_retry_fetch() {
                     ui_text!("onboarding.footer.retry_fetch")
                 } else {
                     ui_text!("onboarding.footer.next")
-                };
-                mumo_button(
-                    "ob-provider-next",
-                    ButtonVariant::Default,
-                    ButtonSize::Default,
-                    &p,
-                )
-                .disabled(busy)
-                .child(primary_label)
-                .when(!ed.saving && !ed.can_retry_fetch(), |b| {
-                    b.child(icon(I::ArrowRight, 14.))
-                })
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.save_provider_and_advance(window, cx);
-                }))
-                .into_any_element()
-            }
-        } else if let Some(local) = &self.local_setup {
-            let busy = local.is_busy();
-            let has_local = !local.installed.is_empty();
-            if has_local {
-                mumo_button(
-                    "ob-local-next",
-                    ButtonVariant::Default,
-                    ButtonSize::Default,
-                    &p,
-                )
-                .disabled(busy)
-                .child(ui_text!("onboarding.footer.next"))
-                .child(icon(I::ArrowRight, 14.))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.go_to_step(Step::Models, window, cx);
-                }))
-                .into_any_element()
-            } else {
-                div().into_any_element()
-            }
-        } else {
-            match self.step {
-                Step::Welcome => div().into_any_element(),
-                Step::Appearance | Step::Models => {
-                    mumo_button("ob-next", ButtonVariant::Default, ButtonSize::Default, &p)
-                        .disabled(self.step == Step::Models && self.catalog.is_none())
-                        .child(ui_text!("onboarding.footer.next"))
-                        .child(icon(I::ArrowRight, 14.))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            let next = Step::from_index((this.step.index() + 1).min(4));
-                            this.go_to_step(next, window, cx);
-                        }))
-                        .into_any_element()
-                }
-                Step::Providers => {
-                    if self.has_any_configured_provider() {
-                        mumo_button("ob-next", ButtonVariant::Default, ButtonSize::Default, &p)
-                            .child(ui_text!("onboarding.footer.next"))
-                            .child(icon(I::ArrowRight, 14.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.go_to_step(Step::Models, window, cx);
-                            }))
-                            .into_any_element()
-                    } else {
-                        div().into_any_element()
-                    }
-                }
-                Step::Ready => mumo_button("ob-finish", ButtonVariant::Default, ButtonSize::Lg, &p)
-                    .child(ui_text!("onboarding.footer.open_mumo"))
-                    .child(icon(I::ArrowRight, 14.))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.finish(cx);
-                    }))
-                    .into_any_element(),
-            }
-        };
-
-        div()
-            .flex_shrink_0()
-            .h(px(FOOTER_HEIGHT))
-            .px(px(24.))
-            .pb(px(10.))
-            .when_else(
-                window.viewport_size().width < px(560.),
-                |footer| footer.flex().justify_between(),
-                |footer| footer.grid().grid_cols(3),
+                },
+                ed.is_busy()
+                    || (ed.is_chatgpt_oauth()
+                        && (!ed.oauth_status.connected || ed.oauth_status.needs_reauth)),
             )
+        } else {
+            (
+                ui_text!("onboarding.footer.next"),
+                self.is_any_busy()
+                    || match self.step {
+                        Step::Providers if self.local_setup.is_some() => {
+                            !self.translation_selected()
+                        }
+                        Step::Providers => self.selected_preset.is_none(),
+                        Step::Models => !self.translation_selected(),
+                        _ => false,
+                    },
+            )
+        };
+        let show_steps = self.step != Step::Ready || self.final_back_allowed();
+        let mut footer = div()
+            .flex_shrink_0()
+            .w_full()
+            .max_w(px(FLOW_WIDTH))
+            .mx_auto()
+            .flex()
+            .flex_col()
             .items_center()
-            .child(div().flex().flex_shrink_0().justify_start().child(left))
-            .child(div().flex().flex_shrink_0().justify_center().child(dots))
-            .child(div().flex().flex_shrink_0().justify_end().child(right))
+            .gap(px(18.));
+        if label.is_empty() {
+            return footer.into_any_element();
+        }
+        let complete = self.step == Step::Ready && self.final_complete();
+        let back = if show_steps {
+            mumo_button("ob-prev", ButtonVariant::Secondary, ButtonSize::Default, &p)
+                .min_w(px(90.))
+                .disabled(self.is_any_busy())
+                .child(if models_empty {
+                    ui_text!("onboarding.models.empty_back")
+                } else {
+                    ui_text!("onboarding.footer.back")
+                })
+                .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)))
+                .into_any_element()
+        } else {
+            self.final_secondary(cx)
+        };
+        let next = mumo_button("ob-next", ButtonVariant::Default, ButtonSize::Default, &p)
+            .min_w(px(132.))
+            .disabled(blocked)
+            .child(label)
+            .on_click(cx.listener(|this, _, window, cx| this.advance(window, cx)));
+        footer = footer
+            .pt(px(if show_steps && !models_empty {
+                20.
+            } else {
+                28.
+            }))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .when_else(
+                        complete,
+                        |row| row.justify_center(),
+                        |row| row.justify_between(),
+                    )
+                    .gap(px(14.))
+                    .when(!complete, |row| row.child(back))
+                    .when(!models_empty || self.can_retry_empty_models(), |row| {
+                        row.child(next)
+                    }),
+            );
+        footer
+            .when(show_steps && !models_empty, |footer| {
+                footer.child(self.render_stepper(now, window, cx))
+            })
             .into_any_element()
     }
 }
@@ -755,30 +810,33 @@ impl Render for OnboardingView {
         let p = self.palette;
         let now = Instant::now();
 
-        let slide_t = entrance(
+        let opacity = entrance(
             self.step_started_at,
             now,
             Duration::ZERO,
-            STEP_SLIDE_DURATION,
+            STEP_FADE_DURATION,
             EASE_SETTLE,
             window,
             cx,
         );
-        let slide_x = mix(18.0 * self.step_dir, 0.0, slide_t);
-
-        let header = self.render_header(cx);
+        let layout = StageLayout::for_window(window);
+        let models_empty = self.step == Step::Models && self.models_empty();
+        let header = self.render_header(models_empty, &layout);
+        let anchored = header.is_some() && !models_empty;
         let step_body = match self.step {
             Step::Welcome => self.render_welcome(now, window, cx),
             Step::Appearance => self.render_appearance(cx),
             Step::Providers => self.render_providers(window, cx),
             Step::Models => self.render_models(window, cx),
-            Step::Ready => self.render_ready(cx),
+            Step::Snapshot => self.render_snapshot_step(cx),
+            Step::Ready => self.render_final_step(window, cx),
         };
-        let footer = self.render_footer(now, window, cx);
-        let dialog = self.render_snapshot_dialog(cx);
+        let footer =
+            (self.step != Step::Welcome).then(|| self.render_footer(now, models_empty, window, cx));
         let local_dialog = self
             .local_setup
             .as_ref()
+            .filter(|_| matches!(self.step, Step::Providers | Step::Models))
             .and_then(|state| state.download_dialog(&self.paths, &p, self.scheme, cx));
         if self.local_dialog_open != local_dialog.is_some() {
             self.local_dialog_open = local_dialog.is_some();
@@ -807,24 +865,21 @@ impl Render for OnboardingView {
             this.toast.message = None;
             cx.notify();
         }));
-        // Reserve the footer even on narrow windows and while the toast slides in or out.
-        let toast = div()
-            .absolute()
-            .inset_0()
-            .when(dialog.is_none() && local_dialog.is_none(), |slot| {
-                slot.bottom(px(FOOTER_HEIGHT)).overflow_hidden()
-            })
-            .child(toast);
-        let center_vertical = matches!(self.step, Step::Welcome | Step::Appearance);
-        let content_max_w = if self.step == Step::Providers
-            && self.editor.is_none()
-            && self.local_setup.is_none()
-        {
-            px(660.)
+        // Bind the toast to the content area so even its exit animation clears the actions.
+        // The empty catalog has no body; its retry error needs the uncollapsed overlay.
+        let (body_toast, overlay_toast) = if local_dialog.is_some() || models_empty {
+            (None, Some(toast))
         } else {
-            px(560.)
+            (
+                Some(div().absolute().inset_0().overflow_hidden().child(toast)),
+                None,
+            )
         };
-        let skip_disabled = self.is_any_busy();
+        let gutter = if window.viewport_size().width <= px(470.) {
+            px(12.)
+        } else {
+            px(16.)
+        };
 
         div()
             .id("onboarding-root")
@@ -849,109 +904,71 @@ impl Render for OnboardingView {
                     return;
                 }
                 if key == "escape" {
-                    if this.snapshot_dialog.is_some() {
-                        this.close_snapshot_download(cx);
+                    if this.local_dialog_open {
+                        this.close_local_variant(cx);
                         cx.stop_propagation();
-                    } else if this.editor.is_some() {
-                        this.back_from_editor(window, cx);
-                        cx.stop_propagation();
-                    } else if this.local_setup.is_some() {
-                        this.back_from_local_setup(window, cx);
+                    } else if this.step == Step::Providers
+                        && (this.editor.is_some() || this.local_setup.is_some())
+                    {
+                        this.back(window, cx);
                         cx.stop_propagation();
                     }
-                } else if key == "enter"
-                    && this.focus.is_focused(window)
-                    && this.editor.is_none()
-                    && this.local_setup.is_none()
-                    && this.snapshot_dialog.is_none()
+                } else if key == "enter" && this.focus.is_focused(window) && !this.local_dialog_open
                 {
-                    if this.step == Step::Ready {
-                        this.finish(cx);
-                    } else if match this.step {
-                        Step::Providers => this.has_any_configured_provider(),
-                        Step::Models => this.catalog.is_some(),
-                        _ => true,
-                    } {
-                        let next = Step::from_index((this.step.index() + 1).min(4));
-                        this.go_to_step(next, window, cx);
+                    if this.step != Step::Welcome
+                        || cx.reduce_motion()
+                        || this
+                            .welcome_started_at
+                            .is_some_and(|start| start.elapsed() >= Duration::from_millis(2440))
+                    {
+                        this.advance(window, cx);
                     }
                     cx.stop_propagation();
                 }
             }))
+            .justify_center()
+            .py(px(if anchored { layout.inset } else { 10. }))
+            .when_some(header, |stage, header| {
+                stage.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(gutter)
+                        .opacity(opacity)
+                        .child(div().w_full().max_w(px(FLOW_WIDTH)).mx_auto().child(header)),
+                )
+            })
             .child(
                 div()
                     .relative()
-                    .flex_shrink_0()
-                    .px(px(28.))
-                    .pt(px(18.))
-                    .pb(if header.is_some() { px(14.) } else { px(0.) })
-                    .when(self.step != Step::Ready, |h| {
-                        h.child(
-                            div().absolute().top(px(8.)).right(px(18.)).child(
-                                mumo_button(
-                                    "ob-top-skip",
-                                    ButtonVariant::Ghost,
-                                    ButtonSize::Sm,
-                                    &p,
-                                )
-                                .disabled(skip_disabled)
-                                .child(ui_text!("onboarding.footer.skip"))
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        this.go_to_step(Step::Ready, window, cx);
-                                    },
-                                )),
-                            ),
-                        )
-                    })
-                    .when_some(header, |h, header_el| {
-                        h.child(
-                            div()
-                                .w_full()
-                                .max_w(content_max_w)
-                                .mx_auto()
-                                .child(header_el),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .when_else(anchored, |body| body.flex_1(), |body| body.flex_initial())
                     .min_h_0()
                     .child(
                         div()
                             .id("onboarding-scroll")
                             .w_full()
-                            .h_full()
+                            .min_h_0()
                             .overflow_y_scroll()
                             .smooth_scroll(&self.scroll)
+                            .px(gutter)
                             .child(
                                 div()
+                                    .opacity(opacity)
                                     .w_full()
-                                    .when(center_vertical, |d| d.min_h_full().justify_center())
-                                    .flex()
-                                    .flex_col()
-                                    .px(px(28.))
-                                    .py(px(14.))
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .left(px(slide_x))
-                                            .opacity(slide_t)
-                                            .w_full()
-                                            .max_w(content_max_w)
-                                            .mx_auto()
-                                            .child(step_body),
-                                    ),
+                                    .max_w(px(FLOW_WIDTH))
+                                    .mx_auto()
+                                    .child(step_body),
                             ),
                     )
-                    .child(Scrollbar::vertical(&self.scroll)),
+                    .child(Scrollbar::vertical(&self.scroll))
+                    .children(body_toast),
             )
-            .child(footer)
-            .children(dialog)
+            .when_some(footer, |stage, footer| {
+                stage.child(div().flex_shrink_0().px(gutter).child(footer))
+            })
             .children(local_dialog)
-            .child(toast)
+            .children(overlay_toast)
             .children(self.chatgpt_welcome_dialog(cx))
     }
 }

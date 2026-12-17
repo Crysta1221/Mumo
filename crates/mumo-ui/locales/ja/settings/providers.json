@@ -30,6 +30,7 @@
   "auth_mode.x_api_key": "x-api-key ヘッダー",
   "auth_mode.api_key": "api-key ヘッダー",
   "local_models.input_required": "Hugging Face のリポジトリ名を入力してください。",
+  "local_models.already_installed": "既にインストール済みです。",
   "fields.optional_key_placeholder": "任意（不要な場合は空欄）",
   "fields.key": "キー",
   "auth_mode.protocol_default": "プロトコル既定",

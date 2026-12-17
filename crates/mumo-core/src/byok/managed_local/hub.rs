@@ -117,6 +117,11 @@ fn parse_source(raw: &str) -> Result<(String, &str, Option<String>), String> {
     Ok((format!("{owner}/{name}"), "main", None))
 }
 
+/// Resolves a repository ID or Hub URL without contacting the Hub.
+pub fn source_repository_id(source: &str) -> Option<String> {
+    parse_source(source).ok().map(|(repo, _, _)| repo)
+}
+
 /// Returns the model card / terms URL for a Hugging Face repository.
 pub fn repository_terms_url(repo: &str) -> String {
     let trimmed = repo.trim().trim_matches('/');

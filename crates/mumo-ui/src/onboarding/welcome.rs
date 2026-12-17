@@ -1,12 +1,14 @@
+use crate::typography::{TextRole, TextRoleExt};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px,
+    AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px, rgb,
 };
 
 use crate::{
-    assets::{PhosphorIcon as I, icon},
-    components::{AvatarMood, AvatarVariant, ButtonSize, ButtonVariant, assistant_avatar, mumo_button},
+    components::{
+        AvatarMood, AvatarVariant, ButtonSize, ButtonVariant, assistant_avatar, mumo_button,
+    },
     motion::{EASE_SETTLE, entrance, mix},
 };
 
@@ -80,27 +82,37 @@ impl OnboardingView {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(14.))
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(avatar_y))
-                            .opacity(avatar_in)
-                            .child(assistant_avatar(
-                                "onboarding-welcome-avatar",
-                                AvatarVariant::Ghost,
-                                AvatarMood::Neutral,
-                                68.,
-                            )),
-                    )
+                    .gap(px(19.))
+                    .child(div().relative().top(px(avatar_y)).opacity(avatar_in).child(
+                        assistant_avatar(
+                            "onboarding-welcome-avatar",
+                            AvatarVariant::Ghost,
+                            AvatarMood::Neutral,
+                            68.,
+                        ),
+                    ))
                     .child(
                         div()
                             .relative()
                             .top(px(mix(14.0, 0.0, title_t)))
                             .opacity(title_t)
-                            .text_size(px(26.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(ui_text!("onboarding.step.welcome")),
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .text_center()
+                            .gap(px(7.))
+                            .child(
+                                div()
+                                    .text_role(TextRole::HeroHeading)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(ui_text!("onboarding.step.welcome")),
+                            )
+                            .child(
+                                div()
+                                    .text_role(TextRole::UiBody)
+                                    .text_color(rgb(p.muted_foreground.rgb()))
+                                    .child(ui_text!("onboarding.welcome.description")),
+                            ),
                     ),
             )
             .child(
@@ -112,12 +124,12 @@ impl OnboardingView {
                         mumo_button(
                             "onboarding-welcome-continue",
                             ButtonVariant::Default,
-                            ButtonSize::Lg,
+                            ButtonSize::Default,
                             &p,
                         )
-                        .px(px(22.))
+                        .min_w(px(132.))
+                        .disabled(cta_t == 0.)
                         .child(ui_text!("onboarding.welcome.continue"))
-                        .child(icon(I::ArrowRight, 15.))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.go_to_step(Step::Appearance, window, cx);
                         })),

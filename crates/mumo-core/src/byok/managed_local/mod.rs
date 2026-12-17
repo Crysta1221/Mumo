@@ -26,7 +26,7 @@ use tokio::{
 pub use hub::{
     PLAMO_0_8B_TERMS_URL, PRIMARY_LOCAL_MODEL_REPO, Repository, Variant, default_selected_variant,
     extract_quantization, is_recommended_variant, recommended_variant, repository_terms_url,
-    variant_quantization_label,
+    source_repository_id, variant_quantization_label,
 };
 pub(crate) use runtime::Server;
 pub use runtime::shutdown;

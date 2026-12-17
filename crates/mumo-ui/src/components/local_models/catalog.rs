@@ -16,11 +16,12 @@ use crate::{
     settings::parts::{
         field_label, group_surface, input_shell, row_copy, section_heading, settings_group,
     },
+    typography::TextRole,
 };
 
 use super::{LocalModelHost, LocalModelsState, LocalPage, installed_repo};
 
-pub(super) struct RecommendedLocalModel {
+pub(crate) struct RecommendedLocalModel {
     pub(crate) repo: &'static str,
     pub(crate) title: &'static str,
     pub(crate) translation_only: bool,
@@ -28,7 +29,7 @@ pub(super) struct RecommendedLocalModel {
     pub(crate) description: fn() -> &'static str,
 }
 
-pub(super) const RECOMMENDED_LOCAL_MODELS: [RecommendedLocalModel; 4] = [
+pub(crate) const RECOMMENDED_LOCAL_MODELS: [RecommendedLocalModel; 4] = [
     RecommendedLocalModel {
         repo: PRIMARY_LOCAL_MODEL_REPO,
         title: "PLaMo 3 Translate 0.8B",
@@ -60,6 +61,89 @@ pub(super) const RECOMMENDED_LOCAL_MODELS: [RecommendedLocalModel; 4] = [
 ];
 
 impl LocalModelsState {
+    /// Onboarding opens on the compact model list; Settings retains its category browser.
+    pub(crate) fn catalog_for_selection<T: LocalModelHost>(
+        &self,
+        selection: Option<(&str, String)>,
+        p: &ThemePalette,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> AnyElement {
+        if self.page != LocalPage::Library {
+            return self.catalog(p, window, cx);
+        }
+        let available: Vec<_> = RECOMMENDED_LOCAL_MODELS
+            .iter()
+            .filter(|item| !installed_repo(&self.installed, item.repo))
+            .collect();
+        let busy = self.dialog_open();
+        let mut card = group_surface(p);
+        for (index, item) in available.iter().enumerate() {
+            let repo = item.repo;
+            let current = selection
+                .as_ref()
+                .filter(|(id, _)| repo.eq_ignore_ascii_case(id));
+            card = card.child(
+                grouped_button("ob-local-rec", index, available.len(), p, window, cx)
+                    .selected(current.is_some())
+                    .accessibility_label(item.title)
+                    .disabled(busy)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.inspect_repo(repo.to_owned(), cx)),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(p.muted_foreground.rgb()))
+                            .child(icon(I::Cpu, 16.)),
+                    )
+                    .child(
+                        TextRole::InteractiveItem
+                            .apply(div())
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(item.title),
+                    )
+                    .when_some(current, |row, (_, label)| {
+                        row.child(
+                            TextRole::Helper
+                                .apply(div())
+                                .text_color(rgb(p.muted_foreground.rgb()))
+                                .child(label.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_color(rgb(p.primary.rgb()))
+                                .child(icon(I::Check, 16.)),
+                        )
+                    }),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .items_center()
+            .w_full()
+            .when(!available.is_empty(), |root| root.child(card))
+            .child(
+                mumo_button(
+                    "ob-local-hugging-face",
+                    ButtonVariant::Ghost,
+                    ButtonSize::Sm,
+                    p,
+                )
+                .disabled(busy)
+                .child(ui_text!("settings.providers.local_models.hugging_face"))
+                .child(icon(I::CaretRight, 14.))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.navigate_local(LocalPage::HuggingFace, window, cx)
+                })),
+            )
+            .into_any_element()
+    }
+
     pub(crate) fn catalog<T: LocalModelHost>(
         &self,
         palette: &ThemePalette,
@@ -143,38 +227,39 @@ impl LocalModelsState {
                                         .flex_wrap()
                                         .gap(px(6.))
                                         .child(
-                                            div()
-                                                .text_size(px(13.))
+                                            TextRole::InteractiveItem
+                                                .apply(div())
+                                                .min_w_0()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .child(item.title),
                                         )
                                         .child(
-                                            div()
+                                            TextRole::CompactBadge
+                                                .apply(div())
                                                 .px(px(7.))
                                                 .py(px(1.))
                                                 .rounded_full()
                                                 .bg(rgba_alpha(p.primary, 0.12))
                                                 .text_color(rgb(p.primary.rgb()))
-                                                .text_size(px(10.))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .child(tag),
                                         ),
                                 )
                                 .child(
-                                    div()
-                                        .text_size(px(12.))
+                                    TextRole::Helper
+                                        .apply(div())
                                         .text_color(rgb(p.muted_foreground.rgb()))
                                         .child((item.description)()),
                                 ),
                         )
                         .child(if is_installed {
-                            div()
+                            TextRole::CompactBadge
+                                .apply(div())
                                 .px(px(9.))
                                 .py(px(2.))
                                 .rounded_full()
                                 .bg(rgba_alpha(p.primary, 0.15))
                                 .text_color(rgb(p.primary.rgb()))
-                                .text_size(px(11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(ui_text!("settings.providers.local_models.installed_badge"))
                                 .into_any_element()

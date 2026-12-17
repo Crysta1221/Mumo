@@ -1,4 +1,5 @@
 use super::*;
+use crate::typography::{TextRole, TextRoleExt};
 impl SettingsView {
     pub(in crate::settings) fn snapshot_page(
         &self,
@@ -176,7 +177,7 @@ impl SettingsView {
                             .items_center()
                             .justify_center()
                             .gap(px(8.))
-                            .text_size(px(14.))
+                            .text_role(TextRole::UiBody)
                             .text_color(rgb(p.muted_foreground.rgb()))
                             .child(if cx.reduce_motion() {
                                 icon(I::CircleNotch, 24.).into_any_element()
@@ -214,7 +215,7 @@ impl SettingsView {
                                 div()
                                     .px(px(16.))
                                     .pb(px(4.))
-                                    .text_size(px(12.))
+                                    .text_role(TextRole::Label)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(p.muted_foreground.rgb()))
                                     .child(ui_text!(
@@ -276,7 +277,7 @@ impl SettingsView {
             .when(!available, |body| {
                 body.child(
                     div()
-                        .text_size(px(13.))
+                        .text_role(TextRole::Secondary)
                         .text_color(rgb(p.muted_foreground.rgb()))
                         .child(ui_text!("settings.snapshot.windows_availability")),
                 )
@@ -302,7 +303,7 @@ impl SettingsView {
                                 .min_w(px(180.))
                                 .items_center()
                                 .gap(px(8.))
-                                .text_size(px(13.))
+                                .text_role(TextRole::Secondary)
                                 .text_color(rgb(p.foreground.rgb()))
                                 .child(
                                     div()
@@ -403,7 +404,7 @@ impl SettingsView {
                             .gap(px(8.))
                             .child(
                                 div()
-                                    .text_size(px(14.))
+                                    .text_role(TextRole::InteractiveItem)
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(label),
                             )
@@ -420,7 +421,7 @@ impl SettingsView {
                                                 .bg(rgba_alpha(p.primary, 0.15))
                                                 .px(px(8.))
                                                 .py(px(2.))
-                                                .text_size(px(12.))
+                                                .text_role(TextRole::CompactBadge)
                                                 .font_weight(FontWeight::MEDIUM)
                                         })
                                         .child(icon_weighted(
@@ -438,7 +439,7 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_role(TextRole::Helper)
                             .text_color(rgb(p.muted_foreground.rgb()))
                             .child(format!("{hint} / {size_label}")),
                     ),

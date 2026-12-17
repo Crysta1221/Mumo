@@ -11,7 +11,6 @@ mod onboarding;
 mod preferences;
 mod providers;
 mod settings;
-mod snapshot_download;
 pub mod speech_controller;
 mod turn_config;
 pub mod typography;

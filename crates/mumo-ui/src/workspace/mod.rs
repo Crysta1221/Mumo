@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels, ScrollHandle, Subscription, Window,
     WindowAppearance, base::input::InputState,
 };
 use mumo_core::{
@@ -247,27 +247,28 @@ impl Workspace {
         });
 
         let onboarding_view = services.settings.as_ref().and_then(|store| {
-            if crate::onboarding::should_show_onboarding(&services.paths, store) {
-                Some(cx.new(|cx| {
+            crate::onboarding::initial_step(&services.paths, store).map(|step| {
+                cx.new(|cx| {
                     crate::onboarding::OnboardingView::new(
                         services.paths.clone(),
                         store.clone(),
                         services.runtime.clone(),
                         services.snapshot.clone(),
-                        (palette, scheme),
+                        (step, palette, scheme),
                         window,
                         cx,
                     )
-                }))
-            } else {
-                None
-            }
+                })
+            })
         });
 
         if on_ready.is_none()
             && let Some(ob) = &onboarding_view
         {
-            ob.update(cx, |v, cx| v.start_welcome_intro(cx));
+            ob.update(cx, |v, cx| {
+                v.start_welcome_intro(cx);
+                v.focus_handle(cx).focus(window, cx);
+            });
         }
 
         let display = make_display(
@@ -343,9 +344,13 @@ impl Workspace {
                         crate::onboarding::OnboardingEvent::Changed(change) => {
                             this.apply_settings_change(change, window, cx);
                         }
+                        crate::onboarding::OnboardingEvent::ThemePreview => {
+                            this.refresh_palette(window, cx);
+                        }
                         crate::onboarding::OnboardingEvent::Completed => {
                             this.onboarding_view = None;
                             this.settings = this.services.settings();
+                            this.refresh_palette(window, cx);
                             this.sync_snapshot();
                             this.reload_models(window, cx);
                             this.refresh_composer(window, cx);
@@ -452,8 +457,12 @@ impl Workspace {
     }
 
     pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer
-            .update(cx, |composer, cx| composer.focus(window, cx));
+        if let Some(view) = &self.onboarding_view {
+            view.read(cx).focus_handle(cx).focus(window, cx);
+        } else {
+            self.composer
+                .update(cx, |composer, cx| composer.focus(window, cx));
+        }
     }
 
     pub(super) fn maybe_signal_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -644,6 +653,9 @@ impl Workspace {
     /// Quietly refreshes model catalogs for enabled external providers once on launch;
     /// errors are ignored so offline setups stay quiet on screen.
     fn quiet_refresh_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_view.is_some() {
+            return;
+        }
         let paths = self.services.paths.clone();
         let settings = self.settings.clone();
         let task = self.services.runtime.spawn(async move {
@@ -691,6 +703,9 @@ impl Workspace {
             .settings_view
             .as_ref()
             .and_then(|view| view.read(cx).theme_preview_palette())
+            .or_else(|| self.onboarding_view.as_ref().map(|view| {
+                view.read(cx).theme_preview_palette(window.appearance())
+            }))
             .unwrap_or_else(|| {
                 let scheme = color_scheme(&self.settings, window.appearance());
                 (scheme, resolve_palette(&self.settings, scheme))

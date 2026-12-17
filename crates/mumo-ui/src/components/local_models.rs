@@ -2,6 +2,7 @@ mod catalog;
 mod dialog;
 mod jobs;
 
+pub(crate) use catalog::RECOMMENDED_LOCAL_MODELS;
 pub(crate) use jobs::LocalModelHost;
 
 use std::sync::Arc;

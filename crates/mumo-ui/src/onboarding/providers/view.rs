@@ -1,4 +1,10 @@
+use super::super::StageLayout;
 use super::*;
+use crate::{
+    components::SmoothScrollExt,
+    typography::{TextRole, TextRoleExt},
+};
+use gpui_kit::{StatefulInteractiveElement, base::Scrollbar};
 
 impl OnboardingView {
     pub(in super::super) fn render_providers(
@@ -28,7 +34,7 @@ impl OnboardingView {
     ) -> AnyElement {
         let p = self.palette;
         let busy = ed.is_busy();
-        let connected = ed.oauth_status.connected;
+        let connected = ed.oauth_status.connected && !ed.oauth_status.needs_reauth;
         let weak_err = cx.entity().downgrade();
         let mut col = div().flex().flex_col().gap(px(14.)).w_full();
 
@@ -65,17 +71,15 @@ impl OnboardingView {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .text_size(px(13.))
+                            .text_role(TextRole::Secondary)
                             .text_color(rgb(p.primary.rgb()))
-                            .line_height(px(20.))
                             .child(icon(I::CheckCircle, 16.).flex_shrink_0().mt(px(2.)))
                             .child(div().min_w_0().child(SharedString::from(status_text))),
                     )
                     .when(ed.models_fetch_failed, |card| {
                         card.child(
                             div()
-                                .text_size(px(12.))
-                                .line_height(px(17.))
+                                .text_role(TextRole::Helper)
                                 .text_color(rgb(p.muted_foreground.rgb()))
                                 .child(ui_text!("onboarding.providers.retry_hint")),
                         )
@@ -165,11 +169,7 @@ impl OnboardingView {
         );
 
         let hint = if ed.can_retry_fetch() {
-            Some(if ed.key_saved {
-                ui_text!("onboarding.providers.key_saved_retry_hint")
-            } else {
-                ui_text!("onboarding.providers.retry_hint")
-            })
+            Some(ui_text!("onboarding.providers.key_saved_retry_hint"))
         } else if ed.is_gateway {
             Some(ui_text!("onboarding.providers.gateway_hint"))
         } else if ed.is_local_server() {
@@ -187,8 +187,7 @@ impl OnboardingView {
                 .when_some(hint, |form, hint| {
                     form.child(
                         div()
-                            .text_size(px(12.))
-                            .line_height(px(17.))
+                            .text_role(TextRole::Helper)
                             .text_color(rgb(p.muted_foreground.rgb()))
                             .child(hint),
                     )
@@ -225,9 +224,7 @@ impl OnboardingView {
                                 .flex_col()
                                 .gap(px(6.))
                                 .child(field_label(
-                                    ui_text!(
-                                        "settings.providers.fields.protocol"
-                                    ),
+                                    ui_text!("settings.providers.fields.protocol"),
                                     &p,
                                 ))
                                 .child(
@@ -333,10 +330,7 @@ impl OnboardingView {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(field_label(
-                        ui_text!("settings.providers.form.url"),
-                        &p,
-                    ))
+                    .child(field_label(ui_text!("settings.providers.form.url"), &p))
                     .child(
                         input_shell(&p, Input::new(&ed.url_input)).when(busy, |d| d.opacity(0.55)),
                     ),
@@ -371,9 +365,7 @@ impl OnboardingView {
                         },
                         13.,
                     ))
-                    .child(ui_text!(
-                        "settings.providers.form.auth_header_settings"
-                    ))
+                    .child(ui_text!("settings.providers.form.auth_header_settings"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(ed) = &mut this.editor {
                             ed.advanced_open = !ed.advanced_open;
@@ -389,217 +381,110 @@ impl OnboardingView {
 
     fn render_provider_catalog(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-
-        // Provider Choice Screen: 3 equal-sized primary cards (Gemini, ChatGPT, Translate on this PC)
-        // + compact collapsible "Other connection options" disclosure.
-        let Some(catalog) = &self.catalog else {
-            return self.catalog_loading();
-        };
-        let local_count = catalog.local.as_ref().map(|local| local.len());
-        let narrow = window.viewport_size().width < px(560.);
-
-        let is_preset_connected = |preset: ProviderPreset| -> bool {
-            if preset.kind == ProviderKind::ManagedLocal {
-                local_count.is_some_and(|count| count > 0)
-            } else {
-                preset
-                    .existing(&catalog.providers)
-                    .is_some_and(preset_is_ready)
-                    && (preset.default_auth_mode != AuthMode::OAuth || self.chatgpt_connected)
-            }
-        };
-
-        let primary_grid = div()
-            .grid()
-            .grid_cols(if narrow { 1 } else { 3 })
-            .gap(px(12.))
-            .w_full()
-            .children(PRIMARY_PRESETS.iter().copied().map(|preset| {
-                let is_conn = is_preset_connected(preset);
-                let description =
-                    if preset.kind == ProviderKind::ManagedLocal && local_count.is_none() {
-                        ui_text!("settings.providers.local_models.list_unavailable")
-                    } else {
-                        (preset.description)()
-                    };
-                row_button(
-                    SharedString::from(format!("ob-primary-card-{}", preset.preset_id)),
-                    rgba_alpha(p.muted, 0.50),
-                    rgb(p.foreground.rgb()).into(),
-                    &p,
-                    window,
-                    cx,
-                )
-                .disabled(is_conn)
-                .accessibility_label((preset.name)())
-                .flex()
-                .flex_col()
-                .justify_start()
-                .w_full()
-                .h_full()
-                .min_h(px(148.))
-                .p(px(16.))
-                .rounded(px(SETTINGS_CARD_RADIUS))
-                .border_1()
-                .border_color(surface_border(&p))
-                .focus_visible(move |card| card.border_color(rgb(p.ring.rgb())))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_preset_editor(preset, window, cx);
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
+        let count = PRIMARY_PRESETS.len() + OTHER_PRESETS.len();
+        let rows = div().flex().flex_col().w_full().children(
+            PRIMARY_PRESETS
+                .iter()
+                .chain(OTHER_PRESETS.iter())
+                .copied()
+                .enumerate()
+                .map(|(i, preset)| {
+                    let selected = self.selected_preset == Some(preset.preset_id);
+                    let row = group_row(&p, i > 0)
                         .w_full()
-                        .gap(px(10.))
+                        .min_w_0()
+                        .text_left()
+                        .child(logo_tile(preset.preset_id, preset.kind, &p))
                         .child(
                             div()
                                 .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.))
-                                .child(logo_tile(preset.preset_id, preset.kind, &p))
-                                .when(is_conn, |row| {
-                                    row.child(
-                                        div()
-                                            .px(px(8.))
-                                            .py(px(2.))
-                                            .rounded_full()
-                                            .bg(rgba_alpha(p.primary, 0.15))
-                                            .text_color(rgb(p.primary.rgb()))
-                                            .text_size(px(10.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(ui_text!(
-                                                "onboarding.providers.connected_badge"
-                                            )),
-                                    )
-                                }),
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_x(px(9.))
+                                        .child(
+                                            div()
+                                                .text_role(TextRole::InteractiveItem)
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(p.foreground.rgb()))
+                                                .child((preset.name)()),
+                                        )
+                                        .when(i < PRIMARY_PRESETS.len(), |title| {
+                                            title.child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .flex_shrink_0()
+                                                    .h(px(17.))
+                                                    .px(px(8.))
+                                                    .rounded_full()
+                                                    .bg(rgba_alpha(p.primary, 0.15))
+                                                    .text_color(rgb(p.primary.rgb()))
+                                                    .text_role(TextRole::CompactBadge)
+                                                    .child(ui_text!(
+                                                        "onboarding.providers.recommended_badge"
+                                                    )),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_role(TextRole::Helper)
+                                        .text_color(rgb(p.muted_foreground.rgb()))
+                                        .line_clamp(2)
+                                        .child((preset.description)()),
+                                ),
                         )
                         .child(
                             div()
-                                .text_size(px(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(p.foreground.rgb()))
-                                .child((preset.name)()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .line_height(px(17.))
-                                .text_color(rgb(p.muted_foreground.rgb()))
-                                .child(description),
-                        ),
-                )
-            }));
-
-        let other_open = self.other_presets_open;
-        let weak_other = cx.entity().downgrade();
-        let other_list =
-            reveal_lazy("ob-other-presets-reveal", other_open, move |window, cx| {
-                weak_other
-                    .update(cx, |this, cx| {
-                        let p = this.palette;
-                        let Some(catalog) = &this.catalog else {
-                            return this.catalog_loading();
-                        };
-                        group_surface(&p)
-                            .children(OTHER_PRESETS.iter().copied().enumerate().map(
-                                |(i, preset)| {
-                                    let is_conn = preset
-                                        .existing(&catalog.providers)
-                                        .is_some_and(preset_is_ready);
-                                    let content = group_row(&p, i > 0)
-                                        .w_full()
-                                        .child(logo_tile(preset.preset_id, preset.kind, &p))
-                                        .child(row_copy(
-                                            (preset.name)(),
-                                            Some((preset.description)()),
-                                            &p,
-                                        ))
-                                        .child(if is_conn {
-                                            div()
-                                                .px(px(9.))
-                                                .py(px(2.))
-                                                .rounded_full()
-                                                .bg(rgba_alpha(p.primary, 0.15))
-                                                .text_color(rgb(p.primary.rgb()))
-                                                .text_size(px(11.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(ui_text!(
-                                                    "onboarding.providers.connected_badge"
-                                                ))
-                                                .into_any_element()
-                                        } else {
-                                            div()
-                                                .text_color(rgb(p.muted_foreground.rgb()))
-                                                .child(icon(I::Plus, 15.))
-                                                .into_any_element()
-                                        });
-                                    row_button(
-                                        SharedString::from(format!(
-                                            "ob-preset-row-{}",
-                                            preset.preset_id
-                                        )),
-                                        gpui_kit::Hsla::transparent_black(),
-                                        rgb(p.foreground.rgb()).into(),
-                                        &p,
-                                        window,
-                                        cx,
-                                    )
-                                    .w_full()
-                                    .grouped_corners(i, OTHER_PRESETS.len())
-                                    .disabled(is_conn)
-                                    .accessibility_label((preset.name)())
-                                    .focus_visible(move |row| row.bg(rgba_alpha(p.ring, 0.18)))
-                                    .child(content)
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.open_preset_editor(preset, window, cx);
-                                        },
-                                    ))
-                                },
-                            ))
-                            .into_any_element()
-                    })
-                    .unwrap_or_else(|_| div().into_any_element())
-            });
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .w_full()
-            .child(primary_grid)
+                                .w(px(18.))
+                                .flex_shrink_0()
+                                .text_color(rgb(p.primary.rgb()))
+                                .when(selected, |slot| slot.child(icon(I::Check, 18.))),
+                        );
+                    row_button(
+                        SharedString::from(format!("ob-preset-row-{}", preset.preset_id)),
+                        if selected {
+                            rgba_alpha(p.primary, 0.08)
+                        } else {
+                            gpui_kit::Hsla::transparent_black()
+                        },
+                        rgb(p.foreground.rgb()).into(),
+                        &p,
+                        window,
+                        cx,
+                    )
+                    .w_full()
+                    .flex_shrink_0()
+                    .selected(selected)
+                    .aria_toggled(selected.into())
+                    .grouped_corners(i, count)
+                    .accessibility_label((preset.name)())
+                    .focus_visible(move |row| row.bg(rgba_alpha(p.ring, 0.18)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_preset(preset, cx)))
+                    .child(row)
+                }),
+        );
+        let layout = StageLayout::for_window(window);
+        group_surface(&p)
+            .relative()
+            .flex_shrink_0()
+            .h(px(layout.list_height))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .items_start()
-                    .child(
-                        mumo_button(
-                            "ob-other-presets-toggle",
-                            ButtonVariant::Ghost,
-                            ButtonSize::Sm,
-                            &p,
-                        )
-                        .focus_visible(move |button| button.bg(rgba_alpha(p.ring, 0.18)))
-                        .child(icon(
-                            if other_open {
-                                I::CaretDown
-                            } else {
-                                I::CaretRight
-                            },
-                            13.,
-                        ))
-                        .child(ui_text!("settings.providers.preset_choices.other_options"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.other_presets_open = !this.other_presets_open;
-                            cx.notify();
-                        })),
-                    )
-                    .child(div().w_full().child(other_list)),
+                    .id("ob-provider-catalog")
+                    .h_full()
+                    .overflow_y_scroll()
+                    .smooth_scroll(&self.provider_scroll)
+                    .child(rows),
             )
+            .child(Scrollbar::vertical(&self.provider_scroll))
             .into_any_element()
     }
 }

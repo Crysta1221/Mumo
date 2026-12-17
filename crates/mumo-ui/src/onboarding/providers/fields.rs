@@ -1,4 +1,6 @@
 use super::*;
+use crate::typography::{TextRole, TextRoleExt};
+use gpui_kit::StatefulInteractiveElement;
 
 impl OnboardingView {
     pub(super) fn render_extra_fields(
@@ -34,10 +36,7 @@ impl OnboardingView {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .child(field_label(
-                                ui_text!("settings.providers.form.url"),
-                                &p,
-                            ))
+                            .child(field_label(ui_text!("settings.providers.form.url"), &p))
                             .child(
                                 input_shell(&p, Input::new(&ed.url_input))
                                     .when(busy, |d| d.opacity(0.55)),
@@ -111,44 +110,61 @@ impl OnboardingView {
             .flex_col()
             .gap(px(16.))
             .w_full()
-            .child(local.catalog(&p, window, cx));
+            .child(local.catalog_for_selection(self.selected_local_choice(), &p, window, cx));
 
         if local.page == LocalPage::Library && !local.installed.is_empty() {
             let mut installed_card = group_surface(&p);
             for (index, model) in local.installed.iter().enumerate() {
+                let selected = self
+                    .selected_local_repo()
+                    .is_some_and(|repo| repo.eq_ignore_ascii_case(&model.repo));
+                let model_id = model.id.clone();
+                let label = SharedString::from(local_model_label(&model.file));
                 installed_card = installed_card.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(10.))
-                        .px(px(14.))
-                        .py(px(10.))
-                        .when(index > 0, |row| {
-                            row.border_t_1().border_color(surface_border(&p))
-                        })
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .truncate()
-                                .child(SharedString::from(local_model_label(&model.file))),
-                        )
-                        .child(
-                            div()
-                                .px(px(9.))
-                                .py(px(2.))
-                                .rounded_full()
-                                .bg(rgba_alpha(p.primary, 0.15))
-                                .text_color(rgb(p.primary.rgb()))
-                                .text_size(px(11.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(ui_text!(
-                                    "settings.providers.local_models.installed_badge"
-                                )),
-                        ),
+                    row_button(
+                        SharedString::from(format!("ob-installed-{model_id}")),
+                        gpui_kit::Hsla::transparent_black(),
+                        rgb(p.foreground.rgb()).into(),
+                        &p,
+                        window,
+                        cx,
+                    )
+                    .selected(selected)
+                    .aria_toggled(selected.into())
+                    .w_full()
+                    .grouped_corners(index, local.installed.len())
+                    .focus_visible(move |row| row.bg(rgba_alpha(p.ring, 0.18)))
+                    .accessibility_label(label.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose_installed_local(&model_id, cx);
+                    }))
+                    .child(
+                        group_row(&p, index > 0)
+                            .w_full()
+                            .min_w_0()
+                            .text_left()
+                            .child(row_copy(label, None, &p))
+                            .child(
+                                div()
+                                    .px(px(9.))
+                                    .py(px(2.))
+                                    .rounded_full()
+                                    .bg(rgba_alpha(p.primary, 0.15))
+                                    .text_color(rgb(p.primary.rgb()))
+                                    .text_role(TextRole::CompactBadge)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(ui_text!(
+                                        "settings.providers.local_models.installed_badge"
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .w(px(18.))
+                                    .flex_shrink_0()
+                                    .text_color(rgb(p.primary.rgb()))
+                                    .when(selected, |slot| slot.child(icon(I::Check, 18.))),
+                            ),
+                    ),
                 );
             }
             root = root.child(

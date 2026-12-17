@@ -1,9 +1,5 @@
 use mumo_core::{
-    byok::{
-        managed_local::{self, InstalledModel},
-        oauth::oauth_status,
-        types::AuthMode,
-    },
+    byok::managed_local::{self, InstalledModel},
     paths::AppPaths,
     storage::{ProviderFile, ProviderStore, SettingsFile},
 };
@@ -11,20 +7,15 @@ use mumo_core::{
 use gpui_kit::Context;
 use std::sync::Arc;
 
-use crate::{
-    providers::PRIMARY_PRESETS,
-    turn_config::{Model, merged_provider_ids, models_from_catalog},
-};
+use crate::turn_config::{Model, merged_provider_ids, models_from_catalog};
 
 use super::{OnboardingView, Step};
 
 #[derive(Default)]
 pub(super) struct Catalog {
-    pub providers: Vec<ProviderFile>,
+    pub providers: Arc<[ProviderFile]>,
     pub local: Option<Arc<[InstalledModel]>>,
     pub models: Vec<Model>,
-    pub has_chatgpt_oauth: bool,
-    chatgpt_connected: bool,
 }
 
 impl Catalog {
@@ -32,30 +23,38 @@ impl Catalog {
         paths: &AppPaths,
         settings: &SettingsFile,
         local: Option<Arc<[InstalledModel]>>,
+        pending: Option<ProviderFile>,
     ) -> Self {
         let store = ProviderStore::new(paths);
-        let providers: Vec<_> = merged_provider_ids(&store, settings)
+        let mut providers: Vec<_> = merged_provider_ids(&store, settings)
             .iter()
             .filter_map(|id| store.load(id).ok())
             .collect();
+        if let Some(pending) = pending {
+            if let Some(previous) = providers
+                .iter_mut()
+                .find(|provider| provider.id == pending.id)
+            {
+                *previous = pending;
+            } else {
+                providers.push(pending);
+            }
+        }
         let local = local.or_else(|| managed_local::local_models_list(paths).ok().map(Arc::from));
+        Self::from_sources(settings, providers.into(), local)
+    }
+
+    fn from_sources(
+        settings: &SettingsFile,
+        providers: Arc<[ProviderFile]>,
+        local: Option<Arc<[InstalledModel]>>,
+    ) -> Self {
         let models =
             models_from_catalog(settings, &providers, local.as_deref().unwrap_or_default());
-        let has_chatgpt_oauth = providers
-            .iter()
-            .any(|file| file.enabled && file.auth_mode() == Some(AuthMode::OAuth));
-        let chatgpt_connected = PRIMARY_PRESETS
-            .iter()
-            .find(|preset| preset.default_auth_mode == AuthMode::OAuth)
-            .and_then(|preset| preset.existing(&providers))
-            .and_then(|provider| oauth_status(&provider.id).ok().flatten())
-            .is_some_and(|status| status.connected && !status.needs_reauth);
         Self {
             providers,
             local,
             models,
-            has_chatgpt_oauth,
-            chatgpt_connected,
         }
     }
 }
@@ -73,9 +72,13 @@ impl OnboardingView {
         let request = self.catalog_request;
         let paths = self.paths.clone();
         let settings = self.store.snapshot();
+        let pending = self
+            .pending_provider
+            .as_ref()
+            .map(|pending| pending.file.clone());
         let task = self
             .runtime
-            .spawn_blocking(move || Catalog::read(&paths, &settings, local));
+            .spawn_blocking(move || Catalog::read(&paths, &settings, local, pending));
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |this, cx| {
@@ -89,7 +92,6 @@ impl OnboardingView {
                         Catalog::default()
                     }
                 };
-                this.chatgpt_connected = catalog.chatgpt_connected;
                 this.catalog = Some(catalog);
                 let assign_roles = std::mem::take(&mut this.assign_roles_after_catalog);
                 if assign_roles || matches!(this.step, Step::Models) {
@@ -117,7 +119,12 @@ mod tests {
             size: 10,
             profile: managed_local::Profile::Plamo,
         }]);
-        let catalog = Catalog::read(&paths, &SettingsFile::default(), Some(Arc::clone(&local)));
+        let catalog = Catalog::read(
+            &paths,
+            &SettingsFile::default(),
+            Some(Arc::clone(&local)),
+            None,
+        );
         assert!(Arc::ptr_eq(catalog.local.as_ref().unwrap(), &local));
         assert!(catalog.providers.is_empty());
         assert_eq!(catalog.models.len(), 1);

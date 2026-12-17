@@ -1,3 +1,7 @@
+mod state;
+pub(crate) use state::DownloadPhase;
+
+use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, icon, icon_weighted},
     components::{
@@ -6,7 +10,6 @@ use crate::{
     },
     motion::rgba_alpha,
     settings::{format_bytes, snapshot_download_details},
-    snapshot_download::DownloadPhase,
 };
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, Styled, div,
@@ -50,7 +53,7 @@ pub(crate) fn render_dialog<V: 'static>(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(17.))
+                .text_role(TextRole::SmallHeading)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(p.foreground.rgb()))
                 .child(view.title.to_owned()),
@@ -199,7 +202,7 @@ fn complete(p: &ThemePalette) -> Div {
         )))
         .child(
             div()
-                .text_size(px(14.))
+                .text_role(TextRole::InteractiveItem)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(p.foreground.rgb()))
                 .child(ui_text!("settings.snapshot.dialog.complete")),
@@ -228,16 +231,11 @@ fn failure(message: &str, p: &ThemePalette) -> Div {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_role(TextRole::Secondary)
                             .font_weight(FontWeight::MEDIUM)
                             .child(ui_text!("settings.snapshot.dialog.failed")),
                     )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(18.))
-                            .child(message.to_owned()),
-                    ),
+                    .child(div().text_role(TextRole::Helper).child(message.to_owned())),
             ),
     )
 }
@@ -250,8 +248,7 @@ pub(crate) fn confirmation(pack_id: &str, p: &ThemePalette) -> (AnyElement, &'st
         .flex_1()
         .min_h(px(120.))
         .gap(px(12.))
-        .text_size(px(13.))
-        .line_height(px(20.))
+        .text_role(TextRole::Secondary)
         .text_color(rgb(p.muted_foreground.rgb()))
         .child(intro)
         .child(
@@ -302,7 +299,7 @@ pub(crate) fn progress(
         .gap(px(12.))
         .child(
             div()
-                .text_size(px(13.))
+                .text_role(TextRole::Secondary)
                 .text_color(rgb(p.muted_foreground.rgb()))
                 .child(status_label),
         )
@@ -315,7 +312,7 @@ pub(crate) fn progress(
         .when(total > 0, |col| {
             col.child(
                 div()
-                    .text_size(px(12.))
+                    .text_role(TextRole::Helper)
                     .text_color(rgb(p.muted_foreground.rgb()))
                     .child(format!(
                         "{} / {}",

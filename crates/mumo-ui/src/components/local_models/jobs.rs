@@ -12,8 +12,30 @@ use super::{
     LocalDownloadProgress, LocalModelsState, LocalPage, installed_repo, preferred_variant_file,
 };
 
+pub(super) fn validate_search(installed: &[InstalledModel], source: &str) -> Result<(), String> {
+    if source.trim().is_empty() {
+        return Err(ui_text!("settings.providers.local_models.input_required").to_owned());
+    }
+    if let Some(repo) = managed_local::source_repository_id(source)
+        && installed_repo(installed, &repo)
+    {
+        return Err(ui_text!("settings.providers.local_models.already_installed").to_owned());
+    }
+    Ok(())
+}
+
 /// Host-specific actions; browsing and download presentation are identical in both views.
 pub(crate) trait LocalModelHost: Sized + 'static {
+    const QUEUE_ONLY: bool = false;
+
+    fn planned_file(&self, _repo: &str) -> Option<String> {
+        None
+    }
+
+    fn confirm_local_variant(&mut self, cx: &mut Context<Self>) {
+        self.start_download(cx);
+    }
+
     fn local_state(&mut self) -> Option<&mut LocalModelsState>;
     fn local_runtime(&self) -> TokioHandle;
     fn local_error(&mut self, message: String, cx: &mut Context<Self>);
@@ -103,11 +125,8 @@ pub(crate) trait LocalModelHost: Sized + 'static {
         {
             return;
         }
-        if repo.is_empty() {
-            self.local_error(
-                ui_text!("settings.providers.local_models.input_required").to_owned(),
-                cx,
-            );
+        if let Err(error) = validate_search(&state.installed, &repo) {
+            self.local_error(error, cx);
             return;
         }
         state.picker_scroll = ScrollHandle::new();
@@ -122,13 +141,19 @@ pub(crate) trait LocalModelHost: Sized + 'static {
         cx.spawn(async move |weak, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = weak.update(cx, |this, cx| {
+                let planned = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|repo| this.planned_file(&repo.repo));
                 let Some(state) = this.local_state() else {
                     return;
                 };
                 state.inspecting = false;
                 match result {
                     Ok(repository) => {
-                        state.selected_variant = preferred_variant_file(&repository.variants);
+                        state.selected_variant = planned
+                            .filter(|file| repository.variants.iter().any(|v| v.file == *file))
+                            .or_else(|| preferred_variant_file(&repository.variants));
                         state.repository = Some(repository);
                     }
                     Err(err) => {
