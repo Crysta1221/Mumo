@@ -32,6 +32,8 @@ public sealed class InstallerViewModel : INotifyPropertyChanged
     private bool ready;
     private bool busy;
     private bool complete;
+    private bool retry;
+    private readonly HashSet<string> planned = new(StringComparer.OrdinalIgnoreCase);
     private bool custom;
     private bool termsAccepted;
     private string folder;
@@ -56,7 +58,7 @@ public sealed class InstallerViewModel : INotifyPropertyChanged
     public bool CanLaunch => (action is LaunchAction.Install or LaunchAction.Repair) && present;
     public string StatusText { get; private set; }
     public int Progress { get; private set; }
-    public string PrimaryActionText => Text[complete ? "close" : Removing ? "uninstall" :
+    public string PrimaryActionText => Text[retry ? "retry" : complete ? "close" : Removing ? "uninstall" :
         updating ? "update" : repair ? "repair" : "install"];
     private bool FreshInstall => !Automatic && !Removing && !updating && !repair;
     public bool CanRunPrimaryAction => complete || (ready && !busy && (!FreshInstall || TermsAccepted));
@@ -109,7 +111,6 @@ public sealed class InstallerViewModel : INotifyPropertyChanged
         bootstrapper.DetectComplete += (_, e) => Dispatch(() => Detected(e.Status));
         // WiX 4 can enumerate the same HKCU registration through both registry
         // views. A second uninstall would try to run an already-deleted bundle.
-        var planned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bootstrapper.PlanRelatedBundleType += (_, e) =>
         {
             if (!planned.Add(e.BundleId)) e.Type = RelatedBundlePlanType.None;
@@ -187,6 +188,17 @@ public sealed class InstallerViewModel : INotifyPropertyChanged
     public void RunPrimaryAction()
     {
         if (!CanRunPrimaryAction) return;
+        if (retry)
+        {
+            retry = complete = ready = present = related = newer = registered = repair = updating = false;
+            planned.Clear();
+            lastError = null;
+            Progress = 0;
+            StatusText = Text["detect"];
+            Notify();
+            Dispatch(() => bootstrapper.Engine.Detect());
+            return;
+        }
         if (complete) { CloseRequested?.Invoke(this, EventArgs.Empty); return; }
         if (!Removing)
         {
@@ -270,10 +282,11 @@ public sealed class InstallerViewModel : INotifyPropertyChanged
         ExitCode = ((uint)code >> 16) == 0x8007 ? code & 0xffff : code;
         busy = false;
         complete = true;
+        retry = options.Update && !options.Quiet && ExitCode is not (0 or 3010);
         StatusText = message;
         if (ExitCode != 0) bootstrapper.Engine.Log(LogLevel.Standard, $"Setup result {ExitCode}: {message}");
         Notify();
-        if (Automatic) CloseRequested?.Invoke(this, EventArgs.Empty);
+        if (Automatic && !retry) CloseRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void Notify() => PropertyChanged?.Invoke(this, new(string.Empty));

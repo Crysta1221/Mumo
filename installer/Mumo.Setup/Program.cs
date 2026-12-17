@@ -53,6 +53,7 @@ internal static class Program
                 WorkingDirectory = "INSTALLDIR"
             });
 
+        var msiText = Ui.Load("ja");
         var product = new Project("Mumo",
             // Setup checks the running app itself. Never ask Restart Manager
             // to close applications or restart them during an unattended update.
@@ -75,13 +76,13 @@ internal static class Program
             {
                 AllowSameVersionUpgrades = true,
                 Schedule = UpgradeSchedule.afterInstallInitialize,
-                DowngradeErrorMessage = Ui.Text["newer"]
+                DowngradeErrorMessage = msiText["newer"]
             }
         };
 
         product.ControlPanelInfo.Manufacturer = "Crysta1221";
         product.ControlPanelInfo.ProductIcon = iconPath;
-        product.ControlPanelInfo.Comments = Ui.Text["description"];
+        product.ControlPanelInfo.Comments = msiText["description"];
 
         product.ControlPanelInfo.InstallLocation = "[INSTALLDIR]";
         product.WixSourceGenerated += ConfigureUserComponents;

@@ -6,8 +6,10 @@ The setup program runs as the current user and needs a writable local folder.
 It registers Mumo in the user's Start menu and Installed apps. It leaves user
 settings, credentials and history alone.
 
-Edit [Japanese setup text](locales/ja/installer.json) here. The setup project
-embeds this file directly, independently of the Rust app's locale catalog.
+The setup window uses [Japanese](locales/ja/installer.json) for Japanese Windows
+display languages and [English](locales/en/installer.json) otherwise. MSI metadata
+stays Japanese across builds. Interactive `/updateonly` failures offer Retry.
+Use `/quiet` for unattended updates that must exit immediately on failure.
 
 ## Build
 

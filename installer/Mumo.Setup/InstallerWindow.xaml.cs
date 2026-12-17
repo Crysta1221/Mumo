@@ -46,6 +46,13 @@ public partial class InstallerWindow : Window
         viewModel.RunPrimaryAction();
     }
 
+    private void License_Click(object sender, RoutedEventArgs e)
+    {
+        using var stream = typeof(InstallerWindow).Assembly.GetManifestResourceStream("Mumo.LICENSE");
+        using var reader = new System.IO.StreamReader(stream);
+        MessageBox.Show(this, reader.ReadToEnd(), Ui.Text["license"], MessageBoxButton.OK);
+    }
+
     private void CustomSettingsButton_Click(object sender, RoutedEventArgs e)
     {
         SetCustomSettingsVisible(!viewModel.CustomSettingsVisible);

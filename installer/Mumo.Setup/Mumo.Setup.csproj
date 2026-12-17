@@ -25,7 +25,9 @@
     <Resource Include="..\..\assets\branding\installer-background.png" Link="Assets\installer-background.png" />
     <Resource Include="..\..\assets\icons\app-128.png" Link="Assets\app-128.png" />
     <None Include="..\..\assets\icons\icon.ico" Link="Assets\icon.ico" CopyToOutputDirectory="PreserveNewest" />
-    <EmbeddedResource Include="..\locales\ja\installer.json" LogicalName="installer.json" />
+    <EmbeddedResource Include="..\locales\ja\installer.json" LogicalName="ja.installer.json" />
+    <EmbeddedResource Include="..\locales\en\installer.json" LogicalName="en.installer.json" />
+    <EmbeddedResource Include="..\..\LICENSE" LogicalName="Mumo.LICENSE" />
     <Reference Include="System.Runtime.Serialization" />
   </ItemGroup>
 </Project>

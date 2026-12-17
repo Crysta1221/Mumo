@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.Serialization.Json;
 
 namespace Mumo.Setup;
@@ -6,11 +7,12 @@ namespace Mumo.Setup;
 internal static class Ui
 {
     // WPF and the MSI builder share the setup catalog.
-    public static readonly IReadOnlyDictionary<string, string> Text = Load();
+    public static readonly IReadOnlyDictionary<string, string> Text =
+        Load(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ja" ? "ja" : "en");
 
-    private static Dictionary<string, string> Load()
+    internal static Dictionary<string, string> Load(string language)
     {
-        using var stream = typeof(Ui).Assembly.GetManifestResourceStream("installer.json");
+        using var stream = typeof(Ui).Assembly.GetManifestResourceStream(language + ".installer.json");
         var reader = new DataContractJsonSerializer(typeof(Dictionary<string, string>),
             new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true });
         return (Dictionary<string, string>)reader.ReadObject(stream);

@@ -441,12 +441,18 @@
                     </Grid>
 
                     <Grid Grid.Row="2" Margin="16,0" Visibility="{Binding InstallOptionsVisibility}">
-                        <CheckBox
-                            HorizontalAlignment="Left"
-                            VerticalAlignment="Center"
-                            Content="{Binding Text[accept_terms]}"
-                            IsChecked="{Binding TermsAccepted, Mode=TwoWay}"
-                            Style="{StaticResource TermsCheckBoxStyle}" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                            <CheckBox
+                                VerticalAlignment="Center"
+                                Content="{Binding Text[accept_terms]}"
+                                IsChecked="{Binding TermsAccepted, Mode=TwoWay}"
+                                Style="{StaticResource TermsCheckBoxStyle}" />
+                            <Button
+                                Margin="8,0,0,0"
+                                Click="License_Click"
+                                Content="{Binding Text[license]}"
+                                Style="{StaticResource LinkButtonStyle}" />
+                        </StackPanel>
 
                         <Button
                             HorizontalAlignment="Right"
