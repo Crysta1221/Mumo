@@ -87,14 +87,9 @@ impl SettingsView {
                         this.about_update = Some(update.clone());
                         this.about = Some(AboutState::Available(update));
                     }
-                    Ok(Ok(UpdateCheck::Current)) => {
+                    Ok(Ok(UpdateCheck::Current | UpdateCheck::Unavailable)) => {
                         this.about_update = None;
                         this.about = Some(AboutState::UpToDate);
-                    }
-                    Ok(Ok(UpdateCheck::Unavailable)) => {
-                        this.about_update = None;
-                        this.about = Some(AboutState::Idle);
-                        this.status(ui_text!("settings.about.updates.release_missing"), cx);
                     }
                     Ok(Err(error)) => {
                         this.about = Some(AboutState::Idle);
@@ -120,7 +115,7 @@ impl SettingsView {
         })
     }
 
-    fn download_and_install_update(&mut self, update: AvailableUpdate, cx: &mut Context<Self>) {
+    fn download_update(&mut self, update: AvailableUpdate, cx: &mut Context<Self>) {
         if self.about_busy {
             return;
         }
@@ -157,11 +152,7 @@ impl SettingsView {
                 this.about_busy = false;
                 match result {
                     Ok(Ok(staged)) => {
-                        this.about = Some(AboutState::ReadyToInstall {
-                            update: update.clone(),
-                            staged: staged.clone(),
-                        });
-                        this.apply_staged_update(staged, cx);
+                        this.about = Some(AboutState::ReadyToInstall { update, staged });
                     }
                     Ok(Err(error)) => {
                         this.about = Some(AboutState::Available(update));
@@ -228,27 +219,32 @@ impl SettingsView {
         match &self.about {
             Some(AboutState::Checking) => ui_text!("settings.about.updates.checking").to_owned(),
             Some(AboutState::Downloading {
-                received, total, ..
+                update,
+                received,
+                total,
             }) => {
+                let version = &update.version;
                 if *total > 0 {
                     let percent = ((*received as f64 / *total as f64) * 100.0)
                         .round()
                         .min(100.0) as u32;
-                    format!(
-                        "{} ({} / {})",
-                        ui_fmt!("settings.about.updates.downloading_pct", percent = percent),
-                        format_bytes(*received),
-                        format_bytes(*total),
+                    ui_fmt!(
+                        "settings.about.updates.downloading_pct",
+                        version = version,
+                        percent = percent
                     )
                 } else {
-                    ui_text!("settings.about.updates.downloading").to_owned()
+                    ui_fmt!(
+                        "settings.about.updates.downloading_version",
+                        version = version
+                    )
                 }
             }
             Some(AboutState::ReadyToInstall { update, .. }) => {
                 ui_fmt!("settings.about.updates.available", update.version)
             }
             Some(AboutState::UpToDate) => {
-                ui_fmt!("settings.about.updates.current_latest", version = version)
+                ui_text!("settings.about.updates.current_latest").to_owned()
             }
             _ => available.map_or_else(
                 || ui_fmt!("settings.about.updates.current", version = version),
@@ -301,10 +297,9 @@ impl SettingsView {
                         &p,
                     )
                     .px(px(16.))
-                    .child(icon(I::DownloadSimple, 15.))
                     .child(ui_text!("settings.about.updates.download_update"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.download_and_install_update(update.clone(), cx);
+                        this.download_update(update.clone(), cx);
                     }))
                     .into_any_element()
                 } else {
