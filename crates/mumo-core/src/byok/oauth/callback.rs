@@ -106,48 +106,144 @@ pub(super) async fn wait_for_callback(
     listener: TcpListener,
     expected_state: &str,
 ) -> Result<HashMap<String, String>, String> {
-    let deadline = tokio::time::Instant::now() + AUTH_TIMEOUT;
+    wait_with_limits(
+        listener,
+        expected_state,
+        AUTH_TIMEOUT,
+        std::time::Duration::from_secs(2),
+    )
+    .await
+}
+
+async fn wait_with_limits(
+    listener: TcpListener,
+    expected_state: &str,
+    total: std::time::Duration,
+    per_connection: std::time::Duration,
+) -> Result<HashMap<String, String>, String> {
+    let deadline = tokio::time::Instant::now() + total;
+    let expired = "サインインがタイムアウトしました。もう一度お試しください。";
     loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return Err("サインインがタイムアウトしました。もう一度お試しください。".to_string());
+        if tokio::time::Instant::now() >= deadline {
+            return Err(expired.into());
         }
-        let (mut stream, _) = tokio::time::timeout(remaining, listener.accept())
+        let (mut stream, _) = tokio::time::timeout_at(deadline, listener.accept())
             .await
-            .map_err(|_| "サインインがタイムアウトしました。もう一度お試しください。".to_string())?
+            .map_err(|_| expired.to_string())?
             .map_err(|e| format!("ローカルコールバックの待機に失敗しました: {e}"))?;
-
-        let mut buf = vec![0u8; 8192];
-        let n = stream.read(&mut buf).await.unwrap_or(0);
-        if n == 0 {
+        let limit = deadline.min(tokio::time::Instant::now() + per_connection);
+        let Ok(Some(params)) =
+            tokio::time::timeout_at(limit, read_callback(&mut stream, expected_state)).await
+        else {
             continue;
-        }
-        let request = String::from_utf8_lossy(&buf[..n]);
-        let first_line = request.lines().next().unwrap_or("");
-        let target = first_line.split_whitespace().nth(1).unwrap_or("");
-        let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        if path != CALLBACK_PATH {
-            let response =
-                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            let _ = stream.write_all(response.as_bytes()).await;
-            continue;
-        }
-
-        let params = parse_query_map(query);
-        let ok = !params.contains_key("error")
-            && params.get("state").map(String::as_str) == Some(expected_state);
-        let html = if ok {
-            "<!doctype html><meta charset=\"utf-8\"><title>Mumo</title><body style=\"font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#111;color:#eee\"><div style=\"text-align:center\"><h2>サインインが完了しました</h2><p>このタブを閉じて Mumo に戻ってください。</p></div></body>"
-        } else {
-            "<!doctype html><meta charset=\"utf-8\"><title>Mumo</title><body style=\"font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#111;color:#eee\"><div style=\"text-align:center\"><h2>サインインを完了できませんでした</h2><p>このタブを閉じて Mumo でやり直してください。</p></div></body>"
         };
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            html.len(),
-            html
-        );
-        let _ = stream.write_all(response.as_bytes()).await;
-        let _ = stream.shutdown().await;
         return Ok(params);
+    }
+}
+
+async fn read_callback(
+    stream: &mut tokio::net::TcpStream,
+    expected_state: &str,
+) -> Option<HashMap<String, String>> {
+    let mut buf = [0; 8192];
+    let mut used = 0;
+    let first_line = loop {
+        let n = stream.read(&mut buf[used..]).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        used += n;
+        if let Some(end) = buf[..used].iter().position(|&b| b == b'\n') {
+            break std::str::from_utf8(&buf[..end]).ok()?;
+        }
+    };
+    let mut fields = first_line.split_ascii_whitespace();
+    let method = fields.next()?;
+    let target = fields.next()?;
+    let version = fields.next()?;
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let params = parse_query_map(query);
+    let ok = !params.contains_key("error");
+    if method != "GET"
+        || !version.starts_with("HTTP/")
+        || path != CALLBACK_PATH
+        || params.get("state").map(String::as_str) != Some(expected_state)
+        || (ok && params.get("code").is_none_or(|code| code.trim().is_empty()))
+    {
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+        return None;
+    }
+    let html = if ok {
+        "<!doctype html><meta charset=\"utf-8\"><title>Mumo</title><body style=\"font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#111;color:#eee\"><div style=\"text-align:center\"><h2>サインインが完了しました</h2><p>このタブを閉じて Mumo に戻ってください。</p></div></body>"
+    } else {
+        "<!doctype html><meta charset=\"utf-8\"><title>Mumo</title><body style=\"font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#111;color:#eee\"><div style=\"text-align:center\"><h2>サインインを完了できませんでした</h2><p>このタブを閉じて Mumo でやり直してください。</p></div></body>"
+    };
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        html.len(),
+        html
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.shutdown().await;
+    Some(params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::net::TcpStream;
+
+    #[tokio::test]
+    async fn ignores_stalled_and_unrelated_connections_then_reads_split_callback() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(wait_with_limits(
+            listener,
+            "good",
+            Duration::from_secs(3),
+            Duration::from_millis(200),
+        ));
+        let _idle = TcpStream::connect(addr).await.unwrap();
+        for query in ["state=bad&code=x", "state=good"] {
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            stream
+                .write_all(format!("GET /auth/callback?{query} HTTP/1.1\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).await.unwrap();
+            assert!(reply.starts_with("HTTP/1.1 404"));
+        }
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream
+            .write_all(b"GET /auth/callback?state=good&co")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        stream.write_all(b"de=y HTTP/1.1\r\n\r\n").await.unwrap();
+        assert_eq!(task.await.unwrap().unwrap()["code"], "y");
+    }
+
+    #[tokio::test]
+    async fn total_timeout_bounds_a_stalled_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let _idle = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            wait_with_limits(
+                listener,
+                "good",
+                Duration::from_millis(50),
+                Duration::from_secs(5),
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(result.unwrap_err().contains("タイムアウト"));
     }
 }
