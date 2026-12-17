@@ -443,10 +443,21 @@ impl SessionStore {
         self.directory.join("index.json")
     }
 
+    fn pending_index_path(&self) -> PathBuf {
+        self.directory.join("index.pending")
+    }
+
     fn read_index(&self) -> io::Result<SessionIndex> {
         #[cfg(test)]
         self.state.index_reads.fetch_add(1, Ordering::Relaxed);
-        let value: Value = match atomic::read_json(&self.index_path()) {
+        let pending = self.pending_index_path();
+        let recovering = pending.try_exists()?;
+        let path = if recovering {
+            pending
+        } else {
+            self.index_path()
+        };
+        let value: Value = match atomic::read_json(&path) {
             Err(error)
                 if matches!(
                     error.kind(),
@@ -466,7 +477,10 @@ impl SessionStore {
                 ..SessionIndex::default()
             });
         };
-        let mut index = SessionIndex::default();
+        let mut index = SessionIndex {
+            repaired: recovering,
+            ..SessionIndex::default()
+        };
         if let Some(Value::Array(sessions)) = extra.remove("sessions") {
             for row in sessions {
                 match serde_json::from_value(row) {
@@ -528,7 +542,10 @@ impl SessionStore {
             .fetch_add(1, Ordering::Release)
             .wrapping_add(1);
         sort_entries(&mut index.entries);
-        atomic::write_json(&self.index_path(), index)
+        // Keep the new metadata readable if replacing a locked index fails.
+        let pending = self.pending_index_path();
+        atomic::write_json(&pending, index)?;
+        fs::rename(pending, self.index_path())
     }
 
     fn migrate_pdf(

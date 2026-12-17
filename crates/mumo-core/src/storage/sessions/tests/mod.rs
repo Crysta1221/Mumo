@@ -354,3 +354,33 @@ fn repairs_index_and_migrates_legacy_replies_and_attachments() {
     assert!(store.load_index().unwrap().entries.is_empty());
     assert!(store.pdfs().load(&location).is_err());
 }
+
+#[test]
+fn failed_index_replace_recovers_latest_metadata_after_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(directory.path(), directory.path());
+    let store = SessionStore::new(&paths);
+    let mut file: SessionFile = serde_json::from_value(json!({
+        "id": FIRST, "title": "Before", "createdAt": 1,
+        "messages": [{"role":"user","id":"q","mode":"talk","text":"Hello"}]
+    }))
+    .unwrap();
+    store.save(&file).unwrap();
+    let stale = fs::read(store.index_path()).unwrap();
+    let index = store.load_index().unwrap();
+    fs::remove_file(store.index_path()).unwrap();
+    fs::create_dir(store.index_path()).unwrap();
+    file.title = "After".into();
+    file.updated_at = Some(9);
+    assert!(store.save_locked(file, index).is_err());
+    fs::remove_dir(store.index_path()).unwrap();
+    fs::write(store.index_path(), stale).unwrap();
+    drop(store);
+    let store = SessionStore::new(&paths);
+    assert_eq!(store.load(FIRST).unwrap().title, "After");
+    let repaired = store.load_index().unwrap();
+    assert!(repaired.repaired);
+    assert_eq!(repaired.entries[0].updated_at, 9);
+    assert_eq!(repaired.entries[0].title, "After");
+    assert!(!store.load_index().unwrap().repaired);
+}
