@@ -43,6 +43,8 @@ pub(super) fn language_pair(source: &str, target: &str) -> Div {
         .flex()
         .items_center()
         .gap(px(6.))
+        .min_w_0()
+        .flex_wrap()
         .child(small_flag(source))
         .child(crate::i18n::language_label_by_name(source).to_owned())
         .child("→")
@@ -104,7 +106,12 @@ pub(super) fn translation_card(
             .when_some(style_mark, |r, mark| {
                 r.child(render_style_mark(mark, TextRole::CardTab.size()))
             })
-            .child(style.to_owned())
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(crate::preferences::style_label(style).to_owned()),
+            )
         });
 
     let speak_slot = format!("{id}-translation");
@@ -186,14 +193,15 @@ pub(super) fn translation_card(
                 .pt(px(14.))
                 .pb(px(4.))
                 .text_role(TextRole::Body)
-                .child(SelectableText::new(
-                    SharedString::from(id.to_owned()),
-                    text.to_owned(),
-                )),
+                .child(
+                    SelectableText::new(SharedString::from(id.to_owned()), text.to_owned())
+                        .document_order(state.selection_order),
+                ),
         )
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(2.))
                 .px(px(12.))
@@ -232,8 +240,14 @@ pub(super) fn translation_card(
         )
         .when(!notes.is_empty(), |col| {
             col.child(
-                note_list(&format!("{id}-translation-note"), notes, " ", palette)
-                    .text_role(TextRole::ResultBullet),
+                note_list(
+                    &format!("{id}-translation-note"),
+                    notes,
+                    " ",
+                    palette,
+                    state.selection_order + 1,
+                )
+                .text_role(TextRole::ResultBullet),
             )
         })
         .child(reveal(
@@ -280,6 +294,7 @@ pub(super) fn note_list(
     notes: ReplyNotes<'_>,
     separator: &str,
     palette: &ThemePalette,
+    order: u64,
 ) -> Div {
     div()
         .flex()
@@ -294,6 +309,7 @@ pub(super) fn note_list(
                 SharedString::from(format!("{id_prefix}-{index}")),
                 format!("{term}{separator}{detail}"),
             )
+            .document_order(order + index as u64)
             .highlights([(
                 0..term.len(),
                 HighlightStyle {
@@ -505,10 +521,13 @@ fn back_section(
             .flex_col()
             .gap(px(8.))
             .text_role(TextRole::Body)
-            .child(SelectableText::new(
-                SharedString::from(format!("back-{}", state.id)),
-                text.to_owned(),
-            ))
+            .child(
+                SelectableText::new(
+                    SharedString::from(format!("back-{}", state.id)),
+                    text.to_owned(),
+                )
+                .document_order(state.selection_order + 1 + reply.notes().iter().count() as u64),
+            )
             .child(
                 div()
                     .flex()

@@ -1,0 +1,22 @@
+{
+  "auto.name": "文体お任せ",
+  "auto.description": "原文の内容・文脈・相手との距離感に合わせて最も自然な文体を選んでください。",
+  "formal.name": "フォーマル",
+  "formal.description": "礼儀正しく格式のある丁寧な表現を使ってください。敬語や書き言葉として自然な語彙を選びます。",
+  "business.name": "ビジネス",
+  "business.description": "ビジネスメールや社内文書に適した、簡潔で礼儀正しく明確な表現にしてください。",
+  "support.name": "お客様向け",
+  "support.description": "顧客対応・サポート向けに、配慮が行き届いた柔らかく丁寧な敬語表現にしてください。",
+  "casual.name": "カジュアル",
+  "casual.description": "親しみやすく肩の力の抜けた自然な会話表現にしてください。硬すぎる言い回しは避けます。",
+  "chat.name": "SNS・チャット",
+  "chat.description": "チャットやSNSに投稿しやすい、短くテンポの良い口語的な表現にしてください。",
+  "academic.name": "学術・論文",
+  "academic.description": "論文・レポートに適した客観的で論理的な文体と専門的な語彙を使ってください。",
+  "technical.name": "技術文書",
+  "technical.description": "技術ドキュメント・仕様書・Issue向けに、曖昧さを排した正確で簡潔な表現にしてください。",
+  "plain.name": "やさしい言葉",
+  "plain.description": "専門用語や難しい漢字・表現を避け、誰にでもすぐ理解できる平易でやさしい表現にしてください。",
+  "plain_form": "常体",
+  "polite_form": "丁寧体"
+}

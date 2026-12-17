@@ -81,27 +81,34 @@ impl RenderOnce for ResultCard {
                         .justify_between()
                         .w_full()
                         .min_w_0()
-                        .child(div().flex().items_end().when_some(self.tab, |row, tab| {
-                            row.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .h(px(30.))
-                                    .text_role(TextRole::CardTab)
-                                    .px(px(14.))
-                                    .rounded_tl(px(12.))
-                                    .rounded_tr(px(12.))
-                                    .bg(card_bg)
-                                    .text_color(tab_fg)
-                                    .child(tab),
-                            )
-                            .child(concave_fillet(card_bg))
-                        }))
+                        .child(div().flex().min_w_0().items_end().when_some(
+                            self.tab,
+                            |row, tab| {
+                                row.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .min_h(px(30.))
+                                        .text_role(TextRole::CardTab)
+                                        .px(px(14.))
+                                        .rounded_tl(px(12.))
+                                        .rounded_tr(px(12.))
+                                        .bg(card_bg)
+                                        .text_color(tab_fg)
+                                        .child(tab),
+                                )
+                                .child(concave_fillet(card_bg))
+                            },
+                        ))
                         .when(has_actions, |row| {
                             row.child(
                                 div()
                                     .flex()
                                     .items_center()
+                                    .flex_wrap()
+                                    .justify_end()
                                     .gap(px(4.))
                                     .pb(px(3.))
                                     .children(self.actions),

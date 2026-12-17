@@ -58,7 +58,9 @@ impl SettingsView {
                             action("styles-clear", ui_text!("settings.styles.delete_all"), p)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.confirm(
-                                        ui_text!("settings.styles.customization.custom_style_delete"),
+                                        ui_text!(
+                                            "settings.styles.customization.custom_style_delete"
+                                        ),
                                         |this, cx| {
                                             this.change(
                                                 SettingsChange::Styles,
@@ -119,14 +121,9 @@ impl SettingsView {
             )),
             parts::group_surface(&p).children(PRESET_STYLES.iter().enumerate().map(
                 |(index, preset)| {
-                    self.style_row(
-                        None,
-                        preset.mark,
-                        preset.name,
-                        preset.instruction,
-                        index > 0,
-                        cx,
-                    )
+                    let (name, description) = crate::preferences::style_presentation(preset.name)
+                        .unwrap_or((preset.name, preset.instruction));
+                    self.style_row(None, preset.mark, name, description, index > 0, cx)
                 },
             )),
         );
@@ -479,9 +476,7 @@ impl SettingsView {
         });
         let instruction = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(ui_text!(
-                    "settings.styles.editor.instruction_placeholder"
-                ))
+                .placeholder(ui_text!("settings.styles.editor.instruction_placeholder"))
                 .default_value(existing.map_or("", |style| style.instruction.as_str()))
                 .auto_grow(3, 10)
         });

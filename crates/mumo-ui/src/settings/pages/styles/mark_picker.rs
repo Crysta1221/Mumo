@@ -58,7 +58,9 @@ const REVEAL_MARGIN: f32 = 180.;
 // Emojibase's group order is fixed; "component" (skin tones, hair) is left out because its
 // entries are parts, not marks.
 const EMOJI_GROUPS: [Option<usize>; 10] = [
-    Some(ui_key!("settings.styles.emoji_category.smileys_and_emotion")),
+    Some(ui_key!(
+        "settings.styles.emoji_category.smileys_and_emotion"
+    )),
     Some(ui_key!("settings.styles.emoji_category.people_and_body")),
     None,
     Some(ui_key!("settings.styles.emoji_category.animals_and_nature")),
@@ -80,6 +82,7 @@ struct MarkCell {
     /// The mark it stands for, which also names it for the keyboard.
     mark: String,
     label: String,
+    english_label: Option<String>,
     /// Lowercase text the search matches: the mark, the Japanese label and tags, the English ones.
     search: String,
     icon: Option<PhosphorIcon>,
@@ -159,6 +162,7 @@ fn build_emoji_sections() -> Vec<MarkSection> {
                     MarkCell {
                         mark: unicode.to_owned(),
                         label: label.to_owned(),
+                        english_label: english.and_then(|e| e["label"].as_str()).map(str::to_owned),
                         search,
                         icon: None,
                     },
@@ -230,6 +234,7 @@ fn build_icon_sections() -> Vec<MarkSection> {
             Some(MarkCell {
                 mark: format!("{ICON_PREFIX}{name}"),
                 label,
+                english_label: None,
                 search,
                 icon: Some(symbol),
             })
@@ -332,7 +337,11 @@ fn grid_from(tab: Tab, limit: usize, found: &Found, query: &str) -> Grid {
                 .map(|cell| {
                     keys.push(Key {
                         mark: cell.mark.clone(),
-                        label: cell.label.clone(),
+                        label: if crate::i18n::current_locale_id() == "ja" {
+                            cell.label.clone()
+                        } else {
+                            cell.english_label.as_ref().unwrap_or(&cell.label).clone()
+                        },
                         icon: cell.icon,
                     });
                     keys.len() - 1

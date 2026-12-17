@@ -12,8 +12,9 @@ use crate::{
     motion::rgba_alpha,
 };
 use gpui_kit::{
-    AnyElement, ClipboardItem, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText,
-    IntoElement, ParentElement, SharedString, StrikethroughStyle, Styled, StyledText,
+    AnyElement, ClipboardItem, Div, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _,
+    InteractiveText, IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _,
+    StrikethroughStyle, Styled, StyledText,
     base::{SelectableText, TextSelection},
     canvas, div,
     prelude::FluentBuilder as _,
@@ -121,7 +122,7 @@ fn table_row(
                 .min_w_0()
                 .px(px(14.))
                 .py(px(10.))
-                .when(i == 0, |cell| {
+                .when(i + 1 < children.len(), |cell| {
                     cell.border_r_1()
                         .border_color(rgba_alpha(palette.foreground, 0.10))
                 })
@@ -183,31 +184,40 @@ fn block(
                         )
                 }))
                 .into_any_element(),
-            Container::Table(_) => {
+            Container::Table(columns) => {
                 let radius = px(18.);
                 let inner_radius = radius - px(1.);
                 div()
-                    .flex()
-                    .flex_col()
-                    .rounded(radius)
-                    .border_1()
-                    .border_color(rgba_alpha(palette.foreground, 0.18))
-                    .overflow_hidden()
-                    .children(children.iter().map(|node| {
-                        let MarkdownNode::Container {
-                            kind: Container::TableHead,
-                            children: cells,
-                        } = node
-                        else {
-                            return block(node, palette, scheme, cards);
-                        };
-                        table_row(cells, palette, scheme, cards)
-                            .rounded_t(inner_radius)
-                            .when(children.len() == 1, |row| row.rounded_b(inner_radius))
-                            .bg(rgb(palette.secondary.rgb()))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .into_any_element()
-                    }))
+                    .id(cards.element_id("table", cards.next_inline()))
+                    .min_w_0()
+                    .w_full()
+                    .overflow_x_scroll()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .min_w(px(columns.len() as f32 * 120.))
+                            .rounded(radius)
+                            .border_1()
+                            .border_color(rgba_alpha(palette.foreground, 0.18))
+                            .overflow_hidden()
+                            .children(children.iter().map(|node| {
+                                let MarkdownNode::Container {
+                                    kind: Container::TableHead,
+                                    children: cells,
+                                } = node
+                                else {
+                                    return block(node, palette, scheme, cards);
+                                };
+                                table_row(cells, palette, scheme, cards)
+                                    .rounded_t(inner_radius)
+                                    .when(children.len() == 1, |row| row.rounded_b(inner_radius))
+                                    .bg(rgb(palette.secondary.rgb()))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .into_any_element()
+                            })),
+                    )
                     .into_any_element()
             }
             Container::TableRow => table_row(children, palette, scheme, cards)

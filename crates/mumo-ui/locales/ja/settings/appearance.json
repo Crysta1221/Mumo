@@ -1,4 +1,10 @@
 {
+  "preset.space": "宇宙",
+  "preset.washi": "羊皮紙",
+  "preset.grove": "森林",
+  "preset.ocean": "海",
+  "preset.ember": "琥珀",
+  "preset.iris": "アイリス",
   "active_theme": "適用中：{name}",
   "customization.background_image": "背景画像を使う",
   "customization.background_image_display": "ウィンドウ全体の背景に画像を表示します。",
@@ -88,7 +94,6 @@
   "preview": "プレビュー",
   "preview_active": "「{name}」をプレビュー中",
   "actions": "「{name}」の操作",
-  "preview_title": "「{name}」の配色をプレビュー",
   "refresh_applied": "新しい配色を適用しました",
   "refresh_conflict": "プレビュー中にテーマが変更されました。もう一度プレビューを開いてください。",
   "refresh_error": "配色を取得できませんでした。通信状況とテーマの公開状況を確認してください。",

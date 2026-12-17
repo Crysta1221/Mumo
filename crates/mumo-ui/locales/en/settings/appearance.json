@@ -1,4 +1,10 @@
 {
+  "preset.space": "Space",
+  "preset.washi": "Parchment",
+  "preset.grove": "Forest",
+  "preset.ocean": "Ocean",
+  "preset.ember": "Amber",
+  "preset.iris": "Iris",
   "active_theme": "Active: {name}",
   "customization.background_image": "Use background image",
   "customization.background_image_display": "Display an image across the window background.",
@@ -88,7 +94,6 @@
   "preview": "Preview",
   "preview_active": "Previewing \"{name}\"",
   "actions": "Actions for {name}",
-  "preview_title": "Preview \"{name}\" colors",
   "refresh_applied": "Applied updated colors",
   "refresh_conflict": "The theme changed while previewing. Please reopen the preview.",
   "refresh_error": "Could not fetch colors. Check your connection and theme availability.",

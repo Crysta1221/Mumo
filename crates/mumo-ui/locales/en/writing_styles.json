@@ -1,0 +1,22 @@
+{
+  "auto.name": "Auto",
+  "auto.description": "Choose a natural style based on the context, content, and relationship between the speakers.",
+  "formal.name": "Formal",
+  "formal.description": "Use courteous, formal wording and vocabulary suited to respectful or written communication.",
+  "business.name": "Business",
+  "business.description": "Use clear, concise and polite wording suitable for business emails and internal documents.",
+  "support.name": "Customer service",
+  "support.description": "Use warm, considerate and respectful wording for customer support.",
+  "casual.name": "Casual",
+  "casual.description": "Use friendly, relaxed language and avoid overly formal expressions.",
+  "chat.name": "Social media and chat",
+  "chat.description": "Use short, conversational phrases that flow naturally in chats and social posts.",
+  "academic.name": "Academic",
+  "academic.description": "Use precise academic vocabulary and a logical, objective style for papers and reports.",
+  "technical.name": "Technical writing",
+  "technical.description": "Use precise, unambiguous wording for technical documentation, specifications and issues.",
+  "plain.name": "Plain language",
+  "plain.description": "Avoid jargon and difficult expressions. Use simple words that everyone can understand.",
+  "plain_form": "Plain form",
+  "polite_form": "Polite form"
+}

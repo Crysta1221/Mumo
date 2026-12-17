@@ -346,12 +346,17 @@ pub(super) fn correction_view(
                                     .pt(px(4.))
                                     .child(mark_glyph(mark, 16., palette)),
                             )
-                            .child(div().flex_1().min_w_0().child(emphasized_text(
-                                format!("{}-feedback-{index}", state.id),
-                                fb.lead().unwrap_or_default(),
-                                " ",
-                                fb.text().unwrap_or_default(),
-                            )))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    emphasized_text(
+                                        format!("{}-feedback-{index}", state.id),
+                                        fb.lead().unwrap_or_default(),
+                                        " ",
+                                        fb.text().unwrap_or_default(),
+                                    )
+                                    .document_order(state.selection_order + index as u64),
+                                ),
+                            )
                     })),
             )
         });
@@ -359,8 +364,10 @@ pub(super) fn correction_view(
     let summary_card = result_card(palette, summary_body)
         .tab(div().child(ui_text!("messages.correction.correction_summary")));
     let mut stack = div().flex().flex_col().gap(px(12.)).child(summary_card);
+    let mut order = state.selection_order + data.feedback.len() as u64;
     for (index, card) in data.cards.iter().enumerate() {
-        stack = stack.child(rewrite_card(card, index, palette, state, window, cx));
+        stack = stack.child(rewrite_card(card, index, order, palette, state, window, cx));
+        order += card.notes.iter().count() as u64;
     }
     stack.into_any_element()
 }
@@ -386,6 +393,7 @@ struct RewriteMotion {
 fn rewrite_card(
     card: &CorrectionCard<'_>,
     index: usize,
+    order: u64,
     palette: &ThemePalette,
     state: &MessageState,
     window: &mut Window,
@@ -559,7 +567,8 @@ fn rewrite_card(
         .items_center()
         .gap(px(6.))
         .text_color(rgb(palette.secondary_foreground.rgb()))
-        .child(card.tab.clone())
+        .min_w_0()
+        .child(div().min_w_0().truncate().child(card.tab.clone()))
         .when_some(card.sub.as_ref(), |row, sub| {
             row.child(
                 div()
@@ -568,7 +577,7 @@ fn rewrite_card(
                     .h(px(14.))
                     .bg(rgba_alpha(palette.secondary_foreground, 0.25)),
             )
-            .child(sub.clone())
+            .child(div().min_w_0().truncate().child(sub.clone()))
         });
 
     let body = div()
@@ -589,6 +598,7 @@ fn rewrite_card(
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(2.))
                 .px(px(12.))
@@ -620,6 +630,7 @@ fn rewrite_card(
                 card.notes,
                 "",
                 palette,
+                order,
             )
             .text_role(TextRole::SupportingProse),
         )

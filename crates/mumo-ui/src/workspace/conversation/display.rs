@@ -289,16 +289,14 @@ pub(in crate::workspace) fn make_display(
     let values = settings.mode_settings(mode);
     let LanguagePair { source, target } = values.languages();
     let mut style = values.style().to_owned();
-    let adjusting = mode == Mode::Translate && quote.is_some_and(|q| q.intent == "adjust");
 
     let mut style_disabled_reason = None;
     let mut style_manage_footer = true;
     let mut styles: Vec<Choice> = PRESET_STYLES
         .iter()
-        .filter(|s| !adjusting || s.name != AUTO_STYLE)
         .map(|s| Choice {
             id: s.name.into(),
-            label: s.name.into(),
+            label: preferences::style_label(s.name).into(),
             keywords: String::new(),
             leading: style_leading(s.mark),
             group: None,
@@ -340,7 +338,7 @@ pub(in crate::workspace) fn make_display(
                     })
                     .chain(JAPANESE_FORMS.iter().map(|(name, mark)| Choice {
                         id: (*name).into(),
-                        label: (*name).into(),
+                        label: preferences::label(name).into(),
                         keywords: String::new(),
                         leading: style_leading(mark),
                         group: None,
@@ -359,13 +357,6 @@ pub(in crate::workspace) fn make_display(
                 );
             }
         }
-    }
-
-    if adjusting
-        && style == AUTO_STYLE
-        && let Some(first) = styles.first()
-    {
-        style = first.label.clone();
     }
 
     let target_choices: Vec<Choice> = LANGUAGES

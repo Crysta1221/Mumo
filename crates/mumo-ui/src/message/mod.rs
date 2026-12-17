@@ -442,7 +442,10 @@ pub fn user_message(
                                     .child(icon(mode_icon(Mode::Learn), 13.))
                                     .child(match learn_kind {
                                         Some(kind) => {
-                                            ui_fmt!("messages.user_message.learn_kind", kind = kind)
+                                            ui_fmt!(
+                                                "messages.user_message.learn_kind",
+                                                kind = preferences::label(kind)
+                                            )
                                         }
                                         None => ui_text!("common.learn").to_owned(),
                                     }),
@@ -486,7 +489,11 @@ pub fn user_message(
                                         ui_fmt!(
                                             "messages.user_message.set_choice",
                                             label = label,
-                                            choice = choice
+                                            choice = if key == "language" {
+                                                crate::i18n::language_label_by_name(choice)
+                                            } else {
+                                                preferences::style_label(choice)
+                                            }
                                         ),
                                     )
                                 })

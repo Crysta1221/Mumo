@@ -8,7 +8,7 @@ use crate::{
 use gpui_kit::{
     AnyElement, App, Div, Focusable as _, FontWeight, HighlightStyle, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement as _,
-    Styled, StyledText, UnderlineStyle,
+    Styled, UnderlineStyle,
     base::{Button, SelectableText, input::Input},
     div,
     prelude::FluentBuilder as _,
@@ -20,7 +20,7 @@ use mumo_core::{
     theme::ThemePalette,
 };
 
-use super::markdown::markdown_view;
+use super::markdown::markdown_at;
 use super::translation::status_tint;
 
 const LETTERS: &str = "ABCDEF";
@@ -77,7 +77,13 @@ pub(super) fn quiz_card(
         }
         _ => String::new(),
     };
-    card = card.child(quiz_prompt(quiz, &blank, key, palette));
+    card = card.child(quiz_prompt(
+        quiz,
+        &blank,
+        key,
+        palette,
+        message.selection_order,
+    ));
 
     match question {
         Some(QuizQuestion::Choice { choices, answer }) => {
@@ -246,11 +252,12 @@ pub(super) fn quiz_card(
             attempt,
             question,
             palette,
-            markdown_view(
+            markdown_at(
                 quiz.map(|quiz| quiz.explain.as_str()).unwrap_or_default(),
                 Some(message.into()),
                 palette,
                 message.scheme,
+                message.selection_order + 1,
             ),
         );
         let actions = actions.clone();
@@ -304,6 +311,7 @@ pub(super) fn quiz_card(
         };
         let mut row = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(8.))
@@ -392,11 +400,12 @@ pub(super) fn quiz_card(
                         actions(CardAction::QuizPick(index), window, cx);
                         window.prevent_default();
                         cx.stop_propagation();
+                        return;
                     }
-                    return;
                 }
                 if upper == "H" && can_hint {
                     actions(CardAction::QuizHint, window, cx);
+                    cx.stop_propagation();
                     window.prevent_default();
                 }
             }
@@ -404,7 +413,13 @@ pub(super) fn quiz_card(
         .into_any_element()
 }
 
-fn quiz_prompt(quiz: Option<&Quiz>, blank: &str, key: &str, palette: &ThemePalette) -> Div {
+fn quiz_prompt(
+    quiz: Option<&Quiz>,
+    blank: &str,
+    key: &str,
+    palette: &ThemePalette,
+    order: u64,
+) -> Div {
     let prompt = quiz.map_or("", |quiz| quiz.prompt.as_str());
     let verdict = quiz
         .and_then(|quiz| quiz.attempt.as_ref())
@@ -442,14 +457,11 @@ fn quiz_prompt(quiz: Option<&Quiz>, blank: &str, key: &str, palette: &ThemePalet
             },
         ));
     }
-    let content = if styles.is_empty() {
-        SelectableText::new(SharedString::from(format!("{key}-prompt")), text).into_any_element()
-    } else {
-        StyledText::new(text)
-            .with_highlights(styles)
-            .into_any_element()
-    };
-    quiz_prompt_text(content)
+    quiz_prompt_text(
+        SelectableText::new(SharedString::from(format!("{key}-prompt")), text)
+            .document_order(order)
+            .highlights(styles),
+    )
 }
 
 pub(crate) fn quiz_prompt_text(content: impl IntoElement) -> Div {
@@ -522,7 +534,8 @@ pub(crate) fn quiz_result(
 pub(crate) fn quiz_answers(quiz: &Quiz, palette: &ThemePalette) -> Option<Div> {
     let attempt = quiz.attempt.as_ref()?;
     let item = |value: String, correct: bool, selected: bool| {
-        let status = if correct || attempt.verdict == QuizVerdict::Correct {
+        let accepted = correct || (selected && attempt.verdict == QuizVerdict::Correct);
+        let status = if accepted {
             palette.status.good
         } else if attempt.verdict == QuizVerdict::Near {
             palette.status.warn
@@ -547,9 +560,10 @@ pub(crate) fn quiz_answers(quiz: &Quiz, palette: &ThemePalette) -> Option<Div> {
             .rounded(px(10.))
             .text_color(rgb(palette.muted_foreground.rgb()))
             .when(correct || selected, |row| {
-                row.bg(tint)
-                    .text_color(color)
-                    .child(icon(if correct { I::CheckCircle } else { I::XCircle }, 16.))
+                row.bg(tint).text_color(color).child(icon(
+                    if accepted { I::CheckCircle } else { I::XCircle },
+                    16.,
+                ))
             })
             .child(
                 div()
