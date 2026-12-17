@@ -373,6 +373,7 @@ pub fn run_input(
         text,
         attachment: None,
         document_passage_retry: false,
+        quiz_discussion_title: false,
         document_context: None,
         change_language: None,
         change_language_eng: None,

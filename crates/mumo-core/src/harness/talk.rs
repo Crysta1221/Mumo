@@ -121,5 +121,8 @@ pub(super) async fn execute_talk(
     if markdown.is_empty() {
         return Err(parse_err("AIから空の応答が返されました。"));
     }
-    Ok(HarnessReplyOutput::Answer { markdown })
+    Ok(HarnessReplyOutput::Answer {
+        markdown,
+        discussion_title: None,
+    })
 }

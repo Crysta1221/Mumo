@@ -168,6 +168,8 @@ pub struct RunTurnInput {
     pub attachment: Option<AttachmentInput>,
     #[serde(default)]
     pub document_passage_retry: bool,
+    #[serde(skip)]
+    pub quiz_discussion_title: bool,
     #[serde(default)]
     pub document_context: Option<String>,
     #[serde(default)]
@@ -278,6 +280,8 @@ pub enum HarnessReplyOutput {
     },
     Answer {
         markdown: String,
+        #[serde(rename = "discussionTitle", skip_serializing_if = "Option::is_none")]
+        discussion_title: Option<String>,
     },
     Correction {
         #[serde(rename = "sourceText")]

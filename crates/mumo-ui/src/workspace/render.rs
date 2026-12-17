@@ -307,7 +307,7 @@ impl Workspace {
             let next = messages.get(index + 1);
             let msg_el = self.message(
                 message,
-                [previous, next],
+                (index, [previous, next]),
                 &render,
                 workspace_weak.clone(),
                 window,
@@ -385,7 +385,7 @@ impl Workspace {
                     .opacity(arrival)
                     .child(self.message(
                         pending_user,
-                        [None, None],
+                        (messages.len(), [None, None]),
                         &render,
                         workspace_weak,
                         window,
@@ -614,6 +614,8 @@ impl Workspace {
         let chat_scroll = self.chat_scroll.clone();
         let toast = self.toast.clone();
 
+        let quiz_chat = self.render_quiz_chat(frame.sidebar, window, cx);
+        let main_opacity = quiz_chat.as_ref().map_or(1., |(_, opacity)| *opacity);
         let message_elements = self.render_message_list(
             frame.first,
             frame.pending_scroll_target,
@@ -632,17 +634,12 @@ impl Workspace {
         });
         let mode_unavailable_banner = self.render_mode_unavailable_banner(cx);
 
-        div()
-            .id("conversation-pane")
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .overflow_hidden()
+        // Keep the main view mounted so restoring the panel preserves its scroll and draft.
+        let contents = div()
+            .size_full()
             .flex()
             .flex_col()
-            .when(!frame.sidebar.responsive, |view| view.rounded_tl(px(18.)))
-            .when(!frame.has_bg, |view| view.bg(rgb(palette.content.rgb())))
+            .opacity(main_opacity)
             .child(header)
             .children(preview_banner)
             .child(if has_chat {
@@ -725,7 +722,21 @@ impl Workspace {
                                     .children(self.starters(cx)),
                             ),
                     )
-            })
+            });
+
+        div()
+            .id("conversation-pane")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .rounded_tl(px(frame.sidebar.pane_radius()))
+            .when(!frame.has_bg, |view| view.bg(rgb(palette.content.rgb())))
+            .child(contents)
+            .children(quiz_chat.map(|(panel, _)| panel))
             .child(
                 mumo_toast("workspace-toast", toast, &palette).on_dismiss(cx.listener(
                     |this, _, _, cx| {
@@ -866,7 +877,7 @@ impl Workspace {
                 .child(onboarding.clone());
         }
 
-        let drop_blocked = self.loading.is_some()
+        let drop_blocked = self.quiz_chat.is_some() || self.loading.is_some()
             || self.reading_attachment
             || self.onboarding_view.is_some()
             || self

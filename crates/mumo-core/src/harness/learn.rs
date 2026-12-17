@@ -108,18 +108,30 @@ pub(super) async fn execute_learn_coach(
     }
     user_parts.push(xml_block("USER_MESSAGE", &input.text));
 
-    let (markdown, _) = stream_text(
+    let wants_title = input.quiz_discussion_title && kind == LearnKind::Explain;
+    let output = if wants_title {
+        system_parts.push(format!(
+            "On the first line write TITLE: followed by a short, specific plain-text title in {language}. Name the topic of the user's question, using the quoted exercise to resolve references like ‘the other option’. Use at most 30 characters, no generic labels or Markdown. On the next line start the normal Markdown answer. The title is metadata, not part of the answer."
+        ));
+        StreamOutput::TitledMarkdown
+    } else {
+        StreamOutput::Markdown { attachment: None }
+    };
+    let (markdown, discussion_title) = stream_text(
         target,
         client,
         &system_parts.join("\n\n"),
         &user_parts.join("\n\n"),
         0.4,
         sink,
-        StreamOutput::Markdown { attachment: None },
+        output,
     )
     .await?;
     if markdown.is_empty() {
         return Err(parse_err("AIから空の応答が返されました。"));
     }
-    Ok(HarnessReplyOutput::Answer { markdown })
+    Ok(HarnessReplyOutput::Answer {
+        markdown,
+        discussion_title,
+    })
 }

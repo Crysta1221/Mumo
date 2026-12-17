@@ -1,3 +1,8 @@
+use crate::typography::{TextRole, TextRoleExt};
+
+pub mod diff;
+use diff::{Segment, SegmentKind, compute_word_diff};
+
 use super::{
     CardAction, MessageState, copy_button, speak_button,
     translation::{note_list, quote_adjust_button, quote_ask_button},
@@ -5,7 +10,6 @@ use super::{
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{ButtonSize, ButtonVariant, keyed_id, mumo_button, result_card, with_tooltip},
-    diff::{Segment, SegmentKind, compute_word_diff},
     motion::{EASE_SETTLE, PresenceState, PresenceTiming, Transition, entrance, rgba_alpha},
 };
 use gpui_kit::{
@@ -217,11 +221,10 @@ pub(super) fn correction_view(
                     div()
                         .rounded_full()
                         .flex_shrink_0()
-                        .line_height(px(16.))
                         .px(px(10.))
                         .py(px(2.))
                         .bg(rgba_alpha(palette.primary, 0.12))
-                        .text_size(px(12.))
+                        .text_role(TextRole::Label)
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgb(palette.primary.rgb()))
                         .child(data.level_label.clone()),
@@ -230,8 +233,7 @@ pub(super) fn correction_view(
                     div()
                         .min_w_0()
                         .max_w_full()
-                        .text_size(px(15.))
-                        .line_height(px(20.625))
+                        .text_role(TextRole::Lead)
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(data.verdict.clone()),
                 ),
@@ -279,8 +281,7 @@ pub(super) fn correction_view(
                                             .items_center()
                                             .justify_between()
                                             .gap(px(6.))
-                                            .text_size(px(12.))
-                                            .line_height(px(16.))
+                                            .text_role(TextRole::Control)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(palette.secondary_foreground.rgb()))
                                             .child(div().min_w_0().truncate().child(name))
@@ -338,8 +339,7 @@ pub(super) fn correction_view(
                             .flex()
                             .items_start()
                             .gap(px(10.))
-                            .text_size(px(14.))
-                            .line_height(px(23.1))
+                            .text_role(TextRole::SupportingProse)
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -356,12 +356,8 @@ pub(super) fn correction_view(
             )
         });
 
-    let summary_card = result_card(palette, summary_body).tab(
-        div()
-            .text_size(px(12.))
-            .line_height(px(16.))
-            .child(ui_text!("messages.correction.correction_summary")),
-    );
+    let summary_card = result_card(palette, summary_body)
+        .tab(div().child(ui_text!("messages.correction.correction_summary")));
     let mut stack = div().flex().flex_col().gap(px(12.)).child(summary_card);
     for (index, card) in data.cards.iter().enumerate() {
         stack = stack.child(rewrite_card(card, index, palette, state, window, cx));
@@ -432,8 +428,7 @@ fn rewrite_card(
         .relative()
         .min_w_0()
         .flex_1()
-        .text_size(px(17.))
-        .line_height(px(30.))
+        .text_role(TextRole::QuizPrompt)
         .when_some(height, |text, height| text.h(px(height)).overflow_hidden())
         .child(
             div()
@@ -563,7 +558,6 @@ fn rewrite_card(
         .flex()
         .items_center()
         .gap(px(6.))
-        .text_size(px(12.))
         .text_color(rgb(palette.secondary_foreground.rgb()))
         .child(card.tab.clone())
         .when_some(card.sub.as_ref(), |row, sub| {
@@ -620,12 +614,15 @@ fn rewrite_card(
         );
 
     let body = body.when(!card.notes.is_empty(), |body| {
-        body.child(note_list(
-            &format!("{}-note-{index}", state.id),
-            card.notes,
-            "",
-            palette,
-        ))
+        body.child(
+            note_list(
+                &format!("{}-note-{index}", state.id),
+                card.notes,
+                "",
+                palette,
+            )
+            .text_role(TextRole::SupportingProse),
+        )
     });
     result_card(palette, body).tab(tab).into_any_element()
 }
@@ -698,7 +695,7 @@ struct DiffFlow {
     palette: ThemePalette,
 }
 
-const DIFF_ROW_HEIGHT: f32 = 30.;
+const DIFF_ROW_HEIGHT: f32 = TextRole::QuizPrompt.line_height();
 const DIFF_HIGHLIGHT_HEIGHT: f32 = 24.;
 const DIFF_ROW_INSET: f32 = (DIFF_ROW_HEIGHT - DIFF_HIGHLIGHT_HEIGHT) / 2.;
 
@@ -747,7 +744,7 @@ impl RenderOnce for DiffFlow {
                     };
                     let width = window
                         .text_system()
-                        .shape_line(token.clone(), px(17.), &[run], None)
+                        .shape_line(token.clone(), px(TextRole::QuizPrompt.size()), &[run], None)
                         .width;
                     div()
                         .w((width + px(10.)) * opacity)

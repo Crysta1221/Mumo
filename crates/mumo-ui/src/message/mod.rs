@@ -1,3 +1,5 @@
+use crate::typography::{TextRole, TextRoleExt};
+
 use crate::preferences;
 
 use std::{
@@ -36,7 +38,7 @@ use crate::{
     speech_controller::{SpeechControls, SpeechPlaybackState, speech_language_code},
 };
 
-mod correction;
+pub(crate) mod correction;
 mod document;
 pub(crate) use document::PdfPreviewSource;
 mod markdown;
@@ -47,9 +49,15 @@ use correction::correction_view;
 use document::{document_card, document_error_card, document_surface, pdf_badge, pdf_card_labels};
 pub(crate) use markdown::markdown_view;
 use quiz::quiz_card;
+pub(crate) use quiz::{quiz_answers, quiz_prompt_text, quiz_result};
 use translation::{language_pair, translation_card};
 
 const COPIED_FEEDBACK_MS: u64 = 1500;
+
+/// Reserve a stable range for the selectable runs in each transcript message.
+pub(crate) fn transcript_order(index: usize) -> u64 {
+    (index as u64 + 1) << 32
+}
 
 /// Actions a card can ask the workspace to perform; the workspace owns the per-message state.
 #[derive(Clone)]
@@ -58,6 +66,7 @@ pub enum CardAction {
     QuizSubmit,
     QuizHint,
     QuizNext,
+    QuizAsk,
     /// Show or hide the diff of rewrite card `usize`.
     ToggleDiff(usize, bool),
     ToggleBack,
@@ -83,6 +92,7 @@ pub struct MessageState<'a> {
     pub document_name: Option<&'a str>,
     pub(crate) document_preview: Option<document::PdfPreviewSource>,
     pub id: &'a str,
+    pub selection_order: u64,
     pub scheme: ColorScheme,
     /// Explicit per-rewrite-card diff toggles; `None` falls back to "diffs open when there are edits".
     pub diff_shown: &'a dyn Fn(usize) -> Option<bool>,
@@ -117,6 +127,7 @@ pub struct StreamView {
     text: String,
     document: Option<String>,
     document_progress: Option<(usize, usize)>,
+    selection_order: u64,
 }
 
 impl StreamView {
@@ -125,6 +136,7 @@ impl StreamView {
         mode: Mode,
         learn_kind: Option<String>,
         document: Option<String>,
+        selection_order: u64,
     ) -> Self {
         Self {
             scheme,
@@ -133,6 +145,7 @@ impl StreamView {
             text: String::new(),
             document,
             document_progress: None,
+            selection_order,
         }
     }
 
@@ -196,7 +209,7 @@ impl Render for StreamView {
                                 .flex()
                                 .justify_between()
                                 .gap(px(8.))
-                                .text_size(px(12.))
+                                .text_role(TextRole::Label)
                                 .text_color(rgb(palette.muted_foreground.rgb()))
                                 .child(ui_text!("messages.processing"))
                                 .children(self.document_progress.map(|(completed, total)| {
@@ -214,7 +227,13 @@ impl Render for StreamView {
                 ),
             );
         } else if !self.text.is_empty() {
-            root = root.child(markdown_view(&self.text, None, &palette, self.scheme));
+            root = root.child(markdown::markdown_at(
+                &self.text,
+                None,
+                &palette,
+                self.scheme,
+                self.selection_order,
+            ));
         }
         root
     }
@@ -237,7 +256,7 @@ pub fn mode_divider(mode: Mode, switched: bool, scheme: ColorScheme) -> AnyEleme
         .items_center()
         .gap(px(12.))
         .w_full()
-        .text_size(px(12.))
+        .text_role(TextRole::Label)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(palette.primary.rgb()))
         .child(div().flex_1().h(px(1.)).bg(rgb(palette.border.rgb())))
@@ -261,6 +280,7 @@ pub fn mode_divider(mode: Mode, switched: bool, scheme: ColorScheme) -> AnyEleme
 pub fn user_message(
     message: &ChatMessage,
     next_reply: Option<&Reply>,
+    selection_order: u64,
     palette: &ThemePalette,
     window: &mut Window,
     cx: &mut App,
@@ -371,8 +391,7 @@ pub fn user_message(
                         .when(pdf.is_some(), |row| row.mt(px(8.)))
                         .bg(rgba_alpha(palette.foreground, 0.10))
                         .text_color(rgba_alpha(palette.foreground, 0.60))
-                        .text_size(px(12.))
-                        .line_height(px(20.))
+                        .text_role(TextRole::Label)
                         .px(px(12.))
                         .pt(px(6.))
                         .pb(px(18.))
@@ -406,6 +425,7 @@ pub fn user_message(
                         .when_some(target, |bubble, target| {
                             bubble.child(
                                 language_pair(source, target)
+                                    .text_role(TextRole::Label)
                                     .mb(px(4.))
                                     .text_color(rgba_alpha(palette.accent_foreground, 0.80)),
                             )
@@ -417,8 +437,7 @@ pub fn user_message(
                                     .items_center()
                                     .gap(px(6.))
                                     .mb(px(4.))
-                                    .text_size(px(12.))
-                                    .line_height(px(20.))
+                                    .text_role(TextRole::Label)
                                     .text_color(rgba_alpha(palette.accent_foreground, 0.80))
                                     .child(icon(mode_icon(Mode::Learn), 13.))
                                     .child(match learn_kind {
@@ -439,7 +458,12 @@ pub fn user_message(
                             )
                         })
                         .when(!text.is_empty(), |bubble| {
-                            bubble.child(SelectableText::new(id, text.clone()))
+                            bubble.child(
+                                div().text_role(TextRole::Body).child(
+                                    SelectableText::new(id, text.clone())
+                                        .document_order(selection_order),
+                                ),
+                            )
                         })
                         .when_some(
                             attachment
@@ -519,13 +543,17 @@ pub fn reply_message(
     };
 
     let body: AnyElement = match reply.body() {
-        ReplyBody::Answer(reply) => markdown_view(
-            reply.markdown().unwrap_or_default(),
-            Some(state),
-            palette,
-            state.scheme,
-        )
-        .into_any_element(),
+        ReplyBody::Answer(reply) => {
+            return conversation_answer(
+                reply.markdown().unwrap_or_default(),
+                state.into(),
+                palette,
+                state.scheme,
+                state.arrived_at,
+                window,
+                cx,
+            );
+        }
         ReplyBody::Translation(reply) => translation_card(&id, reply, palette, state, window, cx),
         ReplyBody::Correction(reply) => correction_view(reply, palette, state, window, cx),
         ReplyBody::Quiz(reply) => match &state.quiz {
@@ -536,7 +564,7 @@ pub fn reply_message(
                 .gap(px(7.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_role(TextRole::Label)
                         .text_color(rgb(palette.primary.rgb()))
                         .child(
                             reply
@@ -547,7 +575,7 @@ pub fn reply_message(
                 )
                 .child(markdown_view(
                     reply.prompt().unwrap_or_default(),
-                    Some(state),
+                    Some(state.into()),
                     palette,
                     state.scheme,
                 ))
@@ -563,8 +591,50 @@ pub fn reply_message(
             .into_any_element(),
     };
 
-    let progress = entrance(
+    reply_frame(
+        &id,
+        (mood, status_label, thinking),
+        body,
         state.arrived_at,
+        palette,
+        window,
+        cx,
+    )
+}
+
+pub(crate) fn conversation_answer(
+    text: &str,
+    controls: MessageControls<'_>,
+    palette: &ThemePalette,
+    scheme: ColorScheme,
+    arrived_at: Option<Instant>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let id = controls.id;
+    let body = markdown_view(text, Some(controls), palette, scheme).into_any_element();
+    reply_frame(
+        id,
+        (AvatarMood::Happy, ui_text!("messages.answered"), false),
+        body,
+        arrived_at,
+        palette,
+        window,
+        cx,
+    )
+}
+
+fn reply_frame(
+    id: &str,
+    (mood, status_label, thinking): (AvatarMood, &'static str, bool),
+    body: AnyElement,
+    arrived_at: Option<Instant>,
+    palette: &ThemePalette,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let progress = entrance(
+        arrived_at,
         Instant::now(),
         Duration::ZERO,
         Duration::from_millis(400),
@@ -609,7 +679,7 @@ fn assistant_status_line(
         .flex()
         .items_center()
         .gap(px(10.))
-        .text_size(px(13.))
+        .text_role(TextRole::Secondary)
         .text_color(rgb(palette.muted_foreground.rgb()))
         .child(av)
         .child(if shimmer {
@@ -724,14 +794,34 @@ fn copy_button(
     with_tooltip(btn, tip_id, label, palette).into_any_element()
 }
 
-fn speak_button(
+#[derive(Clone, Copy)]
+pub(crate) struct MessageControls<'a> {
+    pub id: &'a str,
+    pub selection_order: u64,
+    pub speech: &'a SpeechControls,
+    pub actions: &'a CardActionHandler,
+}
+
+impl<'a> From<&'a MessageState<'_>> for MessageControls<'a> {
+    fn from(state: &'a MessageState<'_>) -> Self {
+        Self {
+            id: state.id,
+            selection_order: state.selection_order,
+            speech: state.speech,
+            actions: &state.actions,
+        }
+    }
+}
+
+fn speak_button<'a>(
     id: impl Into<gpui_kit::ElementId>,
     slot_id: String,
     text: String,
     language: String,
     palette: &ThemePalette,
-    state: &MessageState<'_>,
+    state: impl Into<MessageControls<'a>>,
 ) -> AnyElement {
+    let state = state.into();
     let actions = state.actions.clone();
     let status = state.speech.status(&slot_id);
     let id = id.into();

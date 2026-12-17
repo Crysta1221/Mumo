@@ -1,3 +1,7 @@
+use crate::typography::{TextRole, TextRoleExt};
+
+mod selectable;
+
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, icon, icon_weighted},
     components::{
@@ -10,7 +14,10 @@ use crate::{
 use gpui_kit::{
     AnyElement, ClipboardItem, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText,
     IntoElement, ParentElement, SharedString, StrikethroughStyle, Styled, StyledText,
-    base::SelectableText, canvas, div, prelude::FluentBuilder as _, px, rgb,
+    base::{SelectableText, TextSelection},
+    canvas, div,
+    prelude::FluentBuilder as _,
+    px, rgb,
 };
 use mumo_core::{
     markdown::{AlertKind, Container, Example, MarkdownNode, parse_markdown},
@@ -21,16 +28,18 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 use super::translation::{small_flag, status_tint};
-use super::{MessageState, speak_button};
+use super::{MessageControls, speak_button};
+use selectable::SelectableStyled;
 
-struct Examples<'a, 'state> {
-    message: Option<&'a MessageState<'state>>,
+struct Examples<'a> {
+    message: Option<MessageControls<'a>>,
     scope: String,
     next: std::cell::Cell<usize>,
     next_inline: std::cell::Cell<usize>,
+    selection_order: u64,
 }
 
-impl Examples<'_, '_> {
+impl Examples<'_> {
     fn next_card(&self) -> usize {
         let index = self.next.get();
         self.next.set(index + 1);
@@ -43,6 +52,10 @@ impl Examples<'_, '_> {
         index
     }
 
+    fn order(&self, index: usize) -> u64 {
+        self.selection_order + index as u64
+    }
+
     fn element_id(&self, kind: &str, index: usize) -> SharedString {
         SharedString::from(format!("{}-{kind}-{index}", self.scope))
     }
@@ -50,9 +63,20 @@ impl Examples<'_, '_> {
 
 pub(crate) fn markdown_view(
     text: &str,
-    message: Option<&MessageState>,
+    message: Option<MessageControls<'_>>,
     palette: &ThemePalette,
     scheme: ColorScheme,
+) -> Div {
+    let order = message.map_or(0, |controls| controls.selection_order);
+    markdown_at(text, message, palette, scheme, order)
+}
+
+pub(super) fn markdown_at(
+    text: &str,
+    message: Option<MessageControls<'_>>,
+    palette: &ThemePalette,
+    scheme: ColorScheme,
+    selection_order: u64,
 ) -> Div {
     let scope = match message {
         Some(state) => state.id.to_owned(),
@@ -67,12 +91,14 @@ pub(crate) fn markdown_view(
         scope,
         next: std::cell::Cell::new(0),
         next_inline: std::cell::Cell::new(0),
+        selection_order,
     };
     div()
         .flex()
         .flex_col()
         .gap(px(10.))
         .min_w_0()
+        .text_role(TextRole::Body)
         .text_color(rgb(palette.foreground.rgb()))
         .children(
             parse_markdown(text, message.is_none())
@@ -120,11 +146,11 @@ fn block(
             .into_any_element(),
         MarkdownNode::Container { kind, children } => match kind {
             Container::Heading(level) => div()
-                .text_size(px(match level {
-                    0 | 1 => 20.,
-                    2 => 18.,
-                    _ => 16.,
-                }))
+                .text_role(match level {
+                    0 | 1 => TextRole::PageHeading,
+                    2 => TextRole::Subheading,
+                    _ => TextRole::SectionHeading,
+                })
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(inline(children, palette, scheme, cards))
                 .into_any_element(),
@@ -255,11 +281,7 @@ fn quote(
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .children(
-                        nodes
-                            .iter()
-                            .map(|node| block(node, palette, scheme, cards)),
-                    ),
+                    .children(nodes.iter().map(|node| block(node, palette, scheme, cards))),
             );
     };
     let (label, glyph, status) = match kind {
@@ -304,16 +326,13 @@ fn quote(
                 .flex()
                 .gap(px(6.))
                 .items_center()
+                .text_role(TextRole::UiBody)
                 .text_color(color)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(icon(glyph, 17.))
                 .child(label),
         )
-        .children(
-            nodes
-                .iter()
-                .map(|node| block(node, palette, scheme, cards)),
-        )
+        .children(nodes.iter().map(|node| block(node, palette, scheme, cards)))
 }
 
 fn example_slot(message: &str, card: usize, row: usize) -> String {
@@ -350,7 +369,6 @@ fn examples_view(examples: &[Example], palette: &ThemePalette, cards: &Examples)
             .flex()
             .items_center()
             .gap(px(5.))
-            .text_size(px(12.))
             .text_color(rgb(palette.secondary_foreground.rgb()))
             .child(small_flag(lang_label))
             .child(lang_label.to_owned())
@@ -364,12 +382,11 @@ fn examples_view(examples: &[Example], palette: &ThemePalette, cards: &Examples)
                 .px(px(18.))
                 .pt(px(14.))
                 .pb(px(4.))
-                .text_size(px(17.))
-                .line_height(px(30.))
-                .child(SelectableText::new(
-                    cards.element_id("example-main", id),
-                    main.text.clone(),
-                )),
+                .text_role(TextRole::QuizPrompt)
+                .child(
+                    SelectableText::new(cards.element_id("example-main", id), main.text.clone())
+                        .document_order(cards.order(cards.next_inline())),
+                ),
         )
         .child(
             div()
@@ -406,8 +423,7 @@ fn examples_view(examples: &[Example], palette: &ThemePalette, cards: &Examples)
                 .pb(px(14.))
                 .border_t_1()
                 .border_color(rgba_alpha(palette.foreground, 0.10))
-                .text_size(px(15.))
-                .line_height(px(26.))
+                .text_role(TextRole::Body)
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -415,10 +431,15 @@ fn examples_view(examples: &[Example], palette: &ThemePalette, cards: &Examples)
                         .flex_shrink_0()
                         .child(ui_text!("messages.markdown.example_translation")),
                 )
-                .child(div().flex_1().min_w_0().child(SelectableText::new(
-                    SharedString::from(format!("{}-example-sub-{id}-{i}", cards.scope)),
-                    example.text.clone(),
-                )))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        SelectableText::new(
+                            SharedString::from(format!("{}-example-sub-{id}-{i}", cards.scope)),
+                            example.text.clone(),
+                        )
+                        .document_order(cards.order(cards.next_inline())),
+                    ),
+                )
                 .children(speech(i + 1, example))
         }));
 
@@ -523,7 +544,9 @@ fn inline(
             .iter()
             .all(|(_, style)| *style == HighlightStyle::default())
     {
-        return SelectableText::new(cards.element_id("text", id), result.text).into_any_element();
+        return SelectableText::new(cards.element_id("text", id), result.text)
+            .document_order(cards.order(id))
+            .into_any_element();
     }
     let body: SharedString = result.text.into();
     let mono = if cfg!(windows) {
@@ -543,19 +566,23 @@ fn inline(
                 .map(|range| (range, mono.into())),
         );
     let layout = styled.layout().clone();
+    let key = cards.element_id("text", id);
     let content = if result.links.is_empty() {
-        styled.into_any_element()
+        SelectableStyled::new(key, body.clone(), layout.clone(), cards.order(id), styled)
+            .into_any_element()
     } else {
         let links = result.links;
-        InteractiveText::new(cards.element_id("link-text", id), styled)
-            .on_click(
-                links.iter().map(|(range, _)| range.clone()).collect(),
-                move |index, _, _| {
-                    if let Some((_, url)) = links.get(index) {
-                        let _ = open::that_detached(url);
-                    }
-                },
-            )
+        let linked = InteractiveText::new(key.clone(), styled).on_click(
+            links.iter().map(|(range, _)| range.clone()).collect(),
+            move |index, window, cx| {
+                if !TextSelection::has_selection(window, cx)
+                    && let Some((_, url)) = links.get(index)
+                {
+                    let _ = open::that_detached(url);
+                }
+            },
+        );
+        SelectableStyled::new(key, body.clone(), layout.clone(), cards.order(id), linked)
             .into_any_element()
     };
     if result.underlines.is_empty() && result.code.is_empty() {

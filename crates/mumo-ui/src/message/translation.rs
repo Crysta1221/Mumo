@@ -1,3 +1,5 @@
+use crate::typography::{TextRole, TextRoleExt};
+
 use super::{CardAction, MessageState, copy_button, speak_button};
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, flag_image, icon, icon_weighted},
@@ -41,7 +43,6 @@ pub(super) fn language_pair(source: &str, target: &str) -> Div {
         .flex()
         .items_center()
         .gap(px(6.))
-        .text_size(px(12.))
         .child(small_flag(source))
         .child(crate::i18n::language_label_by_name(source).to_owned())
         .child("→")
@@ -100,7 +101,9 @@ pub(super) fn translation_card(
                     .bg(rgba_alpha(palette.secondary_foreground, 0.25)),
             )
             .child(ui_text!("messages.translation.result.style"))
-            .when_some(style_mark, |r, mark| r.child(render_style_mark(mark, 13.)))
+            .when_some(style_mark, |r, mark| {
+                r.child(render_style_mark(mark, TextRole::CardTab.size()))
+            })
             .child(style.to_owned())
         });
 
@@ -182,8 +185,7 @@ pub(super) fn translation_card(
                 .px(px(18.))
                 .pt(px(14.))
                 .pb(px(4.))
-                .text_size(px(17.))
-                .line_height(px(30.))
+                .text_role(TextRole::Body)
                 .child(SelectableText::new(
                     SharedString::from(id.to_owned()),
                     text.to_owned(),
@@ -205,7 +207,7 @@ pub(super) fn translation_card(
                             .min_w_0()
                             .truncate()
                             .pl(px(6.))
-                            .text_size(px(12.))
+                            .text_role(TextRole::Label)
                             .child(model_name.to_owned()),
                     )
                 })
@@ -229,12 +231,10 @@ pub(super) fn translation_card(
                 .child(back_btn),
         )
         .when(!notes.is_empty(), |col| {
-            col.child(note_list(
-                &format!("{id}-translation-note"),
-                notes,
-                " ",
-                palette,
-            ))
+            col.child(
+                note_list(&format!("{id}-translation-note"), notes, " ", palette)
+                    .text_role(TextRole::ResultBullet),
+            )
         })
         .child(reveal(
             SharedString::from(format!("back-reveal-{id}")),
@@ -287,8 +287,6 @@ pub(super) fn note_list(
         .gap(px(6.))
         .px(px(18.))
         .pb(px(14.))
-        .text_size(px(15.2))
-        .line_height(px(25.84))
         .children(notes.iter().enumerate().map(|(index, note)| {
             let term = note.term().unwrap_or_default();
             let detail = note.text().unwrap_or_default();
@@ -476,7 +474,7 @@ fn back_section(
                 .py(px(2.))
                 .rounded(px(6.))
                 .bg(rgba_alpha(palette.primary, 0.15))
-                .text_size(px(12.))
+                .text_role(TextRole::Label)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.primary.rgb()))
                 .child(icon(I::ArrowsLeftRight, 12.))
@@ -506,8 +504,7 @@ fn back_section(
             .flex()
             .flex_col()
             .gap(px(8.))
-            .text_size(px(14.))
-            .line_height(px(24.))
+            .text_role(TextRole::Body)
             .child(SelectableText::new(
                 SharedString::from(format!("back-{}", state.id)),
                 text.to_owned(),
@@ -547,7 +544,7 @@ fn back_section(
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(15.))
+                    .text_role(TextRole::Lead)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(destructive)
                     .child(icon_weighted(I::WarningCircle, 20., PhosphorWeight::Fill))
@@ -557,7 +554,7 @@ fn back_section(
             )
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_role(TextRole::UiBody)
                     .text_color(rgb(palette.foreground.rgb()))
                     .child(message.to_owned()),
             );
@@ -615,7 +612,7 @@ fn back_check(check: BackCheck<'_>, palette: &ThemePalette) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .text_size(px(15.))
+                .text_role(TextRole::Lead)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
                 .child(icon_weighted(glyph, 20., PhosphorWeight::Fill))
@@ -626,8 +623,7 @@ fn back_check(check: BackCheck<'_>, palette: &ThemePalette) -> Div {
                 .flex()
                 .items_start()
                 .gap(px(8.))
-                .text_size(px(14.))
-                .line_height(px(24.))
+                .text_role(TextRole::ResultBullet)
                 .child(div().text_color(rgb(palette.primary.rgb())).child("•"))
                 .child(div().min_w_0().child(point.to_owned()))
         }))

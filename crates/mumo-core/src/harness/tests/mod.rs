@@ -709,3 +709,36 @@ async fn local_reverse_translation_keeps_only_the_translated_text() {
     );
     assert_eq!(request["messages"][1]["content"], "This is a test.");
 }
+
+#[tokio::test]
+async fn first_quiz_question_generates_title_in_the_same_answer_without_streaming_it() {
+    let answer = "開始時点には since、期間には for を使います。";
+    let (base, server) = serve(vec![
+        completion("ALLOW"),
+        stream(&["TI", "TLE: since と for の使い分け\r\n", answer]),
+    ])
+    .await;
+    let root = tempfile::tempdir().unwrap();
+    let mut turn = input(&base, "learn", "for との違いは？");
+    turn.mode_targets.learn.learn_kind = Some(LearnKind::Explain);
+    turn.quiz_discussion_title = true;
+    turn.quote = Some(QuoteInput {
+        intent: "ask".into(),
+        text: "She has lived here since 2020.".into(),
+        style: None,
+        style_instruction: None,
+        target: None,
+    });
+    let (tx, mut events) = unbounded_channel();
+    let result = byok_run_turn(&paths(root.path()), turn, tx).await.unwrap();
+    let reply = serde_json::to_value(result.reply).unwrap();
+    assert_eq!(reply["markdown"], answer);
+    assert_eq!(reply["discussionTitle"], "since と for の使い分け");
+    assert!(matches!(events.try_recv(), Ok(TurnEvent::Delta { text }) if text == answer));
+    assert!(events.try_recv().is_err());
+    let calls = server.await.unwrap();
+    assert_eq!(calls.len(), 2, "scope check and answer; no title-only request");
+    let request = String::from_utf8_lossy(&calls[1].body);
+    assert!(request.contains("TITLE:"));
+    assert!(request.contains("She has lived here since 2020."));
+}

@@ -126,7 +126,10 @@ fn parse_quiz(val: &Value) -> Result<HarnessReplyOutput, String> {
     if kind == "reply" {
         let markdown = text_of("markdown")
             .ok_or_else(|| "Missing non-empty string field \"markdown\".".to_string())?;
-        return Ok(HarnessReplyOutput::Answer { markdown });
+        return Ok(HarnessReplyOutput::Answer {
+            markdown,
+            discussion_title: None,
+        });
     }
 
     let prompt = text_of("prompt")

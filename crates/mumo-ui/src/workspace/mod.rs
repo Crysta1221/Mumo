@@ -183,6 +183,7 @@ pub struct Workspace {
     needs_composer_refresh: bool,
     /// Live quiz card state per assistant message id (picked choice, fill-in input, focus).
     quiz_ui: HashMap<String, QuizUi>,
+    quiz_chat: Option<reply::quiz_chat::QuizChat>,
     /// Explicit diff toggles per (message id, rewrite card index); absent falls back to the default.
     diff_shown: HashMap<(String, usize), bool>,
     /// Open back-translation sections and the ones being verified, by message id.
@@ -426,6 +427,7 @@ impl Workspace {
             document_saves: HashMap::new(),
             needs_composer_refresh: false,
             quiz_ui: HashMap::new(),
+            quiz_chat: None,
             diff_shown: HashMap::new(),
             back_open: HashSet::new(),
             back_busy: HashSet::new(),

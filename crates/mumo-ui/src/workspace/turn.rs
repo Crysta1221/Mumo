@@ -364,8 +364,20 @@ impl Workspace {
             }
             _ => None,
         };
+        let selection_index = self.session.as_ref()
+            .filter(|session| session.id == session_id)
+            .map_or(1, |session| {
+                if retrying && let Some(index) = session.messages.iter().position(|msg| msg.id() == answer_id) {
+                    index
+                } else {
+                    session.messages.len() + 1
+                }
+            });
         let stream = cx.new(|_| {
-            crate::message::StreamView::new(self.scheme, turn_mode, learn_kind_label, document)
+            crate::message::StreamView::new(
+                self.scheme, turn_mode, learn_kind_label, document,
+                crate::message::transcript_order(selection_index),
+            )
         });
         let stream_entity = stream.clone();
         let paths = self.services.paths.clone();
@@ -622,12 +634,15 @@ fn classify_turn_error(raw: &str) -> (&'static str, String) {
 }
 
 fn session_title(text: &str, attached: Option<&str>) -> String {
+    conversation_title(text, attached.unwrap_or(ui_text!("workspace.turn.new_conversation")))
+}
+
+pub(super) fn conversation_title(text: &str, fallback: &str) -> String {
     let line = text
         .lines()
-        .find(|line| !line.trim().is_empty())
         .map(str::trim)
-        .or(attached)
-        .unwrap_or(ui_text!("workspace.turn.new_conversation"));
+        .find(|line| !line.is_empty())
+        .unwrap_or(fallback);
     let mut graphemes = line.graphemes(true);
     let mut title = graphemes.by_ref().take(42).collect::<String>();
     if graphemes.next().is_some() {

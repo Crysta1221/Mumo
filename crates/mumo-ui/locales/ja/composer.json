@@ -20,6 +20,7 @@
   "adjustment.ask_prompt": "この訳について、何を知りたいですか？",
   "adjustment.edit_prompt": "どう直しましょうか？",
   "adjustment.cancel": "調整をやめる",
+  "adjustment.clear_question_quote": "質問をやめる",
   "controls.attachment_file": "添付ファイルを外す",
   "controls.attachment_image": "添付画像を外す",
   "controls.send": "送信",

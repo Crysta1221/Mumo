@@ -51,6 +51,15 @@ impl Workspace {
             }
             return close_shortcut;
         }
+        if let Some(chat) = &self.quiz_chat {
+            if keys.key == "escape" && !chat.composing(cx) {
+                self.close_quiz_chat(window, cx);
+                return true;
+            }
+            if keys.modifiers.control && matches!(keys.key.as_str(), "1" | "2" | "3") {
+                return true;
+            }
+        }
         if keys.key == "escape" && self.quote.take().is_some() {
             self.quote_origin_target = None;
             self.refresh_composer(window, cx);

@@ -1,3 +1,5 @@
+pub(super) mod quiz_chat;
+
 use super::{
     QuizInput, QuizUi, ReplyLocation, Workspace, conversation::collect_style_marks, now_millis,
 };
@@ -119,20 +121,21 @@ impl Workspace {
     pub(super) fn message(
         &self,
         message: &ChatMessage,
-        [previous, next]: [Option<&ChatMessage>; 2],
+        (index, [previous, next]): (usize, [Option<&ChatMessage>; 2]),
         render: &MessageRenderContext<'_>,
         entity: gpui_kit::WeakEntity<Self>,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let palette = mode_palette(message.mode(), self.scheme);
+        let selection_order = crate::message::transcript_order(index);
         match message {
             ChatMessage::User { .. } => {
                 let next_reply = match next {
                     Some(ChatMessage::Assistant { reply, .. }) => reply.as_ref(),
                     _ => None,
                 };
-                crate::message::user_message(message, next_reply, &palette, window, cx)
+                crate::message::user_message(message, next_reply, selection_order, &palette, window, cx)
                     .into_any_element()
             }
             ChatMessage::Assistant {
@@ -199,6 +202,7 @@ impl Workspace {
                     }),
                     document_preview,
                     id,
+                    selection_order,
                     scheme: self.scheme,
                     diff_shown: &diff_lookup,
                     speech: render.speech,
@@ -252,6 +256,7 @@ impl Workspace {
             }
             CardAction::QuizSubmit => self.quiz_submit(message_id, window, cx),
             CardAction::QuizHint => self.quiz_hint(message_id, window, cx),
+            CardAction::QuizAsk => self.open_quiz_chat(message_id, window, cx),
             CardAction::QuizNext => self.dispatch(
                 ui_text!("workspace.reply.next_quiz_question").into(),
                 Some(LearnKind::Drill),

@@ -1,3 +1,5 @@
+use crate::typography::{TextRole, TextRoleExt};
+
 use super::{
     Composer, ComposerEvent, NARROW_TAB, TAB_COLOR_DURATION, TAB_DURATION, TAB_PADDING,
     TAB_SPACING, mode_icon, mode_label,
@@ -48,7 +50,7 @@ impl Composer {
         // Match the label's measured advance, including the Japanese fallback's kana spacing.
         let label_width = window
             .text_system()
-            .shape_line(label, px(13.), &[run], None)
+            .shape_line(label, px(TextRole::Secondary.size()), &[run], None)
             .width;
         let target = tab_layout(mode, f32::from(label_width).round());
         let layout = window.use_keyed_state("mode-tab-layout", cx, |_, _| Transition::new(target));
@@ -180,7 +182,7 @@ impl Composer {
                             .rounded_full()
                             .flex_shrink_0()
                             .cursor_pointer()
-                            .text_size(px(13.))
+                            .text_role(TextRole::Secondary)
                             .font_weight(FontWeight::SEMIBOLD)
                             .accessibility_label(mode_label(item))
                             .track_focus(&tab_focus[item as usize])

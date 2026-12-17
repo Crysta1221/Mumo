@@ -214,13 +214,14 @@ pub(super) enum StreamOutput<'a> {
     Markdown {
         attachment: Option<&'a crate::byok::AttachmentInput>,
     },
+    TitledMarkdown,
     Translation {
         expect_lang: bool,
     },
 }
 
-/// Returns the checked answer and an optional `LANG:` line. Markdown is also sent to the UI;
-/// the caller renders translations as complete cards.
+/// Returns the checked answer and optional metadata (a detected language or discussion title).
+/// Markdown sent to the UI excludes that metadata.
 pub(super) async fn stream_text(
     target: &PreparedTarget,
     client: &Client,
@@ -232,6 +233,7 @@ pub(super) async fn stream_text(
 ) -> Result<(String, Option<String>), String> {
     let (show, expect_lang, attachment) = match output {
         StreamOutput::Markdown { attachment } => (true, false, attachment),
+        StreamOutput::TitledMarkdown => (true, false, None),
         StreamOutput::Translation { expect_lang } => (false, expect_lang, None),
     };
     let sink_for_text = sink.clone();
@@ -268,10 +270,31 @@ pub(super) async fn stream_text(
     if let Some(lang) = &lang {
         guardrails::check_output(&system, lang)?;
     }
+    let (text, metadata) = if matches!(output, StreamOutput::TitledMarkdown) {
+        let (body, title) = split_discussion_title(&text);
+        (body.to_owned(), title)
+    } else {
+        (text, lang)
+    };
     if show && sink.channel.is_some() && !text.is_empty() {
         sink.send(TurnEvent::Delta { text: text.clone() });
     }
-    Ok((text, lang))
+    Ok((text, metadata))
+}
+
+fn split_discussion_title(text: &str) -> (&str, Option<String>) {
+    use unicode_segmentation::UnicodeSegmentation as _;
+
+    let Some(header) = text.strip_prefix("TITLE:") else {
+        return (text, None);
+    };
+    let (title, answer) = header.split_once('\n').unwrap_or((header, ""));
+    let title = title.trim().trim_matches(['"', '*']).trim();
+    let safe = !title.is_empty()
+        && !title.contains(['<', '>'])
+        && !title.chars().any(char::is_control)
+        && title.graphemes(true).take(43).count() <= 42;
+    (answer.trim_start(), safe.then(|| title.to_owned()))
 }
 
 #[cfg(test)]

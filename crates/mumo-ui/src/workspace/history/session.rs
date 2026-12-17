@@ -71,6 +71,8 @@ impl Workspace {
         self.session_request = self.session_request.wrapping_add(1);
         self.loading = None;
         self.chat_errors.remove(&None);
+        self.close_quiz_chat(window, cx);
+        self.quiz_chat = None;
         self.session = None;
         self.quiz_ui.clear();
         self.session_needs_creation = false;
@@ -113,6 +115,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.close_dialog(window, cx);
+        self.close_quiz_chat(window, cx);
         if self.session.as_ref().is_some_and(|file| file.id == id) {
             if let Some(message_id) = target_message_id {
                 let required_limit = self.session.as_ref().and_then(|file| {
@@ -146,6 +149,8 @@ impl Workspace {
     ) {
         self.session_request = self.session_request.wrapping_add(1);
         let request = self.session_request;
+        self.close_quiz_chat(window, cx);
+        self.quiz_chat = None;
         self.loading = Some(id.clone());
         let store = self.services.sessions.clone();
         let task = self

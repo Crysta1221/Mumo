@@ -4,7 +4,6 @@ pub mod i18n;
 pub mod assets;
 pub mod components;
 mod composer;
-pub mod diff;
 pub mod document;
 mod message;
 pub mod motion;
@@ -20,6 +19,7 @@ mod window;
 mod workspace;
 
 pub use assets::MumoAssets;
+pub use message::correction::diff;
 pub use window::{background_layer, theme_sync};
 pub use workspace::{Workspace, WorkspaceServices};
 

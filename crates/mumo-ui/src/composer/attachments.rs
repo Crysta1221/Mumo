@@ -1,3 +1,5 @@
+use crate::typography::{TextRole, TextRoleExt};
+
 use super::{Composer, ComposerEvent};
 use crate::components::MumoPopover;
 use crate::{
@@ -148,7 +150,7 @@ impl Composer {
                             .px(px(12.))
                             .rounded(px(14.))
                             .cursor_pointer()
-                            .text_size(px(14.))
+                            .text_role(TextRole::InteractiveItem)
                             .hover(move |s| s.bg(hover).text_color(fg))
                             .child(div().text_color(muted_fg).child(icon(I::UploadSimple, 16.)))
                             .child(upload_label)
@@ -174,13 +176,13 @@ impl Composer {
                                 .px(px(12.))
                                 .rounded(px(14.))
                                 .cursor_pointer()
-                                .text_size(px(14.))
+                                .text_role(TextRole::InteractiveItem)
                                 .hover(move |s| s.bg(hover).text_color(fg))
                                 .child(div().text_color(muted_fg).child(icon(I::Clipboard, 16.)))
                                 .child(div().flex_1().child(paste_label))
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_role(TextRole::Helper)
                                         .text_color(muted_fg)
                                         .child("Ctrl+V"),
                                 )

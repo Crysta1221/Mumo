@@ -16,6 +16,7 @@ fn example_playback_is_independent_for_each_language_card_and_message() {
         message: None,
         next: std::cell::Cell::new(0),
         next_inline: std::cell::Cell::new(0),
+        selection_order: 0,
         scope: "test".into(),
     };
     let slot = example_slot("a", cards.next_card(), 0);
@@ -48,4 +49,21 @@ fn inline_code_keeps_byte_ranges_and_nested_links() {
         inline.links,
         [(inline.code[1].clone(), "https://example.com".into())]
     );
+}
+
+#[test]
+fn selection_orders_inline_and_fenced_runs_before_the_next_message() {
+    let first = super::super::transcript_order(0);
+    let next = super::super::transcript_order(1);
+    let cards = Examples {
+        message: None,
+        scope: "test".into(),
+        next: std::cell::Cell::new(0),
+        next_inline: std::cell::Cell::new(0),
+        selection_order: first,
+    };
+    let inline = cards.order(cards.next_inline());
+    let fenced = cards.order(cards.next_inline());
+    let following = cards.order(cards.next_inline());
+    assert!(inline < fenced && fenced < following && following < next);
 }

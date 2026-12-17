@@ -1,3 +1,5 @@
+use crate::typography::{TextRole, TextRoleExt};
+
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
@@ -170,7 +172,7 @@ pub(super) fn document_surface(palette: &ThemePalette) -> Div {
         .border_1()
         .border_color(rgba_alpha(palette.primary, 0.15))
         .bg(rgb(palette.card.rgb()))
-        .text_size(px(14.))
+        .text_role(TextRole::InteractiveItem)
 }
 
 pub(super) fn pdf_badge(palette: &ThemePalette) -> Div {
@@ -201,16 +203,14 @@ pub(super) fn pdf_card_labels(
         .child(
             div()
                 .truncate()
-                .text_size(px(14.))
-                .line_height(px(20.))
+                .text_role(TextRole::Control)
                 .font_weight(weight)
                 .child(name.into()),
         )
         .child(
             div()
                 .truncate()
-                .text_size(px(12.))
-                .line_height(px(16.))
+                .text_role(TextRole::Helper)
                 .text_color(rgb(palette.muted_foreground.rgb()))
                 .child(detail.into()),
         )
@@ -259,7 +259,7 @@ pub(super) fn document_card(
         .bg(rgb(palette.card.rgb()))
         .hover(move |style| style.bg(hover))
         .cursor_pointer()
-        .text_size(px(14.))
+        .text_role(TextRole::Control)
         .child(artwork)
         .child(
             div()
@@ -295,7 +295,7 @@ pub(super) fn document_card(
             |body, count| {
                 body.child(
                     div()
-                        .text_size(px(12.))
+                        .text_role(TextRole::Label)
                         .text_color(rgb(palette.muted_foreground.rgb()))
                         .child(ui_fmt!(
                             "messages.document.untranslated_passages",
@@ -361,8 +361,7 @@ pub(super) fn document_error_card(
                 .child(
                     div()
                         .w_full()
-                        .text_size(px(12.))
-                        .line_height(px(19.5))
+                        .text_role(TextRole::Label)
                         .text_color(rgb(palette.muted_foreground.rgb()))
                         .child(message.to_owned()),
                 )

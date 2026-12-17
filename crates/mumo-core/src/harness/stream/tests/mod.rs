@@ -42,3 +42,17 @@ fn answer_without_the_language_line_is_shown_whole_and_at_once() {
     // The first piece already rules the marker out, so nothing waits for the end.
     assert_eq!(shown, vec!["Hello".to_string(), " there".to_string()]);
 }
+
+#[test]
+fn unusable_discussion_titles_do_not_replace_the_answer() {
+    assert_eq!(
+        split_discussion_title("Plain Markdown"),
+        ("Plain Markdown", None)
+    );
+    assert_eq!(
+        split_discussion_title("TITLE: <tag>\nAnswer"),
+        ("Answer", None)
+    );
+    let too_long = format!("TITLE: {}\nAnswer", "あ".repeat(43));
+    assert_eq!(split_discussion_title(&too_long), ("Answer", None));
+}

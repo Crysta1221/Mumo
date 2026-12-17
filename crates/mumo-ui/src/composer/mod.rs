@@ -1,10 +1,16 @@
+mod chat_input;
 mod view;
+
+pub(crate) use chat_input::{chat_draft, chat_editor, composer_card, send_button, send_shortcut, submit_key};
+
+pub(crate) const MAX_WIDTH: f32 = 768.;
+pub(crate) const GUTTER: f32 = 16.;
+pub(crate) const TEXT_INSET: f32 = 20.;
 
 mod attachments;
 mod mode_switch;
 mod pickers;
 
-use crate::components::SmoothScrollExt;
 use mode_switch::lab_color;
 
 use std::{
@@ -13,12 +19,11 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Subscription, Window,
     base::{
-        Scrollbar,
-        input::{InputEvent, Textarea, TextareaState},
+        input::{InputEvent, TextareaState},
     },
     canvas, div,
     prelude::FluentBuilder as _,
@@ -33,7 +38,7 @@ use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{
         ButtonSize, ButtonVariant, ListPopoverList, ListPopoverSelected, PopoverItem,
-        PopoverLeading, mumo_button, mumo_icon_button, reveal, with_tooltip, with_tooltip_shortcut,
+        PopoverLeading, mumo_button, mumo_icon_button, reveal, with_tooltip,
     },
     motion::{EASE, EASE_OUT, EASE_SWAP_ROTATE, PresenceTiming, Transition, rgba_alpha},
 };
@@ -224,10 +229,7 @@ impl EventEmitter<ComposerEvent> for Composer {}
 impl Composer {
     pub fn new(display: ComposerDisplay, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let draft = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(prompt_for(&display))
-                .submit_on_enter(display.submit_on_enter)
-                .auto_grow(1, 14)
+            chat_draft(prompt_for(&display), display.submit_on_enter, window, cx)
         });
         let pickers = PickerKind::ALL.map(|kind| {
             let searchable = matches!(
@@ -247,7 +249,10 @@ impl Composer {
                             cx.emit(ComposerEvent::DraftChanged);
                             cx.notify();
                         }
-                        InputEvent::PressEnter { .. } if !draft.read(cx).is_composing() => {
+                        InputEvent::PressEnter { secondary, shift }
+                            if submit_key(this.display.submit_on_enter, *secondary, *shift)
+                                && !draft.read(cx).is_composing() =>
+                        {
                             this.send(cx)
                         }
                         _ => {}

@@ -163,6 +163,7 @@ impl Reply {
             return None;
         }
         let (field, value) = match edit {
+            QuizEdit::Discussion(turns) => ("discussion", json!(turns)),
             QuizEdit::ShowHint => ("hintShown", json!(true)),
             QuizEdit::Attempt(attempt) => {
                 let stored = &self.wire["attempt"];
@@ -220,7 +221,16 @@ impl Reply {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuizExchange {
+    pub question: String,
+    pub answer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
 pub enum QuizEdit {
+    Discussion(Vec<QuizExchange>),
     ShowHint,
     Attempt(QuizAttempt),
 }
@@ -388,6 +398,14 @@ impl<'a> DiffPart<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct QuizReply<'a>(&'a Reply);
 impl<'a> QuizReply<'a> {
+    pub fn discussion(self) -> Vec<QuizExchange> {
+        self.0
+            .wire
+            .get("discussion")
+            .and_then(|value| Vec::deserialize(value).ok())
+            .unwrap_or_default()
+    }
+
     pub fn decoded(self) -> Option<&'a Quiz> {
         self.0
             .quiz
@@ -452,6 +470,39 @@ impl<'a> ErrorReply<'a> {
 mod tests {
     use super::*;
     use crate::quiz::{QuizResponse, QuizVerdict};
+
+    #[test]
+    fn discussion_roundtrips_without_entering_drill_history() {
+        let mut reply = Reply::from_value(json!({
+            "type":"quiz", "kind":"fill", "prompt":"Hello", "answers":["hi"],
+            "explain":"Greeting", "future":true
+        }));
+        let before = reply.quiz().unwrap().decoded().unwrap().history_text();
+        assert!(reply.quiz().unwrap().discussion().is_empty());
+        let turns = vec![
+            QuizExchange {
+                question: "Why?".into(),
+                answer: "Informal.".into(),
+                title: Some("Greeting register".into()),
+            },
+            QuizExchange {
+                question: "Example?".into(),
+                answer: "Hi there!".into(),
+                title: None,
+            },
+        ];
+        reply
+            .apply_quiz_edit(&QuizEdit::Discussion(turns.clone()))
+            .unwrap();
+        let wire = serde_json::to_value(reply).unwrap();
+        assert_eq!(wire["future"], true);
+        assert_eq!(wire["discussion"][0]["title"], "Greeting register");
+        assert!(wire["discussion"][1].get("title").is_none());
+        let restored = Reply::from_value(wire);
+        let quiz = restored.quiz().unwrap();
+        assert_eq!(quiz.discussion(), turns);
+        assert_eq!(quiz.decoded().unwrap().history_text(), before);
+    }
 
     #[test]
     fn known_partial_and_future_replies_roundtrip_exactly() {

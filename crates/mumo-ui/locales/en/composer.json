@@ -20,6 +20,7 @@
   "adjustment.ask_prompt": "What would you like to know about this translation?",
   "adjustment.edit_prompt": "How would you like to adjust this?",
   "adjustment.cancel": "Cancel adjustment",
+  "adjustment.clear_question_quote": "Cancel question",
   "controls.attachment_file": "Remove attached file",
   "controls.attachment_image": "Remove attached image",
   "controls.send": "Send",

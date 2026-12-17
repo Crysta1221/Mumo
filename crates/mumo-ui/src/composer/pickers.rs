@@ -1,3 +1,5 @@
+use crate::typography::{TextRole, TextRoleExt};
+
 use super::{Choice, Composer, PickerKind, SWAP_ROTATE_DURATION};
 use crate::{
     assets::{PhosphorIcon as I, color_logo_image, flag_image, icon, mono_logo_svg, rotating_svg},
@@ -37,9 +39,7 @@ impl Composer {
         let disabled_reason = match kind {
             PickerKind::Style => self.display.style_disabled_reason.clone(),
             PickerKind::Model => None,
-            _ if choices.is_empty() => {
-                Some(ui_fmt!("composer.picker.select", kind.title()))
-            }
+            _ if choices.is_empty() => Some(ui_fmt!("composer.picker.select", kind.title())),
             _ => None,
         };
 
@@ -206,7 +206,10 @@ impl Composer {
                 } else {
                     ui_text!("composer.languages.input")
                 };
-                ui_fmt!("composer.languages.auto_swap_unavailable", src_label = src_label)
+                ui_fmt!(
+                    "composer.languages.auto_swap_unavailable",
+                    src_label = src_label
+                )
             };
             let hover = hover_bg(palette);
             let fg: Hsla = rgb(palette.foreground.rgb()).into();
@@ -372,7 +375,7 @@ fn render_picker_button(props: PickerButtonProps<'_>) -> gpui_kit::base::Button 
         btn.h(px(36.))
             .max_w(px(224.))
             .px(px(12.))
-            .text_size(px(14.))
+            .text_role(TextRole::Control)
             .font_weight(FontWeight::NORMAL)
             .accessibility_label(a11y_label)
             .text_color(if !model_ready {
@@ -388,7 +391,7 @@ fn render_picker_button(props: PickerButtonProps<'_>) -> gpui_kit::base::Button 
             .h(px(32.))
             .pl(px(12.))
             .pr(px(10.))
-            .text_size(px(13.))
+            .text_role(TextRole::Secondary)
             .font_weight(FontWeight::NORMAL)
             .accessibility_label(format!("{title}：{label}"))
             .text_color(fg);
@@ -443,7 +446,7 @@ fn render_picker_button(props: PickerButtonProps<'_>) -> gpui_kit::base::Button 
             div()
                 .min_w_0()
                 .truncate()
-                .line_height(px(20.))
+                .text_role(TextRole::Control)
                 .when(!is_model, |text| text.relative().top(px(0.5)))
                 .child(label.to_owned()),
         );
@@ -558,7 +561,7 @@ fn render_sheet_leading(
             .justify_center()
             .w(px(20.))
             .flex_shrink_0()
-            .text_size(px(16.))
+            .text_role(TextRole::SectionHeading)
             .text_color(fg)
             .child(text.clone())
             .into_any_element(),

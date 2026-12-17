@@ -1,4 +1,10 @@
+use crate::typography::{TextRole, TextRoleExt};
+
 use super::*;
+
+fn show_input_pickers(mode: Mode, question_quote: bool) -> bool {
+    mode != Mode::Talk && !question_quote
+}
 
 impl Composer {
     fn quote_row(&self, cx: &Context<Self>) -> AnyElement {
@@ -9,6 +15,11 @@ impl Composer {
             .as_deref()
             .unwrap_or(&self.last_quote_preview)
             .to_owned();
+        let clear_label = if self.display.quote_hidden_pickers {
+            ui_text!("composer.adjustment.clear_question_quote")
+        } else {
+            ui_text!("composer.adjustment.cancel")
+        };
         let row = div().pb(px(8.)).child(
             div()
                 .flex()
@@ -19,7 +30,7 @@ impl Composer {
                 .pl(px(14.))
                 .rounded(px(18.))
                 .bg(rgba_alpha(palette.secondary, 0.70))
-                .text_size(px(13.))
+                .text_role(TextRole::Secondary)
                 .text_color(rgb(palette.muted_foreground.rgb()))
                 .child(icon(I::ArrowBendUpLeft, 16.))
                 .child(with_tooltip(
@@ -37,13 +48,13 @@ impl Composer {
                     mumo_icon_button(
                         "clear-quote",
                         I::X,
-                        ui_text!("composer.adjustment.cancel"),
+                        clear_label,
                         ButtonSize::IconSm,
                         palette,
                     )
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::ClearQuote))),
                     "clear-quote-tip",
-                    ui_text!("composer.adjustment.cancel"),
+                    clear_label,
                     palette,
                 )),
         );
@@ -64,11 +75,10 @@ impl Render for Composer {
         let file = self.display.attachment.clone();
         let is_pdf =
             self.display.mode == Mode::Translate && file.as_ref().is_some_and(|(_, pdf)| *pdf);
-        let show_pickers = !self.display.quote_hidden_pickers;
+        let show_pickers = show_input_pickers(self.display.mode, self.display.quote_hidden_pickers);
         let weak = cx.weak_entity();
         let mode_settings_label =
             ui_fmt!("composer.controls.settings", mode_label(self.display.mode));
-        let max_editor_h = f32::from(window.viewport_size().height) * 0.40;
 
         let attach_btn = self.attach_control(cx);
 
@@ -97,35 +107,12 @@ impl Render for Composer {
         } else {
             ui_text!("composer.controls.send")
         };
-        let send_hover: gpui_kit::Hsla = rgb(palette.primary_hover.rgb()).into();
         let send_actionable = can_send
             || (!self.display.busy
                 && !self.display.reading_attachment
                 && self.display.setup_state != ComposerSetupState::Ready
                 && self.has_sendable_content(cx));
-        let send_btn = gpui_kit::base::Button::new("submit")
-            .h(px(40.))
-            .min_w(px(40.))
-            .when(is_pdf, |b| b.px(px(12.)).font_weight(FontWeight::MEDIUM))
-            .text_size(px(14.))
-            .flex()
-            .justify_center()
-            .items_center()
-            .rounded_full()
-            .flex_shrink_0()
-            .accessibility_label(send_label)
-            .bg(rgb(palette.primary.rgb()))
-            .text_color(rgb(palette.primary_foreground.rgb()))
-            .disabled(!send_actionable)
-            .when(!can_send, |b| b.opacity(0.50))
-            .when(send_actionable, |b| {
-                b.cursor_pointer().hover(move |s| s.bg(send_hover))
-            })
-            .when_else(
-                is_pdf,
-                |b| b.child(ui_text!("composer.controls.translation")),
-                |b| b.child(icon(I::ArrowUp, 16.)),
-            )
+        let send_btn = send_button(send_label, is_pdf, can_send, send_actionable, palette)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.send(cx);
                 cx.stop_propagation();
@@ -156,24 +143,8 @@ impl Render for Composer {
                 palette,
             )
             .into_any_element()
-        } else if self.display.submit_on_enter {
-            with_tooltip_shortcut(
-                div().id("send-enter-wrap").child(send_btn),
-                "send-enter-tip",
-                send_label,
-                &["Enter"],
-                palette,
-            )
-            .into_any_element()
         } else {
-            with_tooltip_shortcut(
-                div().id("send-ctrl-wrap").child(send_btn),
-                "send-ctrl-tip",
-                send_label,
-                &["Ctrl", "Enter"],
-                palette,
-            )
-            .into_any_element()
+            send_shortcut(send_btn, send_label, self.display.submit_on_enter, palette)
         };
 
         let model_control: AnyElement = match &self.display.setup_state {
@@ -293,14 +264,7 @@ impl Render for Composer {
             .child(model_control)
             .child(submit_el);
 
-        let card = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .rounded(px(28.))
-            .border_1()
-            .border_color(rgb(palette.input.rgb()))
-            .bg(rgb(palette.content.rgb()))
+        let card = composer_card(palette)
             .when(show_pickers, |body| body.child(self.sheet_bar(window, cx)))
             .when_some(file, |body, (name, is_pdf_file)| {
                 let dismiss_label = if is_pdf_file {
@@ -322,7 +286,7 @@ impl Render for Composer {
                         .py(px(4.))
                         .pr(px(4.))
                         .pl(px(12.))
-                        .text_size(px(14.))
+                        .text_role(TextRole::Control)
                         .child(
                             div()
                                 .flex_shrink_0()
@@ -345,32 +309,11 @@ impl Render for Composer {
                 )
             })
             .when(!is_pdf, |body| {
-                let scroll = self.draft_scroll.clone();
-                body.child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .max_h(px(max_editor_h))
-                        .child(
-                            div()
-                                .id("composer-textarea-scroll")
-                                .w_full()
-                                .max_h(px(max_editor_h))
-                                .overflow_y_scroll()
-                                .smooth_scroll(&scroll)
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .px(px(20.))
-                                        .pt(px(16.))
-                                        .pb(px(4.))
-                                        .text_size(px(14.))
-                                        .line_height(px(21.))
-                                        .child(Textarea::new(&self.draft)),
-                                ),
-                        )
-                        .child(Scrollbar::vertical(&scroll)),
-                )
+                body.child(chat_editor(
+                    &self.draft,
+                    &self.draft_scroll,
+                    f32::from(window.viewport_size().height),
+                ))
             })
             .child(controls);
 
@@ -378,9 +321,9 @@ impl Render for Composer {
             .id("composer-root")
             .relative()
             .w_full()
-            .max_w(px(768.))
-            .px(px(16.))
-            .pb(px(16.))
+            .max_w(px(super::MAX_WIDTH))
+            .px(px(super::GUTTER))
+            .pb(px(super::GUTTER))
             .flex_shrink_0()
             .flex()
             .flex_col()
@@ -445,5 +388,20 @@ impl Render for Composer {
                 .absolute()
                 .inset_0(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_omits_picker_row_without_changing_translation_or_learning() {
+        assert!(!show_input_pickers(Mode::Talk, false));
+        assert!(!show_input_pickers(Mode::Talk, true));
+        assert!(show_input_pickers(Mode::Translate, false));
+        assert!(show_input_pickers(Mode::Learn, false));
+        assert!(!show_input_pickers(Mode::Translate, true));
+        assert!(!show_input_pickers(Mode::Learn, true));
     }
 }
