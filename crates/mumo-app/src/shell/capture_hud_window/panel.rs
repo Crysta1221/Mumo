@@ -15,6 +15,7 @@ use mumo_ui::{
         PopoverItem, PopoverLeading, mumo_button, tooltip::keycaps,
     },
     motion::{EASE_OUT, EASE_SETTLE, PresenceState, PresenceTiming, mix, rgba_alpha},
+    typography::{TextRole, TextRoleExt, ui_font},
 };
 use std::time::Instant;
 
@@ -348,13 +349,18 @@ impl Panel {
                 .accessibility_label(format!("{} {}", side.label(), name))
                 .h(px(44.))
                 .justify_start()
-                .child(div().flex_shrink_0().child(side.label()))
                 .child(
                     div()
+                        .text_role(TextRole::Control)
+                        .flex_shrink_0()
+                        .child(side.label()),
+                )
+                .child(
+                    div()
+                        .text_role(TextRole::Control)
                         .min_w_0()
                         .flex_1()
                         .truncate()
-                        .line_height(px(20.))
                         .text_right()
                         .text_color(rgb(palette.muted_foreground.rgb()))
                         .child(name),
@@ -438,6 +444,7 @@ impl Render for Panel {
                 PanelMode::Translation => {
                     let p = (self.colors)(cx);
                     div()
+                        .text_role(TextRole::Body)
                         .id("capture-full-translation")
                         .track_focus(&self.translation_focus)
                         .w_full()
@@ -449,17 +456,16 @@ impl Render for Panel {
                         .border_color(rgba_alpha(p.border, 0.75))
                         .bg(rgb(p.popover.rgb()))
                         .text_color(rgb(p.popover_foreground.rgb()))
-                        .text_size(px(15.))
-                        .line_height(px(22.))
                         .child(self.translation.clone())
                         .into_any_element()
                 }
                 _ => self.list.clone().into_any_element(),
             };
             return div()
+                .text_role(TextRole::UiBody)
                 .w(surface.width)
                 .h(surface.height)
-                .font_family("Figtree")
+                .font(ui_font())
                 .opacity(picker_progress)
                 .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
@@ -508,7 +514,8 @@ impl Render for Panel {
             .h(surface.height)
             .relative()
             .child(
-                div()
+                TextRole::Tooltip
+                    .apply_scaled(div(), scale)
                     .absolute()
                     .inset_0()
                     .left(px(inset))
@@ -523,9 +530,7 @@ impl Render for Panel {
                     .opacity(progress)
                     .bg(rgb(p.foreground.rgb()))
                     .text_color(rgb(p.background.rgb()))
-                    .font_family("Figtree")
-                    .text_size(px(12. * scale))
-                    .line_height(px(16. * scale))
+                    .font(ui_font())
                     .child(div().min_w_0().truncate().child(hint.label.clone()))
                     .when(!hint.keys.is_empty(), |body| {
                         body.child(keycaps(hint.keys.iter().map(String::as_str), true, &p))

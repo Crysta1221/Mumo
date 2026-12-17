@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClipboardItem, Context, Entity,
     FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render,
-    Styled, TextRun, Window, WindowControlArea, canvas, div, font, img,
+    Styled, TextRun, Window, WindowControlArea, canvas, div, img,
     prelude::FluentBuilder as _, px, rgb,
 };
 use mumo_core::{
@@ -25,6 +25,7 @@ use mumo_ui::{
     assets::{PhosphorIcon as I, color_logo_image, icon, mono_logo_svg, spinning_svg},
     components::{ButtonSize, ButtonVariant, ToastMessage, ToastTone, mumo_button, mumo_toast},
     motion::{hover_strong_bg, rgba_alpha},
+    typography::{TextRole, TextRoleExt, ui_font},
 };
 use panel::{Hint, LanguageSide, Panel};
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -519,9 +520,20 @@ impl Hud {
         let Some(anchor) = self.anchors.borrow()[command as usize] else {
             return;
         };
-        let mut width = text_width(&hint.label, 12., FontWeight::NORMAL, window) + 24.;
+        let mut width = text_width(
+            &hint.label,
+            TextRole::Tooltip.size(),
+            FontWeight::NORMAL,
+            window,
+        ) + 24.;
         for key in &hint.keys {
-            width += (text_width(key, 12., FontWeight::MEDIUM, window) + 8.).max(20.);
+            let key_width = text_width(
+                key,
+                TextRole::ControlCompact.size(),
+                FontWeight::MEDIUM,
+                window,
+            );
+            width += (key_width + 8.).max(20.);
         }
         width += hint.keys.len().saturating_sub(1) as f32 * 14.;
         let dimensions = (

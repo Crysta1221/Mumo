@@ -228,6 +228,7 @@ impl Render for Hud {
                 ),
             );
         div()
+            .text_role(TextRole::UiBody)
             .id("capture-hud")
             .w(surface.width)
             .h(surface.height)
@@ -275,7 +276,7 @@ impl Render for Hud {
             .px(px(8.))
             .pt(px(4.))
             .gap(px(6.))
-            .font_family("Figtree")
+            .font(ui_font())
             .text_color(rgb(p.card_foreground.rgb()))
             .relative()
             .child(toolbar)
@@ -318,7 +319,7 @@ fn model_icon(model: Option<&SnapshotModelOption>, p: &ThemePalette) -> AnyEleme
 }
 
 pub(super) fn text_width(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
-    let mut font = font("Figtree");
+    let mut font = ui_font();
     font.weight = weight;
     let run = TextRun {
         len: text.len(),
