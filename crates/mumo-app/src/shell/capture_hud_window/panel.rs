@@ -1,8 +1,8 @@
 use super::{Colors, Command, Hud, hwnd, native};
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px, rgb,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px, rgb,
 };
 use mumo_core::{
     language::{AUTOMATIC, LANGUAGES},
@@ -72,6 +72,7 @@ impl PanelMode {
     }
 }
 
+#[derive(PartialEq)]
 pub(super) struct Hint {
     pub label: SharedString,
     pub keys: Vec<String>,
@@ -85,7 +86,7 @@ pub(super) struct Panel {
     language_focus: [FocusHandle; 2],
     translation_focus: FocusHandle,
     translation: SharedString,
-    hint: Option<Hint>,
+    pub(super) hint: Option<Hint>,
     closing_picker: Option<PanelMode>,
     tip_presence: PresenceState,
     picker_presence: PresenceState,
@@ -296,15 +297,14 @@ impl Panel {
             return;
         };
         if let Some(popup) = hwnd(window)
-            && let Err(err) =
-                native::present_popup(
-                    popup,
-                    bar,
-                    anchor,
-                    (native::MENU_WIDTH, height),
-                    native::PopupKind::Menu,
-                    true,
-                )
+            && let Err(err) = native::present_popup(
+                popup,
+                bar,
+                anchor,
+                (native::MENU_WIDTH, height),
+                native::PopupKind::Menu,
+                true,
+            )
         {
             eprintln!("Could not resize the capture language picker: {err}");
             self.hide_picker(window, cx);
@@ -526,6 +526,8 @@ impl Render for Panel {
                     .items_center()
                     .justify_center()
                     .gap(px(6.))
+                    .pl(px(12. * scale))
+                    .pr(px(if hint.keys.is_empty() { 12. } else { 6. } * scale))
                     .rounded(px(18. * scale))
                     .opacity(progress)
                     .bg(rgb(p.foreground.rgb()))

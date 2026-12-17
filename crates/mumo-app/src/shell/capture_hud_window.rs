@@ -11,8 +11,8 @@ use anyhow::{Context as _, Result};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClipboardItem, Context, Entity,
     FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render,
-    Styled, TextRun, Window, WindowControlArea, canvas, div, img,
-    prelude::FluentBuilder as _, px, rgb,
+    Styled, TextRun, Window, WindowControlArea, canvas, div, img, prelude::FluentBuilder as _, px,
+    rgb,
 };
 use mumo_core::{
     snapshot::{
@@ -87,11 +87,6 @@ pub(crate) fn install(
 ) -> Result<()> {
     let colors: Colors = Rc::new(colors);
     let selected: Select = Rc::new(selected);
-    cx.on_app_quit(|_| {
-        snapshot::shutdown();
-        async {}
-    })
-    .detach();
     cx.spawn(async move |cx| {
         let mut bar: Option<Entity<Hud>> = None;
         while let Some(event) = events.recv().await {
@@ -314,6 +309,12 @@ impl Hud {
             });
         }
         self.state = state;
+        if let Some(command) = self.hovered
+            && let Some(panel) = &self.panel
+            && panel.view.read(cx).hint.as_ref() != self.hint(command).as_ref()
+        {
+            self.hide_tip(cx);
+        }
     }
 
     fn event(&mut self, event: UiEvent, cx: &mut Context<Self>) {
@@ -535,7 +536,15 @@ impl Hud {
             );
             width += (key_width + 8.).max(20.);
         }
-        width += hint.keys.len().saturating_sub(1) as f32 * 14.;
+        if hint.keys.len() > 1 {
+            let separator = text_width(
+                "+",
+                TextRole::ControlCompact.size(),
+                FontWeight::NORMAL,
+                window,
+            );
+            width += (hint.keys.len() - 1) as f32 * (separator + 8.);
+        }
         let dimensions = (
             width.ceil().min(320.),
             if hint.keys.is_empty() { 32. } else { 36. },

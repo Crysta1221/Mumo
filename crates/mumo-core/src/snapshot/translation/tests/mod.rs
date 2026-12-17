@@ -151,3 +151,50 @@ fn late_or_cancelled_batches_do_not_mutate_cache_or_display() {
     assert_eq!(state.overlay_patches().len(), 0);
     assert_eq!(plan(&state, true).uncached.len(), 1);
 }
+
+#[test]
+fn fresh_capture_and_repairs_publish_with_the_first_translation() {
+    let mut state = with_recognition(vec![patch("Old", 60)]);
+    state.translations = vec![Some("Old result".into())];
+    let mut fresh = with_recognition(vec![patch("New", 80)]);
+    let mut work = plan(&fresh, false);
+    state.pending_capture = fresh.recognized.take();
+    let backdrop = Arc::new(patch::Backdrop {
+        w: 1,
+        h: 1,
+        bgra: vec![0; 4],
+    });
+    assert!(!state.apply_backdrops(vec![(0, backdrop.clone())]));
+    let previous = state.overlay_patches();
+    assert_eq!(previous[0].source, "Old");
+    assert!(previous[0].backdrop.is_none());
+    let (tx, rx) = watch::channel(false);
+    state.cancel_tx = Some(tx);
+    assert!(work.results.apply_batch(
+        &mut state,
+        0,
+        &rx,
+        &[CaptureBlockOutput {
+            id: 0,
+            text: "<b>New</b> result".into(),
+        }]
+    ));
+    assert!(work.results.finish(&mut state, 0, &rx));
+    let shown = state.overlay_patches();
+    assert_eq!(shown[0].source, "New");
+    assert_eq!(shown[0].backdrop, Some(backdrop));
+    assert_eq!(state.translated_text(), "New result");
+    state.cancel_translation();
+    assert!(!state.is_translation_current(0, &rx));
+}
+
+#[test]
+fn cancellation_discards_unpublished_ocr() {
+    let mut state = with_recognition(vec![patch("Old", 60)]);
+    state.translations = vec![Some("Previous".into())];
+    state.pending_capture = with_recognition(vec![patch("New", 60)]).recognized;
+    state.cancel_translation();
+    assert!(state.pending_capture.is_none());
+    assert_eq!(state.overlay_patches()[0].source, "Old");
+    assert_eq!(state.translated_text(), "Previous");
+}

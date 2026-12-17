@@ -200,3 +200,20 @@ fn dwrite_keeps_the_complete_translation_when_it_shrinks_text() {
         );
     }
 }
+
+#[test]
+fn missing_renderer_skips_presentation_and_hit_testing() {
+    let mut patch = Patch::status("Text", 100);
+    patch.h = 30;
+    patch.rendered = patch.text.clone();
+    OVERLAY.with(|ui| {
+        let mut ui = ui.borrow_mut();
+        ui.renderer = None;
+        ui.size = SIZE { cx: 100, cy: 30 };
+        ui.patches = vec![patch];
+    });
+    let hwnd = HWND::default();
+    assert!(!unsafe { present_overlay(hwnd) });
+    assert!(unsafe { text_position(hwnd, POINT { x: 1, y: 1 }, true) }.is_none());
+    clear_patches();
+}

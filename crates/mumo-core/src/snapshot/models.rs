@@ -612,43 +612,51 @@ pub fn snapshot_ocr_cancel(download_id: uuid::Uuid) -> bool {
         .is_some_and(|sender| sender.send(true).is_ok())
 }
 
-pub async fn snapshot_ocr_install(
+pub fn snapshot_ocr_install(
     app: &Snapshot,
     pack_id: String,
     download_id: uuid::Uuid,
     progress: UnboundedSender<OcrDownloadProgress>,
-) -> Result<Option<OcrStatus>, String> {
-    let (installing, mut cancellation) = InstallGuard::begin(download_id)?;
-    let _ = progress.send(OcrDownloadProgress {
-        phase: "prepare",
-        file: pack_id.clone(),
-        received: 0,
-        total: 0,
-        file_index: 0,
-        file_count: 0,
-    });
-    let plans = plan_pack(&pack_id)?;
-    let root = app.inner.paths.ocr_dir();
-    let client = client()?;
-    match install_planned(
-        &client,
-        &root,
-        plans,
-        &progress,
-        &installing,
-        &mut cancellation,
-        || {
-            if pack_id == INPAINT_PACK_ID {
-                app.inner.inpaint.unload();
-            } else {
-                app.inner.ocr.unload();
-            }
-        },
-    )
-    .await
-    {
-        Err(error) if error == CANCELLED => Ok(None),
-        result => result.map(Some),
+) -> impl std::future::Future<Output = Result<Option<OcrStatus>, String>> + Send + 'static {
+    // Register before spawning so Cancel can win even before the first poll.
+    let reservation = InstallGuard::begin(download_id);
+    let app = app.clone();
+    async move {
+        let (installing, mut cancellation) = reservation?;
+        if cancellation.check().is_err() {
+            return Ok(None);
+        }
+        let _ = progress.send(OcrDownloadProgress {
+            phase: "prepare",
+            file: pack_id.clone(),
+            received: 0,
+            total: 0,
+            file_index: 0,
+            file_count: 0,
+        });
+        let plans = plan_pack(&pack_id)?;
+        let root = app.inner.paths.ocr_dir();
+        let client = client()?;
+        match install_planned(
+            &client,
+            &root,
+            plans,
+            &progress,
+            &installing,
+            &mut cancellation,
+            || {
+                if pack_id == INPAINT_PACK_ID {
+                    app.inner.inpaint.unload();
+                } else {
+                    app.inner.ocr.unload();
+                }
+            },
+        )
+        .await
+        {
+            Err(error) if error == CANCELLED => Ok(None),
+            result => result.map(Some),
+        }
     }
 }
 

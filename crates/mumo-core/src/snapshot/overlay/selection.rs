@@ -67,18 +67,21 @@ impl Selection {
             .iter()
             .enumerate()
             .filter_map(|(index, patch)| {
+                let plain = crate::snapshot::patch::plain_translation(&patch.text);
                 if self == Self::All {
-                    return (!patch.rendered.is_empty()).then_some(patch.text.as_str());
+                    return (!patch.rendered.is_empty()).then_some(plain);
                 }
                 let span = self.span(index, patch.rendered.len());
                 if span.is_empty() {
                     return None;
                 }
-                let source = source_offset(patch, span.start).zip(source_offset(patch, span.end));
+                let source = source_offset(patch, &plain, span.start)
+                    .zip(source_offset(patch, &plain, span.end));
                 match source {
-                    Some((start, end)) => patch.text.get(start..end),
+                    Some((start, end)) => plain.get(start..end),
                     None => patch.rendered.get(span),
                 }
+                .map(|text| std::borrow::Cow::Owned(text.to_owned()))
             })
             .collect::<Vec<_>>()
             .join("\n");
@@ -87,8 +90,8 @@ impl Selection {
 }
 
 /// Undo soft wraps and the preview ellipsis when mapping a selection back to the translation.
-fn source_offset(patch: &Patch, mut offset: usize) -> Option<usize> {
-    let mut remaining = patch.text.as_str();
+fn source_offset(patch: &Patch, plain: &str, mut offset: usize) -> Option<usize> {
+    let mut remaining = plain;
     for line in patch.rendered.split('\n') {
         remaining = remaining.trim_start();
         let visible = if remaining.starts_with(line) {
@@ -98,7 +101,7 @@ fn source_offset(patch: &Patch, mut offset: usize) -> Option<usize> {
                 .filter(|&prefix| remaining.starts_with(prefix))?
         };
         if offset <= line.len() {
-            return Some(patch.text.len() - remaining.len() + offset.min(visible.len()));
+            return Some(plain.len() - remaining.len() + offset.min(visible.len()));
         }
         offset -= line.len() + 1;
         remaining = &remaining[visible.len()..];

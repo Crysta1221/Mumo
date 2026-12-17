@@ -84,6 +84,14 @@ fn main() -> anyhow::Result<()> {
                         #[cfg(windows)]
                         {
                             *view_slot.borrow_mut() = Some(view.clone());
+                            // Readiness can precede completion of open_window.
+                            if revealed.get() {
+                                let _ = handle.update(cx, |_, window, cx| {
+                                    view.update(cx, |workspace, cx| {
+                                        workspace.focus_composer(window, cx)
+                                    });
+                                });
+                            }
                             let revealed_watchdog = revealed.clone();
                             let view_watchdog = view_slot.clone();
                             cx.spawn(async move |cx| {

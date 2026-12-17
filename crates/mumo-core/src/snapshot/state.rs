@@ -252,6 +252,7 @@ pub(crate) struct SnapshotStateInner {
     pub region: Option<Region>,
     pub anchor: Option<WindowAnchor>,
     pub(super) translations: Vec<Option<String>>,
+    pub(super) pending_capture: Option<(Region, Arc<[Patch]>)>,
     pub recognized: Option<(Region, Arc<[Patch]>)>,
     pub peeking: bool,
     pub translating: bool,
@@ -286,6 +287,7 @@ impl Default for SnapshotStateInner {
             region: None,
             anchor: None,
             translations: Vec::new(),
+            pending_capture: None,
             recognized: None,
             peeking: false,
             translating: false,
@@ -385,7 +387,9 @@ impl SnapshotStateInner {
         &mut self,
         upgraded: Vec<(usize, Arc<super::patch::Backdrop>)>,
     ) -> bool {
-        let Some((_, recognized)) = &mut self.recognized else {
+        let pending = self.pending_capture.is_some();
+        let Some((_, recognized)) = self.pending_capture.as_mut().or(self.recognized.as_mut())
+        else {
             return false;
         };
         let recognized = Arc::make_mut(recognized);
@@ -393,14 +397,22 @@ impl SnapshotStateInner {
         for (index, backdrop) in upgraded {
             if let Some(patch) = recognized.get_mut(index) {
                 patch.backdrop = Some(backdrop);
-                visible |= self
-                    .translations
-                    .get(index)
-                    .and_then(translation_text)
-                    .is_some();
+                visible |= !pending
+                    && self
+                        .translations
+                        .get(index)
+                        .and_then(translation_text)
+                        .is_some();
             }
         }
         visible
+    }
+
+    pub(super) fn publish_translations(&mut self, translations: Vec<Option<String>>) {
+        if let Some(capture) = self.pending_capture.take() {
+            self.recognized = Some(capture);
+        }
+        self.translations = translations;
     }
 
     pub(super) fn overlay_patches(&self) -> Vec<Patch> {
@@ -433,6 +445,7 @@ impl SnapshotStateInner {
     }
 
     pub(crate) fn cancel_translation(&mut self) {
+        self.pending_capture = None;
         if let Some(tx) = self.cancel_tx.take() {
             let _ = tx.send(true);
         }
@@ -443,6 +456,7 @@ impl SnapshotStateInner {
         self.translations
             .iter()
             .filter_map(translation_text)
+            .map(super::patch::plain_translation)
             .collect::<Vec<_>>()
             .join("\n")
     }

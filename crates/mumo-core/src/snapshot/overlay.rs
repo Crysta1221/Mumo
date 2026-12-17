@@ -15,22 +15,22 @@ mod imp {
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, BeginPaint, CombineRgn, CreateRectRgn,
-        CreateSolidBrush, DeleteObject, EndPaint, GdiFlush,
-        PAINTSTRUCT, PtInRect, RGN_DIFF, ScreenToClient, SetWindowRgn, UpdateWindow,
+        CreateSolidBrush, DeleteObject, EndPaint, GdiFlush, PAINTSTRUCT, PtInRect, RGN_DIFF,
+        ScreenToClient, SetWindowRgn, UpdateWindow,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetCapture, GetKeyState, ReleaseCapture, SetCapture, VK_A, VK_C, VK_CONTROL,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, HTCLIENT, HTTRANSPARENT,
-        IDC_IBEAM, LWA_ALPHA, LoadCursorW, RegisterClassExW, SW_HIDE,
-        SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-        SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowPos, SetWindowTextW,
-        ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WM_CANCELMODE,
-        WM_CAPTURECHANGED, WM_COPY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, HTCLIENT, HTTRANSPARENT, IDC_IBEAM,
+        LWA_ALPHA, LoadCursorW, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
+        SetWindowDisplayAffinity, SetWindowPos, SetWindowTextW, ShowWindow, ULW_ALPHA,
+        UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_COPY,
+        WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST,
+        WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT, WS_POPUP,
     };
     use windows::core::{PCWSTR, w};
 
@@ -82,14 +82,20 @@ mod imp {
 
     pub(crate) fn has_unplaced_text() -> bool {
         OVERLAY.with(|ui| {
-            ui.borrow().patches.iter().any(|patch| {
-                patch.h > 0 && !patch.text.is_empty() && patch.rendered.is_empty()
-            })
+            ui.borrow()
+                .patches
+                .iter()
+                .any(|patch| patch.h > 0 && !patch.text.is_empty() && patch.rendered.is_empty())
         })
     }
 
     pub(crate) fn has_placed_text() -> bool {
-        OVERLAY.with(|ui| ui.borrow().patches.iter().any(|patch| !patch.rendered.is_empty()))
+        OVERLAY.with(|ui| {
+            ui.borrow()
+                .patches
+                .iter()
+                .any(|patch| !patch.rendered.is_empty())
+        })
     }
 
     unsafe extern "system" fn frame_proc(
@@ -262,20 +268,20 @@ mod imp {
         }
     }
 
-    unsafe fn present_overlay(hwnd: HWND) {
+    unsafe fn present_overlay(hwnd: HWND) -> bool {
         let (width, height) = OVERLAY.with(|ui| {
             let s = ui.borrow().size;
             (s.cx, s.cy)
         });
         let Some(surface) = (unsafe { DibSurface::new(width, height) }) else {
-            return;
+            return false;
         };
         let rendered = OVERLAY.with(|ui| {
             let mut ui = ui.borrow_mut();
             let ui = &mut *ui;
-            let renderer = ui.renderer.get_or_insert_with(|| {
-                DWriteRenderer::new().expect("DirectWrite/Direct2D unavailable")
-            });
+            let Some(renderer) = ui.renderer.as_mut() else {
+                return (false, ui.origin, ui.size);
+            };
             let ok = renderer.render_to_dc(
                 surface.hdc,
                 ui.size.cx,
@@ -287,7 +293,7 @@ mod imp {
         });
         let (ok, origin, size) = rendered;
         if !ok {
-            return;
+            return false;
         }
         let _ = unsafe { GdiFlush() };
         let src_pt = POINT { x: 0, y: 0 };
@@ -297,7 +303,7 @@ mod imp {
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        let _ = unsafe {
+        unsafe {
             UpdateLayeredWindow(
                 hwnd,
                 None,
@@ -309,7 +315,8 @@ mod imp {
                 Some(&blend),
                 ULW_ALPHA,
             )
-        };
+        }
+        .is_ok()
     }
 
     fn message_point(lparam: LPARAM) -> POINT {
@@ -366,9 +373,7 @@ mod imp {
                     .flatten()
             })?;
             let patch = &ui.patches[index];
-            let renderer = ui.renderer.get_or_insert_with(|| {
-                DWriteRenderer::new().expect("DirectWrite/Direct2D unavailable")
-            });
+            let renderer = ui.renderer.as_mut()?;
             let utf16_pos = renderer.hit_test(
                 patch,
                 (point.x - patch.x) as f32,
@@ -397,8 +402,8 @@ mod imp {
                 before != after && !(before.is_empty() && after.is_empty())
             })
         });
-        if changed {
-            unsafe { present_overlay(hwnd) };
+        if changed && !unsafe { present_overlay(hwnd) } {
+            clear_patches();
         }
     }
 
@@ -508,7 +513,7 @@ mod imp {
 
     pub(crate) fn show_patches(region: Region, mut patches: Vec<Patch>, peeking: bool) {
         // Keep identical results available in the reader without painting over the source.
-        patches.retain(|patch| patch.text != patch.source.trim());
+        patches.retain(|patch| patch::plain_translation(&patch.text) != patch.source.trim());
         let Some(hwnd) = (unsafe { ensure_window() }) else {
             return;
         };
@@ -519,7 +524,9 @@ mod imp {
         }
         unsafe {
             let dpi = dpi_at_region(region);
-            let mut renderer = OVERLAY.with(|ui| ui.borrow_mut().renderer.take()).or_else(DWriteRenderer::new);
+            let mut renderer = OVERLAY
+                .with(|ui| ui.borrow_mut().renderer.take())
+                .or_else(DWriteRenderer::new);
             if let Some(ref mut renderer) = renderer {
                 for patch in &mut patches {
                     renderer.fit_patch(patch, dpi);
@@ -533,7 +540,8 @@ mod imp {
                     renderer.fit_patch(patch, dpi);
                 }
             } else {
-                patch::resolve_overlaps(&mut patches);
+                clear_patches();
+                return;
             }
 
             let width = patches
@@ -552,7 +560,7 @@ mod imp {
                 .max(1);
             let accessible_text = patches
                 .iter()
-                .map(|p| p.text.as_str())
+                .map(|p| patch::plain_translation(&p.text))
                 .collect::<Vec<_>>()
                 .join("\n");
             let _ = SetWindowTextW(hwnd, PCWSTR(wide_z(&accessible_text).as_ptr()));
@@ -574,7 +582,10 @@ mod imp {
                 ui.renderer = renderer;
                 (!ui.peeking && !ui.minimized, stop_dragging)
             });
-            present_overlay(hwnd);
+            if !present_overlay(hwnd) {
+                clear_patches();
+                return;
+            }
             let flags = if show {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW
             } else {
@@ -743,11 +754,11 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub(crate) use imp::{move_to, show_frame};
+pub(crate) use imp::has_placed_text;
 #[cfg(windows)]
 pub(crate) use imp::has_unplaced_text;
-#[cfg(windows)]
-pub(crate) use imp::has_placed_text;
 pub(crate) use imp::{
     clear_patches, close, frame_hwnd, hwnd, selected_text, set_minimized, set_peeking, show_patches,
 };
+#[cfg(windows)]
+pub(crate) use imp::{move_to, show_frame};

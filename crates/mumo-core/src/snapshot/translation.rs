@@ -187,7 +187,7 @@ impl TranslationResults {
                 continue;
             };
             if let Some(pending) = self.pending.take() {
-                state.translations = pending;
+                state.publish_translations(pending);
             }
             state.translations[item.id] = Some(text.to_owned());
             for &index in &self.duplicates[item.id] {
@@ -209,10 +209,10 @@ impl TranslationResults {
             return false;
         }
         if let Some(pending) = self.pending {
-            state.translations = pending;
+            state.publish_translations(pending);
         }
         state.translating = false;
-        state.cancel_tx = None;
+        // Keep the sender until the next job invalidates queued renders and inpaint work.
         let missing_blocks = state.missing_translations();
         state.error = (missing_blocks > 0)
             .then_some(SnapshotHudError::IncompleteTranslation { missing_blocks });
@@ -300,8 +300,7 @@ async fn finish_empty_ocr(app: &Snapshot, session_id: u64, cancel_rx: &watch::Re
             return;
         }
         guard.translating = false;
-        guard.cancel_tx = None;
-        guard.translations.clear();
+        guard.publish_translations(Vec::new());
         guard.peeking = false;
         guard.error = Some(SnapshotHudError::Message(
             "文字が検出されませんでした。".into(),
@@ -378,7 +377,7 @@ async fn show_cached_initial_patches(
         if !guard.is_translation_current(session_id, cancel_rx) {
             return;
         }
-        guard.translations = translations;
+        guard.publish_translations(translations);
     }
     render_translation_and_hud(app, session_id, cancel_rx).await;
 }
@@ -475,7 +474,7 @@ pub(super) async fn run_translate_task(app: Snapshot, session_id: u64, reuse_cap
                 if guard.session_id != session_id || *cancel_rx.borrow() {
                     return;
                 }
-                guard.recognized = guard.region.map(|region| (region, patches.clone()));
+                guard.pending_capture = Some((region, patches.clone()));
                 patches
             }
             Ok(Err(err)) => {
@@ -630,8 +629,11 @@ fn finish_with_error(
         if guard.session_id != session_id || *cancel_rx.borrow() {
             return;
         }
-        guard.translating = false;
-        guard.cancel_tx = None;
+        if guard.pending_capture.is_some() {
+            guard.cancel_translation();
+        } else {
+            guard.translating = false;
+        }
         guard.error = Some(SnapshotHudError::Message(err));
         guard.hud_state()
     };

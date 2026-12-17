@@ -355,6 +355,7 @@ impl DWriteRenderer {
             patch.h.max(1) as f32,
             &patch.rendered,
         )?;
+        apply_bold(&layout, patch);
         let origin_y = text_origin_y(&layout, &metrics, patch);
         let (mut is_trailing, mut is_inside) = (windows::core::BOOL(0), windows::core::BOOL(0));
         let mut hit = DWRITE_HIT_TEST_METRICS::default();
@@ -564,19 +565,7 @@ impl DWriteRenderer {
             ) else {
                 continue;
             };
-            for &(start, length) in &p.bold_ranges {
-                if length > 0 {
-                    let _ = unsafe {
-                        layout.SetFontWeight(
-                            DWRITE_FONT_WEIGHT(700),
-                            DWRITE_TEXT_RANGE {
-                                startPosition: start,
-                                length,
-                            },
-                        )
-                    };
-                }
-            }
+            apply_bold(&layout, p);
             let origin_y = p.y as f32 + text_origin_y(&layout, &metrics, p);
             let origin = Vector2 {
                 x: (p.x + left) as f32,
@@ -634,6 +623,22 @@ impl DWriteRenderer {
             }
 
             unsafe { target.PopAxisAlignedClip() };
+        }
+    }
+}
+
+fn apply_bold(layout: &IDWriteTextLayout, p: &Patch) {
+    for &(start, length) in &p.bold_ranges {
+        if length > 0 {
+            let _ = unsafe {
+                layout.SetFontWeight(
+                    DWRITE_FONT_WEIGHT(700),
+                    DWRITE_TEXT_RANGE {
+                        startPosition: start,
+                        length,
+                    },
+                )
+            };
         }
     }
 }

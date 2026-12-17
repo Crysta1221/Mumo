@@ -34,7 +34,9 @@ impl DownloadPhase {
         if *cancelling {
             return false;
         }
-        models::snapshot_ocr_cancel(*id);
+        if !models::snapshot_ocr_cancel(*id) {
+            return false;
+        }
         *cancelling = true;
         true
     }
@@ -61,9 +63,12 @@ impl DownloadPhase {
         };
         cx.notify();
         let (sender, mut updates) = tokio::sync::mpsc::unbounded_channel::<OcrDownloadProgress>();
-        let task = runtime.spawn(async move {
-            models::snapshot_ocr_install(&snapshot, pack.to_owned(), id, sender).await
-        });
+        let task = runtime.spawn(models::snapshot_ocr_install(
+            &snapshot,
+            pack.to_owned(),
+            id,
+            sender,
+        ));
         cx.spawn(async move |weak, cx| {
             while let Some(update) = updates.recv().await {
                 let _ = weak.update(cx, |this, cx| {

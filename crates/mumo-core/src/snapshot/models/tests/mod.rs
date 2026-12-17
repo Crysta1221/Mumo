@@ -403,3 +403,15 @@ async fn rejects_truncated_content_length_and_sweeps_orphan_temp_files() {
     assert!(!root.path().join(BASE_DICT_FILE).exists());
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn reservation_can_be_cancelled_before_download_starts() {
+    let _lock = TEST_INSTALL_LOCK.lock().await;
+    let id = uuid::Uuid::new_v4();
+    let reservation = InstallGuard::begin(id).unwrap();
+    assert!(snapshot_ocr_cancel(id));
+    let (guard, cancellation) = reservation;
+    assert_eq!(cancellation.check().unwrap_err(), CANCELLED);
+    drop(guard);
+    assert!(!snapshot_ocr_cancel(id));
+}

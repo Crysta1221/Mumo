@@ -139,8 +139,7 @@ impl TextLayout {
 }
 
 /// Strips inline `<b>...</b>` emphasis tags and returns the plain text plus byte ranges of bold spans.
-#[cfg(any(windows, test))]
-fn parse_inline_bold(text: &str) -> (String, Vec<(usize, usize)>) {
+pub(super) fn parse_inline_bold(text: &str) -> (String, Vec<(usize, usize)>) {
     if !text.contains("<b>") && !text.contains("</b>") {
         return (text.to_owned(), Vec::new());
     }
@@ -203,17 +202,6 @@ fn map_bold_ranges_utf16(
             {
                 result.push((start, utf16_pos - start));
             }
-            // Skip any matching whitespace consumed when wrapping introduced a line break.
-            while let Some(&(_, pc)) = plain_chars.peek() {
-                if pc == '\n' || pc == '\r' || pc == ' ' {
-                    plain_chars.next();
-                    if pc == '\n' {
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
             utf16_pos += len16;
             continue;
         }
@@ -224,7 +212,7 @@ fn map_bold_ranges_utf16(
                 plain_chars.next();
                 break;
             }
-            if pc == '\r' || pc == '\n' {
+            if pc.is_whitespace() {
                 plain_chars.next();
             } else {
                 break;
@@ -486,4 +474,14 @@ pub(crate) fn resolve_overlaps(patches: &mut [Patch]) -> Vec<usize> {
         }
     }
     clamped
+}
+
+#[cfg(test)]
+#[test]
+fn bold_offsets_follow_trimmed_whitespace_and_surrogate_pairs() {
+    let (plain, spans) = parse_inline_bold(" A\t<b>😀\r\n  文</b> B");
+    assert_eq!(
+        map_bold_ranges_utf16(&plain, &spans, "A\n😀\n文 B"),
+        [(2, 2), (5, 1)]
+    );
 }

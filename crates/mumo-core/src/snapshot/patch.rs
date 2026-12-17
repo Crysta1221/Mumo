@@ -16,6 +16,14 @@ pub(crate) use layout::limit_growth_to_neighbors;
 #[cfg(any(windows, test))]
 pub(crate) use layout::{TextLayout, fit_patch, resolve_overlaps, wrap_lines_with};
 
+pub(super) fn plain_translation(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains("<b>") || text.contains("</b>") {
+        layout::parse_inline_bold(text).0.into()
+    } else {
+        text.into()
+    }
+}
+
 const MARGIN: i32 = 2;
 #[cfg(test)]
 const STATUS_BG: u32 = 0x00201C1C;

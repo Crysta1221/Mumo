@@ -33,7 +33,6 @@ pub(super) const TRANSLATION_WIDTH: f32 = 380.;
 const ERROR_EXTRA: f32 = 110.;
 pub(super) const COMPACT_WIDTH: Pixels = px(440.);
 const DEFAULT_DPI: f32 = 96.;
-const POPUP_EDGE_INSET_PX: f32 = 4.;
 const MENU_ANCHOR_GAP_PX: f32 = 8.;
 /// The tooltip window has two logical pixels of padding above the pill.
 const TOOLTIP_ANCHOR_GAP_PX: f32 = 2.;
@@ -359,22 +358,15 @@ pub(super) fn present_popup(
     let mut origin = POINT::default();
     // SAFETY: `bar` is a valid HWND and `origin` is a valid in/out `POINT`.
     unsafe { ClientToScreen(bar, &mut origin).ok()? };
-    let mut bar_rect = RECT::default();
-    // SAFETY: `bar` is a valid HWND and `bar_rect` is a valid out-pointer.
-    unsafe { GetWindowRect(bar, &mut bar_rect)? };
-
     let physical = |px: f32| (px * scale).round() as i32;
-    let edge = physical(POPUP_EDGE_INSET_PX);
-    let min_x = (bar_rect.left + edge).max(work.left);
-    let max_x = (bar_rect.right - edge).min(work.right);
-    let width = physical(width).min((max_x - min_x).max(1));
-    let height = physical(height).min(work.bottom - work.top);
+    let width = (width * scale).ceil() as i32;
+    let height = ((height * scale).ceil() as i32).min(work.bottom - work.top);
     let is_menu = kind == PopupKind::Menu;
     let ideal_x = match kind {
         PopupKind::Menu => origin.x + physical(f32::from(anchor.left())),
         PopupKind::Tooltip => origin.x + physical(f32::from(anchor.center().x)) - width / 2,
     };
-    let left = ideal_x.clamp(min_x, (max_x - width).max(min_x));
+    let (left, width) = popup_horizontal_bounds(ideal_x, width, work.left, work.right);
     let offset = match kind {
         PopupKind::Menu => MENU_ANCHOR_GAP_PX,
         PopupKind::Tooltip => TOOLTIP_ANCHOR_GAP_PX,
@@ -425,5 +417,21 @@ pub(super) fn popup_interactive(hwnd: HWND, interactive: bool) {
 pub(super) fn visibility(hwnd: HWND, visible: bool) {
     unsafe {
         let _ = ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+    }
+}
+
+fn popup_horizontal_bounds(ideal: i32, width: i32, left: i32, right: i32) -> (i32, i32) {
+    let width = width.min(right - left);
+    (ideal.clamp(left, right - width), width)
+}
+
+#[cfg(test)]
+mod popup_tests {
+    use super::*;
+
+    #[test]
+    fn popup_keeps_its_width_at_monitor_edges() {
+        assert_eq!(popup_horizontal_bounds(-100, 380, -1920, 0), (-380, 380));
+        assert_eq!(popup_horizontal_bounds(-20, 380, 0, 320), (0, 320));
     }
 }
