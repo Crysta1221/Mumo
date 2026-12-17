@@ -1,4 +1,5 @@
 use super::{cards::native_side, marketplace::theme_loading, *};
+use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     components::{DialogSize, mumo_dialog},
     settings::SettingsEvent,
@@ -18,7 +19,7 @@ pub(super) struct ThemePreview {
 }
 
 impl SettingsView {
-    pub(super) fn preview_marketplace_colors(
+    pub(super) fn preview_theme(
         &mut self,
         theme: Theme,
         window: &mut Window,
@@ -28,6 +29,17 @@ impl SettingsView {
             return;
         };
         if state.refresh.is_some() {
+            return;
+        }
+        if marketplace_pack_id(&theme.id).is_none() {
+            state.preview = Some(ThemePreview {
+                scheme: native_side(&theme).unwrap_or(self.scheme),
+                previous: theme.clone(),
+                candidate: theme,
+            });
+            self.close(window, cx);
+            cx.emit(SettingsEvent::ThemePreviewChanged);
+            cx.notify();
             return;
         }
         let request = Uuid::new_v4();
@@ -121,6 +133,11 @@ impl SettingsView {
             SettingsChange::Theme,
             |settings| {
                 let current = crate::workspace::color_scheme(settings, window.appearance());
+                if preset(&candidate.id).is_some() {
+                    choose_theme(settings, &candidate.id, side, current);
+                    applied = true;
+                    return;
+                }
                 let mut themes = custom_themes(settings);
                 if let Some(slot) = themes.iter_mut().find(|theme| **theme == previous) {
                     let id = candidate.id.clone();
@@ -173,7 +190,7 @@ impl SettingsView {
                         .min_w_0()
                         .gap(px(8.))
                         .child(div().flex_shrink_0().child(icon(I::Eye, 16.)))
-                        .child(div().truncate().text_size(px(13.)).child(title)),
+                        .child(div().truncate().text_role(TextRole::Secondary).child(title)),
                 )
                 .child(
                     div()

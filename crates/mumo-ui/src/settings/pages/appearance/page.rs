@@ -1,4 +1,5 @@
 use super::*;
+use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     components::button::row_button,
     settings::parts::{SETTINGS_CARD_RADIUS, settings_subpage_frame},
@@ -81,7 +82,7 @@ impl SettingsView {
                             .pb(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_role(TextRole::Secondary)
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(label),
                             )
@@ -200,7 +201,7 @@ impl SettingsView {
                                             .bg(rgb(p.muted.rgb()))
                                             .px(px(12.))
                                             .py(px(7.))
-                                            .text_size(px(13.))
+                                            .text_role(TextRole::Secondary)
                                             .truncate()
                                             .child(SharedString::from(if bg_path.is_empty() {
                                                 ui_text!("settings.appearance.background_image.unset").to_owned()

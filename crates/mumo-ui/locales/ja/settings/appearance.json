@@ -87,6 +87,7 @@
   "pick_background_image.image_file": "画像ファイル",
   "preview": "プレビュー",
   "preview_active": "「{name}」をプレビュー中",
+  "actions": "「{name}」の操作",
   "preview_title": "「{name}」の配色をプレビュー",
   "refresh_applied": "新しい配色を適用しました",
   "refresh_conflict": "プレビュー中にテーマが変更されました。もう一度プレビューを開いてください。",

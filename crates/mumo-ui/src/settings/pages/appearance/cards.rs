@@ -1,11 +1,20 @@
+use crate::typography::{TextRole, TextRoleExt};
 use gpui_kit::{
     Div, StatefulInteractiveElement,
     base::{Button, Scrollbar},
 };
 
 use super::*;
-use crate::components::{SmoothScrollExt, mumo_icon_button};
+use crate::components::{MumoPopover, SmoothScrollExt, mumo_icon_button};
 use crate::settings::parts::empty_note;
+
+#[derive(Clone, Copy)]
+enum ThemeAction {
+    Preview,
+    Duplicate,
+    Edit,
+    Delete,
+}
 
 fn scheme_label(scheme: ColorScheme) -> &'static str {
     match scheme {
@@ -122,8 +131,9 @@ impl SettingsView {
                     .gap(px(6.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_role(TextRole::Label)
                             .text_color(rgb(p.muted_foreground.rgb()))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .child(category.label()),
                     )
                     .when(!empty, |section| {
@@ -137,7 +147,7 @@ impl SettingsView {
                         section.child(
                             div()
                                 .py(px(4.))
-                                .text_size(px(12.))
+                                .text_role(TextRole::Helper)
                                 .text_color(rgb(p.muted_foreground.rgb()))
                                 .child(ui_text!("settings.appearance.category.empty")),
                         )
@@ -200,7 +210,6 @@ impl SettingsView {
         let p = &self.palette;
         let native = native_side(theme);
         let side = native.unwrap_or(self.scheme);
-        let sides = [ColorScheme::Light, ColorScheme::Dark];
         let selection = Button::new(SharedString::from(format!("pick-theme-{}", theme.id)))
             .accessibility_label(theme.name.clone())
             .selected(active)
@@ -213,9 +222,11 @@ impl SettingsView {
             .px(px(6.))
             .py(px(5.))
             .rounded(px(8.))
-            .hover({
-                let hover = rgba_alpha(p.foreground, p.hover_alpha);
-                move |row| row.bg(hover)
+            .when(!active, |button| {
+                button.hover({
+                    let hover = rgba_alpha(p.foreground, p.hover_alpha);
+                    move |row| row.bg(hover)
+                })
             })
             .child(swatch(theme, side))
             .child(
@@ -232,7 +243,7 @@ impl SettingsView {
                     )
                     .children(native.map(|side| {
                         div()
-                            .text_size(px(11.))
+                            .text_role(TextRole::Caption)
                             .text_color(rgb(p.muted_foreground.rgb()))
                             .child(scheme_label(side))
                     })),
@@ -249,106 +260,102 @@ impl SettingsView {
                 let id = theme.id.clone();
                 move |this, _, _, cx| this.select_theme(&id, native.unwrap_or(this.scheme), cx)
             }));
-        let mut actions = div().flex().flex_wrap().items_center().gap(px(2.));
-        if native.is_none() {
-            for side in sides {
-                let id = theme.id.clone();
-                actions = actions.child(with_tooltip(
-                    mumo_icon_button(
-                        SharedString::from(format!("theme-{}-{id}", scheme_key(side))),
-                        if side.is_dark() { I::Moon } else { I::Sun },
-                        scheme_label(side),
-                        ButtonSize::IconSm,
-                        p,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.select_theme(&id, side, cx))),
-                    SharedString::from(format!("theme-{}-tip-{}", scheme_key(side), theme.id)),
-                    scheme_label(side),
-                    p,
-                ));
-            }
-        } else if marketplace_pack_id(&theme.id).is_some() {
-            let theme = theme.clone();
-            actions = actions.child(
-                mumo_button(
-                    SharedString::from(format!("preview-{}", theme.id)),
-                    ButtonVariant::Outline,
-                    ButtonSize::Sm,
-                    p,
-                )
-                .accessibility_label(ui_fmt!(
-                    "settings.appearance.preview_title",
-                    name = theme.name
-                ))
-                .child(ui_text!("settings.appearance.preview"))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.preview_marketplace_colors(theme.clone(), window, cx)
-                })),
-            );
-        }
-        let copy = theme.clone();
-        actions = actions.child(with_tooltip(
-            mumo_icon_button(
-                SharedString::from(format!("theme-duplicate-{}", theme.id)),
-                I::Copy,
-                ui_text!("settings.appearance.duplicate"),
+        let view = cx.weak_entity();
+        let palette = *p;
+        let is_preset = preset(&theme.id).is_some();
+        let rows = if is_preset { 2. } else { 4. };
+        let padding = px(4.);
+        let height =
+            px(crate::components::button::DEFAULT_BUTTON_HEIGHT * rows) + (padding + px(1.)) * 2.;
+        let actions = MumoPopover::new(SharedString::from(format!("theme-menu-{}", theme.id)))
+            .anchor(Anchor::TopRight)
+            .fit_height(height)
+            .offset(px(4.))
+            .trigger(mumo_icon_button(
+                SharedString::from(format!("theme-actions-{}", theme.id)),
+                I::DotsThree,
+                ui_fmt!("settings.appearance.actions", name = theme.name),
                 ButtonSize::IconSm,
                 p,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.duplicate_theme(&copy, cx))),
-            SharedString::from(format!("theme-duplicate-tip-{}", theme.id)),
-            ui_text!("settings.appearance.duplicate"),
-            p,
-        ));
-        if preset(&theme.id).is_none() {
-            let edit = theme.clone();
-            let delete = (theme.id.clone(), theme.name.clone());
-            actions = actions
-                .child(with_tooltip(
-                    mumo_icon_button(
-                        SharedString::from(format!("theme-edit-{}", theme.id)),
-                        I::PencilSimple,
-                        ui_text!("common.edit"),
-                        ButtonSize::IconSm,
-                        p,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_theme_editor(
-                            Some(edit.id.clone()),
-                            ui_fmt!(
-                                "settings.appearance.customization.edit",
-                                edit_name = edit.name
-                            ),
-                            ui_text!("common.save"),
-                            edit.clone(),
-                            window,
-                            cx,
-                        );
-                    })),
-                    SharedString::from(format!("theme-edit-tip-{}", theme.id)),
-                    ui_text!("common.edit"),
-                    p,
-                ))
-                .child(with_tooltip(
-                    mumo_button(
-                        SharedString::from(format!("theme-delete-{}", theme.id)),
-                        ButtonVariant::Destructive,
-                        ButtonSize::IconSm,
-                        p,
-                    )
-                    .accessibility_label(ui_text!("common.delete"))
-                    .child(icon(I::Trash, 16.))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(state) = &mut this.appearance {
-                            state.deleting_theme = Some(delete.clone());
-                            cx.notify();
+            ))
+            .content({
+                let theme = theme.clone();
+                move |_, _, cx| {
+                    use ThemeAction::*;
+                    let mut menu = div()
+                        .flex()
+                        .flex_col()
+                        .w(px(172.))
+                        .p(padding)
+                        .rounded(px(18.))
+                        .border_1()
+                        .border_color(surface_border(&palette))
+                        .bg(rgb(palette.popover.rgb()))
+                        .text_color(rgb(palette.popover_foreground.rgb()))
+                        .shadow_lg();
+                    for (action, id, glyph, label) in [
+                        (
+                            Preview,
+                            "preview",
+                            I::Eye,
+                            ui_text!("settings.appearance.preview"),
+                        ),
+                        (
+                            Duplicate,
+                            "duplicate",
+                            I::Copy,
+                            ui_text!("settings.appearance.duplicate"),
+                        ),
+                        (Edit, "edit", I::PencilSimple, ui_text!("common.edit")),
+                        (Delete, "delete", I::Trash, ui_text!("common.delete")),
+                    ] {
+                        if matches!(action, Edit | Delete) && is_preset {
+                            continue;
                         }
-                    })),
-                    SharedString::from(format!("theme-delete-tip-{}", theme.id)),
-                    ui_text!("common.delete"),
-                    p,
-                ));
-        }
+                        let popover = cx.weak_entity();
+                        let view = view.clone();
+                        let theme = theme.clone();
+                        menu = menu.child(
+                            mumo_button(id, ButtonVariant::Ghost, ButtonSize::Default, &palette)
+                                .w_full()
+                                .justify_start()
+                                .gap(px(10.))
+                                .when(matches!(action, Delete), |button| {
+                                    button.text_color(rgb(palette.destructive.rgb()))
+                                })
+                                .child(icon(glyph, 16.))
+                                .child(label)
+                                .on_click(move |_, window, cx| {
+                                    let _ = popover
+                                        .update(cx, |popover, cx| popover.dismiss(window, cx));
+                                    let _ = view.update(cx, |this, cx| match action {
+                                        Preview => this.preview_theme(theme.clone(), window, cx),
+                                        Duplicate => this.duplicate_theme(&theme, cx),
+                                        Edit => this.open_theme_editor(
+                                            Some(theme.id.clone()),
+                                            ui_fmt!(
+                                                "settings.appearance.customization.edit",
+                                                edit_name = theme.name
+                                            ),
+                                            ui_text!("common.save"),
+                                            theme.clone(),
+                                            window,
+                                            cx,
+                                        ),
+                                        Delete => {
+                                            if let Some(state) = &mut this.appearance {
+                                                state.deleting_theme =
+                                                    Some((theme.id.clone(), theme.name.clone()));
+                                                cx.notify();
+                                            }
+                                        }
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                }
+            });
         div()
             .flex()
             .flex_wrap()

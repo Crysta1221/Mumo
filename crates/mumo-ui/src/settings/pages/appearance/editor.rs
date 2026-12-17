@@ -1,4 +1,5 @@
 use crate::components::dialog::confirm_delete_dialog;
+use crate::typography::{TextRole, TextRoleExt};
 
 use super::marketplace::ImportDialog;
 use super::{cards::native_side, *};
@@ -374,7 +375,7 @@ impl SettingsView {
             ))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_role(TextRole::InteractiveItem)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(SharedString::from(ed.title.clone())),
             )

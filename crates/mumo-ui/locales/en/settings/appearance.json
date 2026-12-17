@@ -87,6 +87,7 @@
   "pick_background_image.image_file": "Image file",
   "preview": "Preview",
   "preview_active": "Previewing \"{name}\"",
+  "actions": "Actions for {name}",
   "preview_title": "Preview \"{name}\" colors",
   "refresh_applied": "Applied updated colors",
   "refresh_conflict": "The theme changed while previewing. Please reopen the preview.",

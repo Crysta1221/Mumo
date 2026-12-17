@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use std::{io::Cursor, sync::Arc};
 
 use gpui_kit::{RenderImage, StatefulInteractiveElement, base::Scrollbar, img, point};
@@ -391,7 +392,7 @@ impl SettingsView {
             .gap(px(12.))
             .child(
                 div()
-                    .text_size(px(20.))
+                    .text_role(TextRole::PageHeading)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
@@ -719,16 +720,21 @@ impl SettingsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(15.))
+                                    .text_role(TextRole::InteractiveItem)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(item.title.clone()),
                             )
-                            .child(div().truncate().text_size(px(12.)).text_color(muted).child(
-                                ui_fmt!("settings.appearance.marketplace.publisher_downloads",
-                                    publisher = item.publisher,
-                                    count = item.downloads,
-                                ),
-                            )),
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_role(TextRole::Helper)
+                                    .text_color(muted)
+                                    .child(ui_fmt!(
+                                        "settings.appearance.marketplace.publisher_downloads",
+                                        publisher = item.publisher,
+                                        count = item.downloads,
+                                    )),
+                            ),
                     ),
             )
             .child(
@@ -736,8 +742,7 @@ impl SettingsView {
                     .flex_1()
                     .min_h(px(36.))
                     .line_clamp(2)
-                    .text_size(px(13.))
-                    .line_height(px(18.))
+                    .text_role(TextRole::Secondary)
                     .text_color(muted)
                     .child(item.description.clone()),
             )
@@ -808,7 +813,7 @@ pub(super) fn theme_loading(
         .justify_center()
         .gap(px(8.))
         .p(px(18.))
-        .text_size(px(13.))
+        .text_role(TextRole::Secondary)
         .text_color(rgb(p.muted_foreground.rgb()))
         .child(theme_spinner(18., p, cx))
         .child(label)
