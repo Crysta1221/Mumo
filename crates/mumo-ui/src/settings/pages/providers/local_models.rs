@@ -132,16 +132,31 @@ impl SettingsView {
     }
 
     pub(in crate::settings) fn remove_local_model(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(state) = &mut self.local_models else {
+            return;
+        };
+        if state.is_busy()
+            || state
+                .deleting
+                .as_ref()
+                .is_none_or(|(target, _)| target != &id)
+        {
+            return;
+        }
+        state.removing = true;
+        state.set_inputs_disabled(true, cx);
+        cx.notify();
         let paths = Arc::new(self.paths.clone());
-        let remove_id = id.clone();
         let task = self
             .runtime
-            .spawn(async move { managed_local::local_model_remove(&paths, remove_id).await });
+            .spawn(async move { managed_local::local_model_remove(&paths, id).await });
         cx.spawn(async move |weak, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = weak.update(cx, |this, cx| {
                 let mut reload = Ok(());
                 if let Some(state) = &mut this.local_models {
+                    state.removing = false;
+                    state.set_inputs_disabled(false, cx);
                     state.deleting = None;
                     reload = state.reload(&this.paths);
                 }
@@ -351,7 +366,7 @@ impl SettingsView {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let state = self.local_models.as_ref()?;
-        if state.dialog_open() {
+        if state.dialog_open() && !state.removing {
             return state.download_dialog(&self.paths, &self.palette, self.scheme, cx);
         }
         let (del_id, del_name) = state.deleting.clone()?;
@@ -371,7 +386,9 @@ impl SettingsView {
             &p,
             scheme,
             cx.listener(|this, _, _, cx| {
-                if let Some(st) = &mut this.local_models {
+                if let Some(st) = &mut this.local_models
+                    && !st.removing
+                {
                     st.deleting = None;
                     cx.notify();
                 }

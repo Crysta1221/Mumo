@@ -80,6 +80,9 @@ impl CatalogLoad {
             }
         }
         let local = managed_local::local_models_list(paths);
+        if let Err(err) = &local {
+            load.failure.get_or_insert_with(|| err.clone());
+        }
         if models {
             load.catalog.models = models_from_catalog(settings, &files, &local.unwrap_or_default());
         } else {

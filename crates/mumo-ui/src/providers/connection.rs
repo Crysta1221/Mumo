@@ -67,6 +67,11 @@ pub(crate) fn option_values(file: &ProviderFile) -> Option<(AuthMode, ProviderVa
     ))
 }
 
+fn draft_key(auth: AuthMode, value: &str) -> Option<String> {
+    let value = value.trim();
+    (auth != AuthMode::None && !value.is_empty()).then(|| value.to_owned())
+}
+
 impl Draft {
     pub(crate) fn read(
         kind: ProviderKind,
@@ -76,9 +81,9 @@ impl Draft {
         cx: &App,
     ) -> Self {
         let values = options.values(cx);
-        let key = key.field().read(cx).value().trim().to_owned();
+        let key = draft_key(options.auth_mode, &key.field().read(cx).value());
         Self {
-            key: (!key.is_empty()).then_some(key),
+            key,
             transport: ProviderTransport {
                 provider_id: String::new(),
                 kind,

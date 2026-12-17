@@ -2,6 +2,16 @@ use super::*;
 use mumo_core::paths::AppPaths;
 
 #[test]
+fn no_auth_excludes_hidden_key_from_the_draft() {
+    assert_eq!(draft_key(AuthMode::None, "secret"), None);
+    assert_eq!(draft_key(AuthMode::Default, "   "), None);
+    assert_eq!(
+        draft_key(AuthMode::Default, " secret ").as_deref(),
+        Some("secret")
+    );
+}
+
+#[test]
 fn oauth_provider_file_locks_official_endpoint_and_strips_custom_fields() {
     let previous = serde_json::from_value(json!({
         "id": "id", "name": "Renamed", "kind": "openai", "baseUrl": "legacy",

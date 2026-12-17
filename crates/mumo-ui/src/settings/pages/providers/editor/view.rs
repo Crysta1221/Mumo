@@ -157,7 +157,7 @@ impl SettingsView {
 
             let key_field = ed
                 .options
-                .shows_key(ed.key_saved)
+                .shows_key()
                 .then(|| self.provider_key_field(ed, busy, &p, cx));
             if ed.is_gateway {
                 let (auth_fields, connection_fields) =

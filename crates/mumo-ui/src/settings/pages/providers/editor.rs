@@ -79,7 +79,7 @@ impl SettingsView {
         });
         let key_input = crate::components::SecretInput::new(key_placeholder(kind), window, cx);
         cx.observe(&name_input, |_, _, cx| cx.notify()).detach();
-        let options = ProviderOptions::new(auth_mode, values, window, cx);
+        let options = ProviderOptions::new(auth_mode, values, key_input.clone(), window, cx);
         let model_search = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(ui_text!("settings.providers.models.search_placeholder"))
@@ -98,9 +98,9 @@ impl SettingsView {
         cx.subscribe_in(
             &manual_model_input,
             window,
-            |this, state, ev: &InputEvent, _, cx| {
+            |this, state, ev: &InputEvent, window, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) && !state.read(cx).is_composing() {
-                    this.submit_manual_model(cx);
+                    this.submit_manual_model(window, cx);
                 }
             },
         )

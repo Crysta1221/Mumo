@@ -46,11 +46,14 @@ impl ProviderOptions {
                     .w_full(true)
                     .disabled(busy)
                     .accessibility_label(auth_label)
-                    .on_change(cx.listener(move |this, key, _, cx| {
+                    .on_change(cx.listener(move |this, key, window, cx| {
                         if let Some((mode, _, _)) =
                             AUTH_OPTIONS.iter().find(|(_, value, _)| value == key)
                             && let Some(options) = editor(this)
                         {
+                            if *mode == AuthMode::None {
+                                options.key_input.clear(window, cx);
+                            }
                             options.auth_mode = *mode;
                             cx.notify();
                         }
@@ -84,9 +87,7 @@ impl ProviderOptions {
                             .flex_col()
                             .gap(px(6.))
                             .child(field_label(
-                                ui_text!(
-                                    "settings.providers.fields.auth_prefix"
-                                ),
+                                ui_text!("settings.providers.fields.auth_prefix"),
                                 &p,
                             ))
                             .child(

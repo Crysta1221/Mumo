@@ -69,6 +69,7 @@ pub(crate) struct LocalModelsState {
     pub(crate) variant_picker_open: bool,
     pub(crate) inspecting: bool,
     pub(crate) downloading: Option<LocalDownloadProgress>,
+    pub(crate) removing: bool,
     pub(crate) deleting: Option<(String, String)>,
     pub(crate) scroll: ScrollHandle,
     picker_scroll: ScrollHandle,
@@ -149,6 +150,7 @@ impl LocalModelsState {
             variant_picker_open: false,
             inspecting: false,
             downloading: None,
+            removing: false,
             deleting: None,
             scroll: ScrollHandle::new(),
             picker_scroll: ScrollHandle::new(),
@@ -162,7 +164,7 @@ impl LocalModelsState {
     }
 
     pub(crate) fn is_busy(&self) -> bool {
-        self.inspecting || self.downloading.is_some()
+        self.removing || self.inspecting || self.downloading.is_some()
     }
 
     pub(crate) fn set_inputs_disabled(&self, disabled: bool, cx: &mut App) {

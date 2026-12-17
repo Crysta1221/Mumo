@@ -105,6 +105,7 @@ impl SettingsView {
                             ButtonSize::Default,
                             p,
                         )
+                        .disabled(busy || is_testing)
                         .child(ui_text!("common.cancel"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(editor) = &mut this.providers.editor {
@@ -120,9 +121,10 @@ impl SettingsView {
                             ButtonSize::Default,
                             p,
                         )
+                        .disabled(busy || is_testing)
                         .child(ui_text!("common.add"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.submit_manual_model(cx);
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.submit_manual_model(window, cx);
                         })),
                     ),
             );

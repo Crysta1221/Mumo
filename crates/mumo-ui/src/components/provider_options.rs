@@ -63,6 +63,7 @@ struct PairInputRow {
 
 pub(crate) struct ProviderOptions {
     pub auth_mode: AuthMode,
+    key_input: crate::components::SecretInput,
     auth_header_name: Entity<InputState>,
     auth_header_prefix: Entity<InputState>,
     custom_headers: Vec<PairInputRow>,
@@ -118,6 +119,7 @@ impl ProviderOptions {
     pub(crate) fn new<V: 'static>(
         auth_mode: AuthMode,
         values: ProviderValues,
+        key_input: crate::components::SecretInput,
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Self {
@@ -129,6 +131,7 @@ impl ProviderOptions {
         };
         Self {
             auth_mode,
+            key_input,
             custom_headers: rows(values.custom_headers, false),
             query_params: rows(values.query_params, true),
             auth_header_name: input(
@@ -179,8 +182,8 @@ impl ProviderOptions {
     pub(crate) fn is_chatgpt_oauth(&self, is_gateway: bool) -> bool {
         self.auth_mode == AuthMode::OAuth && !is_gateway
     }
-    pub(crate) fn shows_key(&self, saved: bool) -> bool {
-        self.auth_mode != AuthMode::None || saved
+    pub(crate) fn shows_key(&self) -> bool {
+        self.auth_mode != AuthMode::None
     }
     fn rows_mut(&mut self, is_query: bool) -> &mut Vec<PairInputRow> {
         if is_query {

@@ -197,14 +197,31 @@ impl SettingsView {
         Some(file)
     }
 
-    pub(in crate::settings) fn submit_manual_model(&mut self, cx: &mut Context<Self>) {
-        let Some((id, model_id)) = self.providers.editor.as_ref().and_then(|ed| {
-            let pid = ed.editing_id.clone()?;
-            let mid = ed.manual_model_input.read(cx).value().trim().to_owned();
-            (!mid.is_empty()).then_some((pid, mid))
-        }) else {
+    pub(in crate::settings) fn submit_manual_model(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ed) = self
+            .providers
+            .editor
+            .as_ref()
+            .filter(|ed| ed.adding_model && !ed.busy)
+        else {
             return;
         };
+        let Some(id) = ed.editing_id.clone() else {
+            return;
+        };
+        if self.providers.testing.contains(&id) {
+            return;
+        }
+        let model_id = ed.manual_model_input.read(cx).value().trim().to_owned();
+        if model_id.is_empty() {
+            ed.manual_model_input.focus_handle(cx).focus(window, cx);
+            self.error(ui_text!("settings.providers.manual_model.required"), cx);
+            return;
+        }
         let Some(file) = self.edit_provider_models(
             &id,
             |file| {
