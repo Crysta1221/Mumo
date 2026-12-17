@@ -6,6 +6,7 @@ use crate::byok::providers::Protocol;
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::byok) enum StreamItem {
     Text(String),
+    FinalText(String),
     Done,
     Error(String),
     Skip,
@@ -21,8 +22,39 @@ impl StreamItem {
     }
 }
 
-/// Interprets one line of a streamed response. OpenAI-style, Anthropic and Gemini (`alt=sse`) send server-sent
-/// events (`data: {...}`, other fields are ignored); Ollama sends one JSON object per line.
+const MAX_EVENT_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct EventDecoder {
+    data: String,
+}
+
+impl EventDecoder {
+    pub(super) fn push(&mut self, format: Protocol, line: &str) -> Result<StreamItem, String> {
+        if format == Protocol::Ollama {
+            return Ok(parse_stream_line(format, line));
+        }
+        if line.is_empty() {
+            let item = parse_stream_line(format, &self.data);
+            self.data.clear();
+            return Ok(item);
+        }
+        if let Some(field) = line
+            .strip_prefix("data:")
+            .or_else(|| (line == "data").then_some(""))
+        {
+            let value = field.strip_prefix(' ').unwrap_or(field);
+            let separator = if self.data.is_empty() { "data:" } else { "\n" };
+            if self.data.len() + separator.len() + value.len() > MAX_EVENT_BYTES {
+                return Err("プロバイダーの応答イベントが大きすぎます。".into());
+            }
+            self.data.push_str(separator);
+            self.data.push_str(value);
+        }
+        Ok(StreamItem::Skip)
+    }
+}
+
 pub(super) fn parse_stream_line(format: Protocol, line: &str) -> StreamItem {
     let line = line.trim();
     if line.is_empty() {
@@ -37,8 +69,7 @@ pub(super) fn parse_stream_line(format: Protocol, line: &str) -> StreamItem {
         }
     };
     if payload == "[DONE]" {
-        return if format == Protocol::OpenAiResponses {
-            // OpenAI Responses API completion is signalled strictly by `response.completed`.
+        return if format != Protocol::OpenAi {
             StreamItem::Skip
         } else {
             StreamItem::Done
@@ -75,7 +106,6 @@ pub(super) struct LineSplitter {
 impl LineSplitter {
     pub(super) fn push(&mut self, chunk: &[u8]) -> Result<Vec<String>, String> {
         // Only a single event is bounded; long responses can still stream.
-        const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
         let mut lines = Vec::new();
         for part in chunk.split_inclusive(|byte| *byte == b'\n') {
             let complete = part.ends_with(b"\n");
@@ -84,7 +114,7 @@ impl LineSplitter {
             } else {
                 part
             };
-            if bytes.len() > MAX_LINE_BYTES - self.buf.len() {
+            if bytes.len() > MAX_EVENT_BYTES - self.buf.len() {
                 return Err("プロバイダーの応答行が大きすぎます。".into());
             }
             self.buf.extend_from_slice(bytes);

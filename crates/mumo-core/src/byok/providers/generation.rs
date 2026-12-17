@@ -8,7 +8,7 @@ use crate::byok::{
     AttachmentInput, PreparedTarget,
     http::{ProviderClient, read_json, send_request},
     stream::StreamItem,
-    types::{AuthMode, CompleteResult, ProviderKind},
+    types::{AuthMode, CompleteResult, ERROR_PREFIX_STREAM_INTERRUPTED, ProviderKind},
 };
 
 pub(in crate::byok) struct Prompt<'a> {
@@ -55,17 +55,60 @@ impl Protocol {
         }
     }
 
+    fn check_finish(self, value: &Value) -> Result<bool, String> {
+        let reason = match self {
+            Self::OpenAi => value.pointer("/choices/0/finish_reason"),
+            Self::Gemini => value.pointer("/candidates/0/finishReason"),
+            Self::Anthropic => value
+                .pointer("/delta/stop_reason")
+                .or_else(|| value.get("stop_reason")),
+            Self::Ollama => value.get("done_reason"),
+            Self::OpenAiResponses => return Ok(false),
+        }
+        .and_then(Value::as_str);
+        if let Some(
+            reason @ ("length"
+            | "max_tokens"
+            | "MAX_TOKENS"
+            | "model_context_window_exceeded"
+            | "content_filter"
+            | "SAFETY"
+            | "RECITATION"),
+        ) = reason
+        {
+            return Err(format!(
+                "{ERROR_PREFIX_STREAM_INTERRUPTED}応答が途中で終了しました ({reason})。"
+            ));
+        }
+        Ok(match self {
+            Self::OpenAi => reason == Some("stop"),
+            Self::Gemini => reason == Some("STOP"),
+            Self::Ollama => value["done"] == true,
+            _ => false,
+        })
+    }
+
     pub(in crate::byok) fn stream_item(self, value: &Value) -> StreamItem {
-        match self {
+        let terminal = match self.check_finish(value) {
+            Ok(terminal) => terminal,
+            Err(error) => return StreamItem::Error(error),
+        };
+        let item = match self {
             Self::OpenAi => openai::stream_item(value),
             Self::OpenAiResponses => openai_responses::stream_item(value),
             Self::Anthropic => anthropic::stream_item(value),
             Self::Gemini => gemini::stream_item(value),
             Self::Ollama => ollama::stream_item(value),
+        };
+        match item {
+            StreamItem::Text(text) if terminal => StreamItem::FinalText(text),
+            StreamItem::Skip if terminal => StreamItem::Done,
+            item => item,
         }
     }
 
     fn completion(self, value: &Value, requested_model: &str) -> Result<CompleteResult, String> {
+        self.check_finish(value)?;
         let text = match self {
             Self::OpenAi => openai::extract_openai_text(value)?,
             Self::OpenAiResponses => unreachable!("Responses always streams"),
@@ -200,5 +243,40 @@ impl PreparedTarget {
             .open_response(client, &prompt, temperature, false)
             .await?;
         protocol.completion(&read_json(response).await?, &self.model)
+    }
+}
+
+#[test]
+fn token_limits_reject_partial_answers_in_both_modes() {
+    use serde_json::json;
+    for (format, value) in [
+        (
+            Protocol::OpenAi,
+            json!({"choices":[{"finish_reason":"length","message":{"content":"x"}}]}),
+        ),
+        (
+            Protocol::Gemini,
+            json!({"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"x"}]}}]}),
+        ),
+        (
+            Protocol::Anthropic,
+            json!({"stop_reason":"max_tokens","content":[{"type":"text","text":"x"}]}),
+        ),
+        (
+            Protocol::Ollama,
+            json!({"done":true,"done_reason":"length","message":{"content":"x"}}),
+        ),
+    ] {
+        assert!(
+            matches!(format.completion(&value,"m"),Err(e) if e.starts_with(ERROR_PREFIX_STREAM_INTERRUPTED))
+        );
+        let event = if format == Protocol::Anthropic {
+            json!({"type":"message_delta","delta":value})
+        } else {
+            value
+        };
+        assert!(
+            matches!(format.stream_item(&event),StreamItem::Error(e) if e.starts_with(ERROR_PREFIX_STREAM_INTERRUPTED))
+        );
     }
 }

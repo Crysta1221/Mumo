@@ -23,7 +23,7 @@ fn parses_openai_stream_lines() {
             f,
             r#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#
         ),
-        StreamItem::Skip
+        StreamItem::Done
     );
     assert_eq!(parse_stream_line(f, "data: [DONE]"), StreamItem::Done);
     assert_eq!(parse_stream_line(f, ": keep-alive"), StreamItem::Skip);
@@ -683,5 +683,65 @@ fn streaming_and_completion_share_protocol_payloads() {
             streaming.protocol.body(&target, &prompt, Some(0.2), true),
             expected
         );
+    }
+}
+
+#[tokio::test]
+async fn requires_protocol_completion_and_preserves_final_text() {
+    use crate::test_http::serve;
+    for (format, body, complete) in [
+        (
+            Protocol::OpenAi,
+            "data: {\"choices\":\r\n: comment\r\ndata: [{\"delta\":{\"content\":\"x\"}}]}\r\n\r\n",
+            false,
+        ),
+        (
+            Protocol::Anthropic,
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"x\"}}\n\ndata: [DONE]\n\n",
+            false,
+        ),
+        (
+            Protocol::Gemini,
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"x\"}]}}]}\n\n",
+            false,
+        ),
+        (
+            Protocol::Ollama,
+            r#"{"message":{"content":"x"},"done":false}"#,
+            false,
+        ),
+        (
+            Protocol::Ollama,
+            r#"{"message":{"content":"x"},"done":true}"#,
+            true,
+        ),
+        (
+            Protocol::Gemini,
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"x\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+            true,
+        ),
+    ] {
+        let (url, server) = serve(vec![event_stream(body)]).await;
+        let response = Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .await
+            .unwrap();
+        let mut output = String::new();
+        let result = read_stream(response, format, &mut |s| output.push_str(s)).await;
+        assert_eq!(output, "x");
+        if complete {
+            result.unwrap();
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .starts_with(ERROR_PREFIX_STREAM_INTERRUPTED)
+            );
+        }
+        server.await.unwrap();
     }
 }

@@ -12,7 +12,9 @@ use crate::byok::types::{
 };
 
 pub(super) use sse::StreamItem;
-use sse::{LineSplitter, parse_stream_line};
+#[cfg(test)]
+use sse::parse_stream_line;
+use sse::{EventDecoder, LineSplitter};
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,6 +164,7 @@ async fn read_stream(
     on_delta: &mut (dyn FnMut(&str) + Send),
 ) -> Result<(), String> {
     let mut splitter = LineSplitter::default();
+    let mut decoder = EventDecoder::default();
     let mut has_text = false;
     let mut finished = false;
     while !finished {
@@ -169,20 +172,19 @@ async fn read_stream(
             break;
         };
         for line in splitter.push(&chunk)? {
-            finished =
-                apply_stream_item(parse_stream_line(format, &line), &mut has_text, on_delta)?;
+            finished = apply_stream_item(decoder.push(format, &line)?, &mut has_text, on_delta)?;
             if finished {
                 break;
             }
         }
     }
     if !finished && let Some(line) = splitter.finish() {
-        finished = apply_stream_item(parse_stream_line(format, &line), &mut has_text, on_delta)?;
+        finished = apply_stream_item(decoder.push(format, &line)?, &mut has_text, on_delta)?;
     }
-    // OpenAI Responses API (SIWC) must only be treated as successful after an explicit
-    // `response.completed` terminal event; an interrupted stream must error instead of
-    // returning partial text as a completed translation.
-    if format == Protocol::OpenAiResponses && !finished {
+    if !finished {
+        finished = apply_stream_item(decoder.push(format, "")?, &mut has_text, on_delta)?;
+    }
+    if !finished {
         return Err(format!(
             "{ERROR_PREFIX_STREAM_INTERRUPTED}応答ストリームが完了イベントを受け取る前に中断されました。"
         ));
@@ -199,11 +201,12 @@ fn apply_stream_item(
     has_text: &mut bool,
     on_delta: &mut (dyn FnMut(&str) + Send),
 ) -> Result<bool, String> {
+    let terminal = matches!(item, StreamItem::FinalText(_));
     match item {
-        StreamItem::Text(piece) => {
+        StreamItem::Text(piece) | StreamItem::FinalText(piece) => {
             *has_text |= !piece.trim().is_empty();
             on_delta(&piece);
-            Ok(false)
+            Ok(terminal)
         }
         StreamItem::Done => Ok(true),
         StreamItem::Error(message) => Err(message),
