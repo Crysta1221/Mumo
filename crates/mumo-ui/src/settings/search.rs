@@ -5,6 +5,7 @@ use crate::{
     assets::{PhosphorIcon as I, icon},
     components::button::row_button,
     providers::{OTHER_PRESETS, ProviderPreset},
+    typography::TextRole,
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Focusable as _, Hsla, IntoElement, ParentElement, Styled,
@@ -419,10 +420,10 @@ impl SettingsView {
         if results.is_empty() {
             return Some(
                 list.child(
-                    div()
+                    TextRole::Helper
+                        .apply(div())
                         .px(px(6.))
                         .py(px(8.))
-                        .text_size(px(12.))
                         .text_color(rgb(p.muted_foreground.rgb()))
                         .child(ui_text!("settings.navigation.search_empty")),
                 )
@@ -444,28 +445,20 @@ impl SettingsView {
                 .px(px(8.))
                 .py(px(6.))
                 .rounded(px(8.))
-                .text_size(px(12.))
                 .child(
                     div()
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_w_0()
                         .items_start()
-                        .child(result.label())
-                        .children(match result {
-                            SearchResult::Item(item) => Some(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(p.muted_foreground.rgb()))
-                                    .child(item.section.label()),
-                            ),
-                            SearchResult::Entry(entry) => Some(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(p.muted_foreground.rgb()))
-                                    .child(entry.section.label()),
-                            ),
-                            SearchResult::Section(_) => None,
-                        }),
+                        .child(TextRole::InteractiveItem.apply(div()).child(result.label()))
+                        .children((!matches!(result, SearchResult::Section(_))).then(|| {
+                            TextRole::Helper
+                                .apply(div())
+                                .text_color(rgb(p.muted_foreground.rgb()))
+                                .child(result.section().label())
+                        })),
                 )
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.open_search_result(result, window, cx);

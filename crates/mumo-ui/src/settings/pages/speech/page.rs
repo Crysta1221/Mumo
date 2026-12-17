@@ -1,4 +1,5 @@
 use super::*;
+use crate::typography::{TextRole, TextRoleExt};
 
 fn preset_added(preset: &SpeechPreset, connections: &[SavedTtsConnection]) -> bool {
     connections.iter().any(|conn| {
@@ -774,7 +775,7 @@ impl SettingsView {
             )
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_role(TextRole::InteractiveItem)
                     .font_weight(FontWeight::MEDIUM)
                     .truncate()
                     .child(SharedString::from(lang_name.to_owned())),
@@ -826,7 +827,7 @@ impl SettingsView {
                 .border_dashed()
                 .border_color(crate::motion::rgba_alpha(p.foreground, 0.25))
                 .px(px(12.))
-                .text_size(px(12.))
+                .text_role(TextRole::ControlCompact)
                 .text_color(rgb(p.muted_foreground.rgb()))
                 .child(
                     div()
@@ -934,7 +935,7 @@ impl SettingsView {
             };
             controls_col = controls_col.child(
                 div()
-                    .text_size(px(12.))
+                    .text_role(TextRole::Helper)
                     .text_color(rgb(p.muted_foreground.rgb()))
                     .child(message),
             );
@@ -942,7 +943,7 @@ impl SettingsView {
         if cached.is_some() && availability == VoiceAvailability::NotInstalled {
             controls_col = controls_col.child(
                 div()
-                    .text_size(px(12.))
+                    .text_role(TextRole::Helper)
                     .text_color(rgb(p.muted_foreground.rgb()))
                     .child(ui_text!("settings.speech.language_voices.voice_none_for_lang")),
             );

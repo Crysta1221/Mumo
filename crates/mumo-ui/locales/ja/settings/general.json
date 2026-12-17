@@ -10,7 +10,7 @@
   "enter_behavior.newline_hint": "Enterで改行、Ctrl + Enterで送信",
   "enter_behavior.send": "送信する",
   "enter_behavior.send_hint": "Enterで送信、Shift + Enterで改行",
-  "minimize_to_tray.description": "ウィンドウを閉じても通知領域（タスクバー右下のトレイ）に常駐します。再度開くにはトレイの Mumo アイコンをクリックしてください。",
+  "minimize_to_tray.description": "ウィンドウを閉じてもトレイに常駐します。",
   "minimize_to_tray.label": "ウィンドウを閉じたときにトレイに常駐する",
   "ui_language.description": "アプリの画面表示に使用する言語を選択します。",
   "ui_language.label": "表示言語"

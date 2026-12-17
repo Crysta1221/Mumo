@@ -1,6 +1,7 @@
 mod mark_picker;
 
 use crate::components::{MumoPopover, with_tooltip_shortcut};
+use crate::typography::{TextRole, TextRoleExt};
 
 use gpui_kit::{
     Anchor,
@@ -173,7 +174,7 @@ impl SettingsView {
                         labels.child(with_tooltip(
                             div()
                                 .id(instruction_id)
-                                .text_size(px(12.))
+                                .text_role(TextRole::Helper)
                                 .text_color(rgb(p.muted_foreground.rgb()))
                                 .line_clamp(2)
                                 .child(instruction.to_owned()),

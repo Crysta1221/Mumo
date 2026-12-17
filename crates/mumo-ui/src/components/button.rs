@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
@@ -36,6 +37,8 @@ pub enum ButtonSize {
     IconLg,
 }
 
+pub(crate) const DEFAULT_BUTTON_HEIGHT: f32 = 36.;
+
 /// Build a `base-maia` styled accessible `gpui_kit::base::Button` (`rounded-full`).
 pub fn mumo_button(
     id: impl Into<ElementId>,
@@ -52,10 +55,26 @@ pub fn mumo_button(
         .font_weight(FontWeight::MEDIUM);
 
     btn = match size {
-        ButtonSize::Default => btn.h(px(36.)).px(px(12.)).gap(px(6.)).text_size(px(14.)),
-        ButtonSize::Xs => btn.h(px(24.)).px(px(10.)).gap(px(4.)).text_size(px(12.)),
-        ButtonSize::Sm => btn.h(px(32.)).px(px(12.)).gap(px(4.)).text_size(px(14.)),
-        ButtonSize::Lg => btn.h(px(40.)).px(px(16.)).gap(px(6.)).text_size(px(14.)),
+        ButtonSize::Default => btn
+            .h(px(DEFAULT_BUTTON_HEIGHT))
+            .px(px(12.))
+            .gap(px(6.))
+            .text_role(TextRole::Control),
+        ButtonSize::Xs => btn
+            .h(px(24.))
+            .px(px(10.))
+            .gap(px(4.))
+            .text_role(TextRole::ControlCompact),
+        ButtonSize::Sm => btn
+            .h(px(32.))
+            .px(px(12.))
+            .gap(px(4.))
+            .text_role(TextRole::Control),
+        ButtonSize::Lg => btn
+            .h(px(40.))
+            .px(px(16.))
+            .gap(px(6.))
+            .text_role(TextRole::Control),
         ButtonSize::Icon => btn.w(px(36.)).h(px(36.)).text_size(px(16.)),
         ButtonSize::IconXs => btn.w(px(24.)).h(px(24.)).text_size(px(12.)),
         ButtonSize::IconSm => btn.w(px(32.)).h(px(32.)).text_size(px(16.)),

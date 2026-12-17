@@ -10,7 +10,7 @@
   "enter_behavior.newline_hint": "Enter for newline, Ctrl + Enter to send",
   "enter_behavior.send": "Send message",
   "enter_behavior.send_hint": "Enter to send, Shift + Enter for newline",
-  "minimize_to_tray.description": "Keep Mumo running in the notification area (system tray) when closed. Click the Mumo tray icon to reopen the window.",
+  "minimize_to_tray.description": "Keep Mumo running in the tray when closed.",
   "minimize_to_tray.label": "Minimize to tray on close",
   "ui_language.description": "Choose the display language for the application interface.",
   "ui_language.label": "Display Language"

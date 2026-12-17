@@ -31,6 +31,7 @@ use crate::{
         ButtonSize, ButtonVariant, ToastMessage, ToastTone, mumo_button, mumo_segmented, mumo_toast,
     },
     motion::rgba_alpha,
+    typography::{TextRole, TextRoleExt},
 };
 use editor::PassageEditor;
 use images::Images;
@@ -329,14 +330,14 @@ impl Render for DocumentView {
                     .flex_col()
                     .child(
                         div()
+                            .text_role(TextRole::InteractiveItem)
                             .truncate()
-                            .text_size(px(14.))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(self.filename.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_role(TextRole::Label)
                             .text_color(rgb(p.muted_foreground.rgb()))
                             .truncate()
                             .child(if matches!(self.history_save, Some(HistorySave::Saving)) {
@@ -403,19 +404,19 @@ impl Render for DocumentView {
             .bg(rgb(p.card.rgb()))
             .child(
                 div()
+                    .text_role(TextRole::Control)
                     .flex()
                     .items_center()
                     .gap(px(if compact { 4. } else { 6. }))
                     .px(px(if compact { 2. } else { 8. }))
-                    .text_size(px(14.))
                     .text_color(rgb(p.muted_foreground.rgb()))
                     .child(
                         InputBase::new("pdf-page-input")
+                            .text_role(TextRole::Control)
                             .semantic_owner(self.page_input.entity_id())
                             .accessibility_label(ui_text!("pdf.page_number"))
                             .w(px(number_width))
                             .h(px(28.))
-                            .text_size(px(14.))
                             .flex()
                             .items_center()
                             .rounded_full()
@@ -537,6 +538,7 @@ impl Render for DocumentView {
                 ),
             );
         div()
+            .text_role(TextRole::UiBody)
             .id("document-view")
             .relative()
             .track_focus(&self.focus)
@@ -567,7 +569,6 @@ impl Render for DocumentView {
             .overflow_hidden()
             .bg(rgb(p.content.rgb()))
             .text_color(rgb(p.foreground.rgb()))
-            .text_size(px(14.))
             .child(toolbar)
             .child(viewer)
             .children(self.export_dialog(cx))

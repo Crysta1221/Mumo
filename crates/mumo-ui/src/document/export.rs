@@ -6,8 +6,11 @@ use gpui_kit::{
 use mumo_core::{document::save_pdf, theme::ColorScheme};
 use tokio_util::sync::CancellationToken;
 
-use crate::components::{
-    ButtonSize, ButtonVariant, DialogSize, ToastTone, mumo_button, mumo_dialog, mumo_progress,
+use crate::{
+    components::{
+        ButtonSize, ButtonVariant, DialogSize, ToastTone, mumo_button, mumo_dialog, mumo_progress,
+    },
+    typography::{TextRole, TextRoleExt},
 };
 
 use super::DocumentView;
@@ -99,7 +102,7 @@ impl DocumentView {
             .p(px(24.))
             .child(
                 div()
-                    .text_size(px(17.))
+                    .text_role(TextRole::SmallHeading)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ui_text!("pdf.export.dialog_title")),
             )
@@ -122,8 +125,8 @@ impl DocumentView {
             ))
             .child(
                 div()
+                    .text_role(TextRole::Helper)
                     .text_right()
-                    .text_size(px(12.))
                     .text_color(rgb(palette.muted_foreground.rgb()))
                     .child(format!("{:.0}%", progress * 100.)),
             )

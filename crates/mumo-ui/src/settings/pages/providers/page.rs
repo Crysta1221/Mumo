@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::grouped_card::GroupedCardRow;
+use crate::typography::{TextRole, TextRoleExt};
 use crate::{components::button::row_button, settings::parts::SETTINGS_CARD_RADIUS};
 use gpui_kit::Hsla;
 
@@ -116,8 +117,7 @@ impl SettingsView {
                             .gap(px(6.))
                             .child(
                                 div()
-                                    .text_size(px(14.))
-                                    .line_height(px(20.))
+                                    .text_role(TextRole::InteractiveItem)
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate()
                                     .child(SharedString::from(display_name.to_owned())),
@@ -125,7 +125,7 @@ impl SettingsView {
                             .when(show_kind, |row| {
                                 row.child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_role(TextRole::Caption)
                                         .text_color(rgb(p.muted_foreground.rgb()))
                                         .child(k_label),
                                 )
@@ -133,8 +133,7 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
-                            .line_height(px(17.))
+                            .text_role(TextRole::Helper)
                             .text_color(status_color)
                             .truncate()
                             .child(SharedString::from(status_text)),
@@ -283,15 +282,14 @@ impl SettingsView {
                         )
                         .child(
                             div()
-                                .text_size(px(14.))
+                                .text_role(TextRole::InteractiveItem)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(p.foreground.rgb()))
                                 .child((preset.name)()),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
-                                .line_height(px(17.))
+                                .text_role(TextRole::Helper)
                                 .text_color(rgb(p.muted_foreground.rgb()))
                                 .child((preset.description)()),
                         ),
@@ -418,7 +416,7 @@ impl SettingsView {
             ))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_role(TextRole::InteractiveItem)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ui_text!("settings.providers.add_provider")),
             )
@@ -437,7 +435,7 @@ impl SettingsView {
 fn added_label(p: &ThemePalette) -> gpui_kit::Div {
     div()
         .flex_shrink_0()
-        .text_size(px(12.))
+        .text_role(TextRole::CompactBadge)
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(p.foreground.rgb()))
         .child(ui_text!("settings.providers.preset_choices.added"))

@@ -1,6 +1,7 @@
 use crate::components::{ListPopoverList, reveal::reveal_lazy};
 use crate::settings::*;
 use crate::turn_config::Model;
+use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     components::model_picker::{ModelPicker, model_pickers},
     turn_config::roles::{Role, role_allows, role_pin, set_role_pin},
@@ -85,8 +86,7 @@ impl RoleUi for Role {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
+                    .text_role(TextRole::Helper)
                     .text_color(rgb(p.muted_foreground.rgb()))
                     .child(notice),
             )
@@ -151,7 +151,7 @@ impl SettingsView {
                 .py(px(40.))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_role(TextRole::UiBody)
                         .text_color(rgb(p.muted_foreground.rgb()))
                         .child(ui_text!("settings.models.empty")),
                 )
@@ -309,7 +309,7 @@ impl SettingsView {
                         .flex_wrap()
                         .items_center()
                         .gap(px(8.))
-                        .text_size(px(12.))
+                        .text_role(TextRole::Helper)
                         .text_color(rgb(p.status.warn.color.rgb()))
                         .child(icon(I::WarningCircle, 16.))
                         .child(

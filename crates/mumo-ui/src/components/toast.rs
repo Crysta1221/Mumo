@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use std::time::Instant;
 
 use gpui_kit::{
@@ -169,8 +170,7 @@ impl RenderOnce for MumoToast {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .text_size(px(14.))
-                    .line_height(px(20.))
+                    .text_role(TextRole::UiBody)
                     .text_color(text_color)
                     .when_some(toast.title, |col, title| {
                         col.child(div().font_weight(FontWeight::SEMIBOLD).child(title))

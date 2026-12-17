@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use gpui_kit::{
     AnyElement, App, FontWeight, Hsla, IntoElement, ParentElement, PathBuilder, RenderOnce,
     SharedString, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px, rgb,
@@ -28,6 +29,7 @@ pub fn result_card(palette: &ThemePalette, body: impl IntoElement) -> ResultCard
 }
 
 impl ResultCard {
+    /// Tab text inherits the shared CardTab role; callers supply only content and layout.
     pub fn tab(mut self, tab: impl IntoElement) -> Self {
         self.tab = Some(tab.into_any_element());
         self
@@ -39,7 +41,6 @@ impl ResultCard {
             let fg: Hsla = rgb(self.palette.secondary_foreground.rgb()).into();
             self.tab = Some(
                 div()
-                    .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(fg)
                     .child(s)
@@ -86,6 +87,7 @@ impl RenderOnce for ResultCard {
                                     .flex()
                                     .items_center()
                                     .h(px(30.))
+                                    .text_role(TextRole::CardTab)
                                     .px(px(14.))
                                     .rounded_tl(px(12.))
                                     .rounded_tr(px(12.))

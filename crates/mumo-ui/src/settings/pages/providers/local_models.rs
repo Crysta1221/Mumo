@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use std::sync::Arc;
 
 use gpui_kit::{
@@ -210,13 +211,13 @@ impl SettingsView {
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_role(TextRole::InteractiveItem)
                             .font_weight(FontWeight::MEDIUM)
                             .child(ui_text!("settings.providers.local_models.installed_title")),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_role(TextRole::Helper)
                             .text_color(rgb(p.muted_foreground.rgb()))
                             .child(SharedString::from(ui_fmt!(
                                 "settings.providers.model_count",
@@ -259,7 +260,7 @@ impl SettingsView {
                                         .gap(px(6.))
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_role(TextRole::Caption)
                                                 .text_color(rgb(p.muted_foreground.rgb()))
                                                 .child(ui_text!("common.translation_only")),
                                         )
@@ -336,7 +337,7 @@ impl SettingsView {
             )
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_role(TextRole::InteractiveItem)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )

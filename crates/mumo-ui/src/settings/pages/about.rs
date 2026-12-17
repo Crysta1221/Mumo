@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use gpui_kit::{ClipboardItem, img};
 use mumo_core::updater::{
     self, AvailableUpdate, DownloadProgress, StagedUpdate, UpdateCheck, UpdaterBackend as _,
@@ -390,7 +391,7 @@ impl SettingsView {
                     ))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_role(TextRole::Helper)
                             .text_color(muted)
                             .child(build.unwrap_or("—")),
                     )
@@ -465,19 +466,14 @@ impl SettingsView {
                                     .gap(px(2.))
                                     .child(
                                         div()
-                                            .text_size(px(14.))
-                                            .line_height(px(20.))
+                                            .text_role(TextRole::InteractiveItem)
                                             .font_weight(FontWeight::MEDIUM)
                                             .child("GitHub"),
                                     )
                                     .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .line_height(px(16.))
-                                            .text_color(muted)
-                                            .child(ui_text!(
-                                                "settings.about.repository_description"
-                                            )),
+                                        div().text_role(TextRole::Helper).text_color(muted).child(
+                                            ui_text!("settings.about.repository_description"),
+                                        ),
                                     ),
                             ),
                     )
@@ -511,13 +507,13 @@ fn about_header(version: &str, p: &ThemePalette) -> AnyElement {
         })
         .child(
             div()
-                .text_size(px(20.))
+                .text_role(TextRole::PageHeading)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Mumo"),
         )
         .child(
             div()
-                .text_size(px(14.))
+                .text_role(TextRole::UiBody)
                 .text_color(muted)
                 .child(format!("Version {version}")),
         )
@@ -530,7 +526,7 @@ fn about_footer(p: &ThemePalette) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(4.))
-        .text_size(px(12.))
+        .text_role(TextRole::Helper)
         .text_color(muted)
         .child(ui_text!("settings.about.made_with"))
         .child(

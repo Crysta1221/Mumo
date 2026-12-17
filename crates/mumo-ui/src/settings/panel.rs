@@ -1,5 +1,6 @@
 use super::{BackSettingsLayer, SettingsSection, SettingsView, parts};
 use crate::components::SmoothScrollExt;
+use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{
@@ -115,20 +116,24 @@ impl Render for SettingsView {
                             .gap(px(10.))
                             .px(px(12.))
                             .rounded_full()
-                            .text_size(px(13.))
+                            .text_role(TextRole::Secondary)
                             .font_weight(if active {
                                 FontWeight::SEMIBOLD
                             } else {
                                 FontWeight::NORMAL
                             })
                             .selected(active)
+                            .when(active, |row| {
+                                row.bg(rgb(p.accent.rgb()))
+                                    .text_color(rgb(p.accent_foreground.rgb()))
+                            })
                             .when_else(
                                 narrow,
                                 |row| {
                                     row.h(px(56.))
                                         .gap(px(14.))
                                         .rounded(px(18.))
-                                        .text_size(px(14.))
+                                        .text_role(TextRole::InteractiveItem)
                                         .child(
                                             div()
                                                 .flex()
@@ -156,7 +161,7 @@ impl Render for SettingsView {
                                                 .child(
                                                     div()
                                                         .truncate()
-                                                        .text_size(px(12.))
+                                                        .text_role(TextRole::Helper)
                                                         .text_color(rgb(p.muted_foreground.rgb()))
                                                         .child(section.subtitle()),
                                                 ),
@@ -218,7 +223,7 @@ impl Render for SettingsView {
                     .flex_shrink_0()
                     .child(
                         div()
-                            .text_size(px(17.))
+                            .text_role(TextRole::SmallHeading)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(ui_text!("common.settings")),
                     )
@@ -246,7 +251,7 @@ impl Render for SettingsView {
                     .flex_shrink_0()
                     .child(
                         div()
-                            .text_size(px(20.))
+                            .text_role(TextRole::PageHeading)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(ui_text!("common.settings")),
                     )
@@ -347,7 +352,7 @@ impl Render for SettingsView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(17.))
+                                .text_role(TextRole::SmallHeading)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .truncate()
                                 .child(self.active.label()),
@@ -446,7 +451,7 @@ impl Render for SettingsView {
             .w_full()
             .h_full()
             .text_color(rgb(p.foreground.rgb()))
-            .text_size(px(14.))
+            .text_role(TextRole::UiBody)
             .when(!narrow || !detail, |panel| panel.child(nav_pane))
             .when(detail, |panel| panel.child(right_pane))
             .when(!confirmation_open, |panel| {

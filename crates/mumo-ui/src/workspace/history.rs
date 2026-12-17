@@ -12,6 +12,7 @@ use crate::{
     composer::mode_icon,
     motion::{EASE, EASE_SETTLE, entrance, hover_bg, rgba_alpha},
     settings::SettingsSection,
+    typography::{TextRole, TextRoleExt},
 };
 use gpui_kit::{
     Anchor, AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight,
@@ -240,9 +241,9 @@ impl Workspace {
                         .when(self.history_loaded && self.sessions.is_empty(), |list| {
                             list.child(
                                 div()
+                                    .text_role(TextRole::UiBody)
                                     .px(px(20.))
                                     .py(px(12.))
-                                    .text_size(px(14.))
                                     .text_color(rgb(palette.muted_foreground.rgb()))
                                     .child(ui_text!("common.history_empty")),
                             )
@@ -526,10 +527,10 @@ impl Workspace {
                     .child(leading)
                     .child(
                         div()
+                            .text_role(TextRole::InteractiveItem)
                             .id("history-title")
                             .flex_1()
                             .min_w_0()
-                            .line_height(px(21.))
                             .py(px(2.))
                             .truncate()
                             .child(session.title.clone()),
@@ -557,11 +558,11 @@ fn history_group(
         .p(px(8.))
         .child(
             div()
+                .text_role(TextRole::Label)
                 .h(px(32.))
                 .flex()
                 .items_center()
                 .px(px(12.))
-                .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgba_alpha(palette.sidebar_foreground, 0.70))
                 .child(label),

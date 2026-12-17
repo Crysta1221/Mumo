@@ -1,7 +1,8 @@
 mod content;
 
-use content::{LANGUAGE_POOLS, static_headline_for_locale};
+use crate::typography::TextRole;
 pub use content::Headline;
+use content::{LANGUAGE_POOLS, static_headline_for_locale};
 
 use std::time::{Duration, Instant};
 
@@ -133,7 +134,7 @@ impl RenderOnce for EmptyHeadline {
                         .items_center()
                         .h(px(LINE_HEIGHT + 2. * REEL_GUTTER))
                         .whitespace_nowrap()
-                        .text_size(px(26.))
+                        .text_size(px(TextRole::HeroHeading.size()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .line_height(px(LINE_HEIGHT))
                         .text_color(rgb(self.palette.foreground.rgb()))
@@ -359,7 +360,7 @@ impl RenderOnce for EmptyHeadline {
                     .h(px(LINE_HEIGHT + 2. * REEL_GUTTER))
                     .overflow_hidden()
                     .when_some(anim_width, |box_el, w| box_el.w(px(w)))
-                    .text_size(px(26.))
+                    .text_size(px(TextRole::HeroHeading.size()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .line_height(px(LINE_HEIGHT))
                     .text_color(rgb(self.palette.foreground.rgb()))

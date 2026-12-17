@@ -1,4 +1,5 @@
 use super::presets::ApiKeyGuide;
+use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     assets::{PhosphorIcon as I, icon, mono_logo_svg},
     components::{ButtonSize, ButtonVariant, mumo_button, reveal::reveal_lazy},
@@ -64,7 +65,7 @@ pub(crate) fn render_api_key_guide(
                                         .rounded_full()
                                         .bg(rgba_alpha(palette.primary, 0.12))
                                         .text_color(rgb(palette.primary.rgb()))
-                                        .text_size(px(12.))
+                                        .text_role(TextRole::ControlCompact)
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child((index + 1).to_string()),
                                 )
@@ -82,8 +83,7 @@ pub(crate) fn render_api_key_guide(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(13.))
-                                .line_height(px(22.))
+                                .text_role(TextRole::Secondary)
                                 .text_color(rgb(palette.foreground.rgb()))
                                 .child(text),
                         )
@@ -191,13 +191,12 @@ pub(crate) fn render_chatgpt_welcome(
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(17.))
+                .text_role(TextRole::SmallHeading)
                 .child(ui_text!("settings.providers.oauth.welcome_title")),
         )
         .child(
             div()
-                .text_size(px(14.))
-                .line_height(px(21.))
+                .text_role(TextRole::UiBody)
                 .child(ui_text!("settings.providers.oauth.welcome_body")),
         )
         .child(
@@ -258,8 +257,7 @@ pub(crate) fn render_chatgpt_usage_banner(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(12.))
-                        .line_height(px(17.))
+                        .text_role(TextRole::Helper)
                         .text_color(rgb(p.foreground.rgb()))
                         .child(message),
                 ),

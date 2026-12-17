@@ -1,4 +1,5 @@
 use super::*;
+use crate::typography::{TextRole, TextRoleExt};
 
 impl Render for ListPopoverList {
     fn render(&mut self, _: &mut Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
@@ -54,8 +55,7 @@ impl Render for ListPopoverList {
                     .px(px(12.))
                     .py(px(16.))
                     .text_center()
-                    .text_size(px(14.))
-                    .line_height(px(20.))
+                    .text_role(TextRole::UiBody)
                     .text_color(rgb(palette.muted_foreground.rgb()))
                     .child(empty_msg),
             );
@@ -91,8 +91,7 @@ impl Render for ListPopoverList {
                                             .flex_shrink_0()
                                             .px(px(12.))
                                             .pt(px(row.header - 18.))
-                                            .text_size(px(12.))
-                                            .line_height(px(16.))
+                                            .text_role(TextRole::Label)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(palette.muted_foreground.rgb()))
                                             .child(item.group.clone().unwrap_or_default()),
@@ -113,7 +112,7 @@ impl Render for ListPopoverList {
                                         .px(px(14.))
                                         .rounded_full()
                                         .cursor_pointer()
-                                        .text_size(px(14.))
+                                        .text_role(TextRole::Control)
                                         .when(is_selected, |row| {
                                             row.bg(accent_bg)
                                                 .font_weight(FontWeight::SEMIBOLD)
@@ -143,7 +142,6 @@ impl Render for ListPopoverList {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .truncate()
-                                                .line_height(px(20.))
                                                 .child(SharedString::from(item.label.clone())),
                                         )
                                         .when_some(item.trailing_badge.as_ref(), |row, badge| {
@@ -154,7 +152,7 @@ impl Render for ListPopoverList {
                                                     .px(px(7.))
                                                     .py(px(1.))
                                                     .bg(rgb(palette.muted.rgb()))
-                                                    .text_size(px(10.))
+                                                    .text_role(TextRole::CompactBadge)
                                                     .text_color(rgb(palette.muted_foreground.rgb()))
                                                     .child(SharedString::from(badge.clone())),
                                             )
@@ -273,7 +271,7 @@ impl Render for ListPopoverList {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(14.))
+                                .text_role(TextRole::UiBody)
                                 .child(Input::new(&self.search)),
                         ),
                 )
@@ -299,7 +297,7 @@ impl Render for ListPopoverList {
                                 .px(px(14.))
                                 .rounded_full()
                                 .cursor_pointer()
-                                .text_size(px(14.))
+                                .text_role(TextRole::Control)
                                 .text_color(rgb(palette.muted_foreground.rgb()))
                                 .hover(move |s| s.bg(hover).text_color(fg))
                                 .when_some(footer_icon, |row, glyph| {

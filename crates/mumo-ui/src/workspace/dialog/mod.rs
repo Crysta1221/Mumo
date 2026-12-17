@@ -24,6 +24,7 @@ use crate::{
     },
     composer::{mode_icon, mode_label},
     motion::rgba_alpha,
+    typography::{TextRole, TextRoleExt},
 };
 
 use super::Workspace;
@@ -212,7 +213,7 @@ impl Dialog {
                     })
                     .child(
                         div()
-                            .text_size(px(16.))
+                            .text_role(TextRole::SectionHeading)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     ),

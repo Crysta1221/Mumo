@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::input::ApiKeyAction;
+use crate::typography::{TextRole, TextRoleExt};
 
 impl SettingsView {
     pub(super) fn provider_oauth_field(
@@ -49,17 +50,15 @@ impl SettingsView {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .text_size(px(13.))
+                                .text_role(TextRole::Secondary)
                                 .text_color(rgb(p.primary.rgb()))
-                                .line_height(px(20.))
                                 .child(icon(I::CheckCircle, 16.).flex_shrink_0().mt(px(2.)))
                                 .child(div().min_w_0().child(SharedString::from(status_text))),
                         )
                         .when(ed.models_fetch_failed, |card| {
                             card.child(
                                 div()
-                                    .text_size(px(12.))
-                                    .line_height(px(18.))
+                                    .text_role(TextRole::Helper)
                                     .text_color(rgb(p.muted_foreground.rgb()))
                                     .child(ui_text!("settings.providers.oauth.fetch_retry_hint")),
                             )

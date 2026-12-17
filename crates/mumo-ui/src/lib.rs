@@ -2,7 +2,6 @@
 pub mod i18n;
 
 pub mod assets;
-pub mod background_layer;
 pub mod components;
 mod composer;
 pub mod diff;
@@ -15,12 +14,13 @@ mod providers;
 mod settings;
 mod snapshot_download;
 pub mod speech_controller;
-pub mod theme_sync;
-mod titlebar;
 mod turn_config;
+pub mod typography;
+mod window;
 mod workspace;
 
 pub use assets::MumoAssets;
+pub use window::{background_layer, theme_sync};
 pub use workspace::{Workspace, WorkspaceServices};
 
 /// The palette the workspace currently draws with, so auxiliary windows (the capture HUD)

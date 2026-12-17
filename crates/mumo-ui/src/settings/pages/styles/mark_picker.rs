@@ -5,6 +5,7 @@
 // the app ships. Both are parsed once, the first time a picker opens.
 
 use crate::components::SmoothScrollExt;
+use crate::typography::{TextRole, TextRoleExt};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
@@ -645,7 +646,7 @@ impl Render for MarkPicker {
                     .rounded(px(8.))
                     .flex()
                     .items_center()
-                    .text_size(px(13.))
+                    .text_role(TextRole::Secondary)
                     .hover(|style| style.bg(rgb(p.muted.rgb())))
                     .when(self.tab == tab, |button| {
                         button
@@ -671,7 +672,7 @@ impl Render for MarkPicker {
             area = area.child(
                 div()
                     .p(px(10.))
-                    .text_size(px(12.))
+                    .text_role(TextRole::Helper)
                     .text_color(rgb(p.muted_foreground.rgb()))
                     .child(ui_text!("common.no_results")),
             );
@@ -683,7 +684,7 @@ impl Render for MarkPicker {
                         .h(px(LABEL_PITCH))
                         .flex()
                         .items_center()
-                        .text_size(px(11.))
+                        .text_role(TextRole::Caption)
                         .text_color(rgb(p.muted_foreground.rgb()))
                         .child(*text),
                 ),

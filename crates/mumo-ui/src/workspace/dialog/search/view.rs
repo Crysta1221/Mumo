@@ -1,4 +1,5 @@
 use super::*;
+use crate::typography::{TextRole, TextRoleExt};
 use gpui_kit::{Div, EntityId, Pixels, WeakEntity};
 use mumo_core::theme::ThemePalette;
 
@@ -107,15 +108,15 @@ impl Dialog {
 
                 let title_el: AnyElement = if title_ranges.is_empty() {
                     div()
+                        .text_role(TextRole::InteractiveItem)
                         .truncate()
-                        .text_size(px(14.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(SharedString::from(hit.session.title.clone()))
                         .into_any_element()
                 } else {
                     div()
+                        .text_role(TextRole::InteractiveItem)
                         .truncate()
-                        .text_size(px(14.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(highlight_band_text(
                             hit.session.title.clone(),
@@ -139,15 +140,15 @@ impl Dialog {
                     let excerpt = SharedString::from(excerpt.to_owned());
                     let snippet_el: AnyElement = if excerpt_ranges.is_empty() {
                         div()
+                            .text_role(TextRole::Label)
                             .truncate()
-                            .text_size(px(12.))
                             .text_color(rgb(palette.muted_foreground.rgb()))
                             .child(excerpt)
                             .into_any_element()
                     } else {
                         div()
+                            .text_role(TextRole::Label)
                             .truncate()
-                            .text_size(px(12.))
                             .text_color(rgb(palette.muted_foreground.rgb()))
                             .child(highlight_band_text(
                                 excerpt,
@@ -235,10 +236,10 @@ impl Dialog {
                     .when(count > 0 && failed_count > 0 && !reading, |list| {
                         list.child(
                             div()
+                                .text_role(TextRole::Helper)
                                 .px(px(12.))
                                 .py(px(8.))
                                 .text_center()
-                                .text_size(px(12.))
                                 .text_color(rgb(palette.status.warn.color.rgb()))
                                 .child(ui_fmt!("search.load_error", count = failed_count)),
                         )
@@ -254,9 +255,9 @@ impl Dialog {
                     .when(reading, |list| {
                         list.child(
                             div()
+                                .text_role(TextRole::Helper)
                                 .py(px(8.))
                                 .text_center()
-                                .text_size(px(12.))
                                 .text_color(rgb(palette.muted_foreground.rgb()))
                                 .child(ui_text!("search.reading_messages")),
                         )
@@ -375,16 +376,17 @@ fn render_empty_state(
         SearchEmptyState::NoResults => ui_text!("common.no_results"),
     };
     div()
+        .text_role(TextRole::UiBody)
         .px(px(12.))
         .py(px(24.))
         .text_center()
-        .text_size(px(14.))
         .text_color(color)
         .child(message)
 }
 
 fn render_search_footer(query: &str, count: usize, palette: &ThemePalette) -> Div {
     div()
+        .text_role(TextRole::Label)
         .flex()
         .items_center()
         .justify_between()
@@ -393,7 +395,6 @@ fn render_search_footer(query: &str, count: usize, palette: &ThemePalette) -> Di
         .border_color(rgba_alpha(palette.border, 0.50))
         .px(px(20.))
         .py(px(10.))
-        .text_size(px(12.))
         .text_color(rgb(palette.muted_foreground.rgb()))
         .child(if query.trim().is_empty() {
             ui_fmt!("search.history_count", count = count)

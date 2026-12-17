@@ -1,9 +1,14 @@
-use std::{cell::RefCell, rc::Rc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
+};
 
 use gpui_kit::{
-    Anchor, AnyElement, App, Bounds, Context, ElementId, FocusHandle, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Pixels, RenderOnce, StyleRefinement, Styled, Window,
-    base::{Popover, PopoverState, Positioner, Selectable, StyledExt},
+    Anchor, AnyElement, App, Bounds, Context, Element, ElementId, FocusHandle, GlobalElementId,
+    Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels,
+    RenderOnce, StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    base::{ElementExt as _, Popover, PopoverState, Positioner, Selectable, StyledExt},
     deferred, div,
     prelude::FluentBuilder as _,
     px,
@@ -11,7 +16,7 @@ use gpui_kit::{
 
 use crate::{
     motion::{EASE_OUT, EASE_SETTLE, PresenceState, PresenceTiming},
-    titlebar::overlay_bounds,
+    window::titlebar::overlay_bounds,
 };
 
 type Trigger = Box<dyn FnOnce(bool, &Window, &App) -> AnyElement>;
@@ -24,6 +29,7 @@ pub struct MumoPopover {
     id: ElementId,
     anchor: Anchor,
     offset: Pixels,
+    preferred_height: Option<Pixels>,
     trigger: Option<Trigger>,
     content: Option<Content>,
     focus: Option<FocusHandle>,
@@ -37,6 +43,7 @@ impl MumoPopover {
             id: id.into(),
             anchor: Anchor::TopLeft,
             offset: px(0.),
+            preferred_height: None,
             trigger: None,
             content: None,
             focus: None,
@@ -47,6 +54,11 @@ impl MumoPopover {
 
     pub fn anchor(mut self, anchor: Anchor) -> Self {
         self.anchor = anchor;
+        self
+    }
+
+    pub fn fit_height(mut self, height: Pixels) -> Self {
+        self.preferred_height = Some(height);
         self
     }
 
@@ -100,8 +112,83 @@ impl Styled for MumoPopover {
     }
 }
 
+// RenderOnce children resolve placement during layout, before deferred painting.
+thread_local! {
+    static PANEL: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+}
+
+pub(super) fn popover_bounds(window: &Window) -> Bounds<Pixels> {
+    let viewport = overlay_bounds(window);
+    PANEL
+        .get()
+        .map_or(viewport, |panel| panel.intersect(&viewport).inset(px(8.)))
+}
+
+pub(super) fn settings_scope(child: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+    let bounds = window
+        .use_keyed_state("settings-panel-bounds", cx, |_, _| Rc::new(Cell::new(None)))
+        .read(cx)
+        .clone();
+    SettingsScope { child, bounds }.into_any_element()
+}
+
+struct SettingsScope {
+    child: AnyElement,
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl Element for SettingsScope {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let previous = PANEL.replace(self.bounds.get());
+        let layout = self.child.request_layout(window, cx);
+        PANEL.set(previous);
+        (layout, ())
+    }
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.bounds.replace(Some(bounds)) != Some(bounds) {
+            window.request_animation_frame();
+        }
+        self.child.prepaint(window, cx);
+    }
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
 struct Visual {
     presence: PresenceState,
+    trigger: Option<Bounds<Pixels>>,
     bounds: Option<Bounds<Pixels>>,
     sample: (f32, bool),
 }
@@ -112,6 +199,7 @@ impl RenderOnce for MumoPopover {
             .use_keyed_state(super::keyed_id("popover-visual", &self.id), cx, |_, _| {
                 Rc::new(RefCell::new(Visual {
                     presence: PresenceState::new(false),
+                    trigger: None,
                     bounds: None,
                     sample: (0., false),
                 }))
@@ -122,7 +210,14 @@ impl RenderOnce for MumoPopover {
         let exit_builder = builder.clone();
         let positions = visual.clone();
         let entrance = visual.clone();
-        let anchor = self.anchor;
+        let boundary = popover_bounds(window);
+        let fitted = self
+            .preferred_height
+            .zip(visual.borrow().trigger)
+            .map(|(height, trigger)| {
+                super::list_popover::fit_list(self.anchor, height, trigger, boundary)
+            });
+        let anchor = fitted.map_or(self.anchor, |(anchor, _)| anchor);
         let id = self.id.clone();
         // Deferred painting does not restore the trigger's inherited text style.
         let foreground = window.text_style().color;
@@ -130,7 +225,7 @@ impl RenderOnce for MumoPopover {
             .refine_style(&self.style)
             .anchor(anchor)
             .offset(self.offset)
-            .boundary(overlay_bounds(window))
+            .boundary(boundary)
             .when_some(self.focus, |popover, focus| popover.track_focus(&focus))
             .when_some(self.on_open_change, |popover, handle| {
                 popover.on_open_change(handle)
@@ -140,6 +235,20 @@ impl RenderOnce for MumoPopover {
                 let trigger = self
                     .trigger
                     .map_or_else(|| div().into_any_element(), |build| build(open, window, cx));
+                let trigger = if self.preferred_height.is_some() {
+                    let measured = visual.clone();
+                    div()
+                        .child(trigger)
+                        .on_prepaint(move |bounds, window, _| {
+                            if measured.borrow_mut().trigger.replace(bounds) != Some(bounds) && open
+                            {
+                                window.request_animation_frame();
+                            }
+                        })
+                        .into_any_element()
+                } else {
+                    trigger
+                };
                 let mut visual = visual.borrow_mut();
                 visual.sample = visual.presence.sample_open(
                     open,
@@ -160,6 +269,7 @@ impl RenderOnce for MumoPopover {
                         .child(deferred(PopoverExit {
                             id,
                             bounds,
+                            boundary,
                             anchor,
                             build,
                             sample: visual.sample,
@@ -178,7 +288,19 @@ impl RenderOnce for MumoPopover {
                     .borrow_mut()
                     .take()
                     .map(|build| build(state, window, cx));
-                popup_motion(anchor, opacity, foreground).children(body)
+                let surface = popup_motion(anchor, opacity, foreground).children(body);
+                if let Some((_, available)) = fitted
+                    && self
+                        .preferred_height
+                        .is_some_and(|height| height > available)
+                {
+                    return surface
+                        .id("popover-scroll")
+                        .max_h(available.max(px(0.)))
+                        .overflow_y_scroll()
+                        .into_any_element();
+                }
+                surface.into_any_element()
             })
     }
 }
@@ -189,6 +311,7 @@ impl RenderOnce for MumoPopover {
 struct PopoverExit {
     id: ElementId,
     bounds: Bounds<Pixels>,
+    boundary: Bounds<Pixels>,
     anchor: Anchor,
     build: Content,
     sample: (f32, bool),
@@ -206,8 +329,9 @@ impl RenderOnce for PopoverExit {
                 PopoverState::new(false, cx)
             });
         let content = preview.update(cx, |state, cx| (self.build)(state, window, cx));
+        let boundary = self.boundary;
         Positioner::corner(Anchor::TopLeft, self.bounds.origin)
-            .boundary(overlay_bounds(window))
+            .boundary(boundary)
             .child(
                 popup_motion(self.anchor, opacity, self.foreground)
                     .child(content)

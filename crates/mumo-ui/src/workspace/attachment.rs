@@ -15,6 +15,7 @@ use crate::{
     composer::{AttachmentSupport, ComposerSetupState},
     motion::rgba_alpha,
     settings::SettingsSection,
+    typography::{TextRole, TextRoleExt},
 };
 
 use super::Workspace;
@@ -458,7 +459,7 @@ pub(super) fn file_drop_overlay(
                             )
                             .child(
                                 div()
-                                    .text_size(px(18.))
+                                    .text_role(TextRole::SmallHeading)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(palette.foreground.rgb()))
                                     .child(ui_fmt!(

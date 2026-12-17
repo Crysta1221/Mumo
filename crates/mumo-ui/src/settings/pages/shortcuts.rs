@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     components::tooltip::keycaps,
     settings::{SettingsView, parts, text},
@@ -133,7 +134,7 @@ impl SettingsView {
                     let prompt = ui_text!("settings.shortcuts.recording");
                     button
                         .border_color(rgb(p.ring.rgb()))
-                        .text_size(px(12.))
+                        .text_role(TextRole::ControlCompact)
                         .accessibility_label(prompt)
                         .child(prompt)
                         .on_mouse_down_out(_cx.listener(|this, _, _, cx| this.stop_recording(cx)))

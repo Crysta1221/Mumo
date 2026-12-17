@@ -3,7 +3,7 @@ mod view;
 use crate::components::SmoothScrollExt;
 use std::{cell::Cell, rc::Rc};
 
-use crate::{components::MumoPopover, titlebar::overlay_bounds};
+use super::{MumoPopover, popover::popover_bounds};
 
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, AvailableSpace, Bounds, ElementId, Entity,
@@ -508,7 +508,7 @@ struct ListPopover {
     trigger: ListTrigger,
 }
 
-fn fit_list(
+pub(super) fn fit_list(
     anchor: Anchor,
     preferred_height: Pixels,
     bounds: Bounds<Pixels>,
@@ -548,7 +548,7 @@ impl RenderOnce for ListPopover {
                 self.anchor,
                 self.list.read(cx).preferred_height(),
                 bounds,
-                overlay_bounds(window),
+                popover_bounds(window),
             );
             (anchor, Some(height))
         });

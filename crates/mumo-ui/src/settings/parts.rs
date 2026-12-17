@@ -1,4 +1,5 @@
 use crate::components::SmoothScrollExt;
+use crate::typography::{TextRole, TextRoleExt};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
     ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -78,7 +79,7 @@ pub fn row_copy(
         .gap(px(2.))
         .child(
             div()
-                .text_size(px(14.))
+                .text_role(TextRole::InteractiveItem)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(palette.foreground.rgb()))
                 .child(label.into()),
@@ -86,8 +87,7 @@ pub fn row_copy(
         .when_some(description.filter(|d| !d.is_empty()), |col, desc| {
             col.child(
                 div()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
+                    .text_role(TextRole::Helper)
                     .text_color(rgb(palette.muted_foreground.rgb()))
                     .child(SharedString::from(desc.to_owned())),
             )
@@ -96,7 +96,7 @@ pub fn row_copy(
 
 pub fn field_label(label: impl Into<SharedString>, palette: &ThemePalette) -> Div {
     div()
-        .text_size(px(12.))
+        .text_role(TextRole::Label)
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(palette.muted_foreground.rgb()))
         .child(label.into())
@@ -113,7 +113,7 @@ pub fn empty_note(text: impl Into<SharedString>, palette: &ThemePalette) -> Div 
         .px(px(24.))
         .py(px(28.))
         .text_center()
-        .text_size(px(14.))
+        .text_role(TextRole::UiBody)
         .text_color(rgb(palette.muted_foreground.rgb()))
         .child(icon(I::Info, 32.))
         .child(div().max_w(px(480.)).child(text.into()))

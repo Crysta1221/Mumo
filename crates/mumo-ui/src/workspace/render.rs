@@ -16,12 +16,13 @@ use crate::{
     composer::{AttachmentSupport, ComposerSetupState},
     message::mode_divider,
     motion::{EASE, EASE_OUT, EASE_SETTLE, PresenceTiming, mix_palette, rgba_alpha},
+    typography::{TextRole, TextRoleExt, ui_font},
 };
 use gpui_kit::{
-    AnyElement, Context, Div, ExternalPaths, FontFallbacks, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, Window,
+    AnyElement, Context, Div, ExternalPaths, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, Window,
     base::{FocusTrapElement, Scrollbar},
-    canvas, div, font, hsla,
+    canvas, div, hsla,
     prelude::FluentBuilder as _,
     px, rgb,
 };
@@ -36,13 +37,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct SidebarLayout {
+pub(super) struct SidebarLayout {
     responsive: bool,
     width: f32,
     label_opacity: f32,
     history_opacity: f32,
     sheet_open: f32,
     sheet_scrim: f32,
+}
+
+impl SidebarLayout {
+    pub(super) fn pane_left(&self) -> f32 {
+        if self.responsive { 0. } else { self.width }
+    }
+
+    pub(super) fn pane_radius(&self) -> f32 {
+        if self.responsive { 0. } else { 18. }
+    }
 }
 
 struct FrameViewState<'a> {
@@ -412,10 +423,10 @@ impl Workspace {
             .when_some(title, |header, title| {
                 header.child(with_tooltip(
                     div()
+                        .text_role(TextRole::InteractiveItem)
                         .id("session-title")
                         .truncate()
                         .px(px(8.))
-                        .text_size(px(14.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(title.clone()),
                     "session-title-tip",
@@ -535,7 +546,7 @@ impl Workspace {
                                             .gap(px(2.))
                                             .child(
                                                 div()
-                                                    .text_size(px(13.))
+                                                    .text_role(TextRole::Secondary)
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(rgb(palette.foreground.rgb()))
                                                     .child(ui_fmt!(
@@ -545,8 +556,7 @@ impl Workspace {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(12.))
-                                                    .line_height(px(18.))
+                                                    .text_role(TextRole::Label)
                                                     .text_color(rgb(palette.muted_foreground.rgb()))
                                                     .child(ui_text!(
                                                         "composer.setup.mode_unavailable_desc"
@@ -953,6 +963,7 @@ impl Render for Workspace {
         let body = self.render_body(&frame, window, cx);
 
         div()
+            .text_role(TextRole::UiBody)
             .id("workspace")
             .relative()
             .size_full()
@@ -962,16 +973,7 @@ impl Render for Workspace {
             .overflow_hidden()
             .bg(rgb(palette.background.rgb()))
             .text_color(rgb(palette.foreground.rgb()))
-            .font(gpui_kit::Font {
-                fallbacks: Some(FontFallbacks::from_fonts(vec![
-                    "Yu Gothic UI".into(),
-                    "Meiryo UI".into(),
-                    "Noto Sans CJK JP".into(),
-                ])),
-                ..font("Figtree")
-            })
-            .text_size(px(14.))
-            .line_height(px(21.))
+            .font(ui_font())
             .key_context("Workspace")
             .capture_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
@@ -986,15 +988,11 @@ impl Render for Workspace {
                 root.child(
                     div()
                         .absolute()
-                        .top(crate::titlebar::overlay_bounds(window).top())
-                        .left(px(if sidebar.responsive {
-                            0.
-                        } else {
-                            sidebar.width
-                        }))
+                        .top(crate::window::titlebar::overlay_bounds(window).top())
+                        .left(px(sidebar.pane_left()))
                         .right_0()
                         .bottom_0()
-                        .when(!sidebar.responsive, |surface| surface.rounded_tl(px(18.)))
+                        .rounded_tl(px(sidebar.pane_radius()))
                         .bg(rgb(palette.content.rgb())),
                 )
             })
@@ -1002,7 +1000,7 @@ impl Render for Workspace {
                 root.children(bg_image_layer)
             })
             .when(cfg!(windows), |root| {
-                root.child(crate::titlebar::titlebar(window, self.scheme.is_dark()))
+                root.child(crate::window::titlebar::titlebar(window, self.scheme.is_dark()))
             })
             .child(body)
     }

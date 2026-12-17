@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{ButtonSize, ButtonVariant, mumo_button, mumo_icon_button},
@@ -14,6 +15,7 @@ use mumo_core::theme::ThemePalette;
 
 pub fn input_shell(palette: &ThemePalette, child: impl IntoElement) -> Div {
     div()
+        .text_role(TextRole::UiBody)
         .w_full()
         .min_w_0()
         .rounded_full()

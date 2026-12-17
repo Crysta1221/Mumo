@@ -21,6 +21,7 @@ use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{ButtonSize, ButtonVariant, SmoothScrollExt, mumo_button, mumo_icon_button},
     motion::{EASE_OUT, entrance, rgba_alpha},
+    typography::{TextRole, TextRoleExt},
 };
 
 use super::{DocumentEvent, DocumentView};
@@ -540,11 +541,10 @@ fn passage(label: &'static str, text: String, palette: &ThemePalette) -> Div {
 
 fn passage_box() -> Div {
     div()
+        .text_role(TextRole::Body)
         .relative()
         .rounded(px(8.))
         .p(px(12.))
-        .text_size(px(14.))
-        .line_height(px(22.75))
 }
 
 fn passage_outline(color: Hsla) -> impl gpui_kit::IntoElement {
@@ -582,7 +582,7 @@ fn passage_outline(color: Hsla) -> impl gpui_kit::IntoElement {
 
 fn passage_label(label: &'static str, palette: &ThemePalette) -> Div {
     div()
-        .text_size(px(12.))
+        .text_role(TextRole::Label)
         .text_color(rgb(palette.muted_foreground.rgb()))
         .child(label)
 }

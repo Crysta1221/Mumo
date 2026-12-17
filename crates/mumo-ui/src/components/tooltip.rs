@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Instant};
 
 use gpui_kit::{
@@ -16,7 +17,7 @@ use mumo_core::theme::ThemePalette;
 use crate::{
     motion::{EASE_OUT, EASE_SETTLE, PresenceState, PresenceTiming, mix, rgba_alpha},
     theme,
-    titlebar::overlay_bounds,
+    window::titlebar::overlay_bounds,
 };
 
 /// Render keyboard shortcut keycaps (`Ctrl + 1`, etc.).
@@ -51,7 +52,7 @@ pub fn keycaps<'a>(
                 div()
                     .relative()
                     .top(px(-0.75))
-                    .text_size(px(12.))
+                    .text_role(TextRole::ControlCompact)
                     .text_color(text)
                     .child("+"),
             );
@@ -68,8 +69,7 @@ pub fn keycaps<'a>(
             .px(px(4.))
             .rounded(px(6.))
             .when(on_dark_tooltip, |cap| cap.rounded_full())
-            .text_size(px(12.))
-            .line_height(px(16.))
+            .text_role(TextRole::ControlCompact)
             .child(SharedString::from(key.to_owned()));
         row = row.child(cap);
     }
@@ -166,6 +166,18 @@ fn in_hover_gap(trigger: Bounds<Pixels>, popup: Bounds<Pixels>, position: Point<
                 .contains(&position.y))
 }
 
+const TOOLTIP_MARGIN: Pixels = px(4.);
+const TOOLTIP_MAX_WIDTH: Pixels = px(320.);
+
+fn tooltip_max_width(viewport_width: Pixels) -> Pixels {
+    (viewport_width - TOOLTIP_MARGIN * 2.).clamp(px(0.), TOOLTIP_MAX_WIDTH)
+}
+
+fn tooltip_label(label: SharedString) -> Div {
+    // A raw text node in a flex row can keep its intrinsic width past the popup cap.
+    div().min_w_0().whitespace_normal().child(label)
+}
+
 impl Render for MumoTooltipView {
     fn render(
         &mut self,
@@ -193,32 +205,33 @@ impl Render for MumoTooltipView {
         };
         let motion = if reduced { 1. } else { progress };
         let scale = mix(0.97, 1.0, motion);
+        let boundary = overlay_bounds(window);
         let body = BaseTooltip::new(self.id.clone())
             .opacity(progress)
             .flex()
             .items_center()
             .gap(px(6. * scale))
-            .max_w(px(320.))
+            .max_w(tooltip_max_width(boundary.size.width))
             .rounded(px(16. * scale))
             .bg(rgb(palette.foreground.rgb()))
             .text_color(rgb(palette.background.rgb()))
             .pl(px(12. * scale))
             .pr(px(if has_keys { 6. } else { 12. } * scale))
             .py(px(6. * scale))
-            .text_size(px(12. * scale))
-            .line_height(px(16. * scale))
+            .text_size(px(TextRole::Tooltip.size() * scale))
+            .line_height(px(TextRole::Tooltip.line_height() * scale))
             .font_weight(FontWeight::NORMAL)
-            .child(self.label.clone())
+            .child(tooltip_label(self.label.clone()))
             .when(has_keys, |box_el| {
-                box_el.child(shortcut_badge(self.keys, true, &palette))
+                box_el.child(shortcut_badge(self.keys, true, &palette).flex_shrink_0())
             });
         let popup = self.popup.clone();
         deferred(
             Positioner::side(trigger)
                 .placement(self.placement)
                 .offset(px(mix(2., 4., motion)))
-                .margin(px(4.))
-                .boundary(overlay_bounds(window))
+                .margin(TOOLTIP_MARGIN)
+                .boundary(boundary)
                 .on_position(move |position| popup.set(Some(position.bounds)))
                 .when(self.open, |positioner| positioner.occlude())
                 .child(body),

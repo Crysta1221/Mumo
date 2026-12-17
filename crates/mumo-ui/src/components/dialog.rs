@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
@@ -194,6 +195,11 @@ impl RenderOnce for MumoDialog {
                 .shadow_none(),
         };
         panel = panel.child(self.content);
+        let panel = if self.size == DialogSize::Settings {
+            super::popover::settings_scope(panel.into_any_element(), window, cx)
+        } else {
+            panel.into_any_element()
+        };
 
         let command_top = (f32::from(viewport.height) * 0.12).max(24.0);
 
@@ -256,15 +262,14 @@ pub(crate) fn confirm_delete_dialog(
                 .gap(px(6.))
                 .child(
                     div()
-                        .text_size(px(17.))
+                        .text_role(TextRole::SmallHeading)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.foreground.rgb()))
                         .child(title.into()),
                 )
                 .children((!description.is_empty()).then(|| {
                     div()
-                        .text_size(px(13.))
-                        .line_height(px(20.))
+                        .text_role(TextRole::Secondary)
                         .text_color(rgb(palette.muted_foreground.rgb()))
                         .child(description)
                 })),

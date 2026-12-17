@@ -3,6 +3,7 @@ use crate::{
     assets::{PhosphorIcon as I, icon, spinning_svg},
     components::{ButtonSize, ButtonVariant, SmoothScrollExt, WheelScroll, mumo_button},
     motion::rgba_alpha,
+    typography::{TextRole, TextRoleExt},
 };
 use gpui_kit::{
     Context, CursorStyle, Div, Focusable as _, InteractiveElement, IntoElement, MouseButton,
@@ -188,8 +189,7 @@ impl DocumentView {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(12.))
-                                                        .line_height(px(16.))
+                                                        .text_role(TextRole::ControlCompact)
                                                         .text_color(rgb(this
                                                             .palette
                                                             .muted_foreground
@@ -257,12 +257,12 @@ impl DocumentView {
         if self.compare && visible.start == 0 {
             pages = pages.child(
                 div()
+                    .text_role(TextRole::Label)
                     .absolute()
                     .top(px(PADDING))
                     .left(px((content_width - row_width) / 2.))
                     .flex()
                     .gap(px(COLUMN_GAP))
-                    .text_size(px(12.))
                     .text_color(rgb(self.palette.muted_foreground.rgb()))
                     .children(
                         [

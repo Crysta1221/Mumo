@@ -1,5 +1,6 @@
 use crate::components::MumoPopover;
 use crate::components::SmoothScrollExt;
+use crate::typography::{TextRole, TextRoleExt};
 
 use std::rc::Rc;
 
@@ -193,7 +194,7 @@ impl RenderOnce for MumoSelect {
                 .border_1()
                 .border_color(control_border)
                 .bg(if open { open_fill } else { idle_bg })
-                .text_size(px(14.))
+                .text_role(TextRole::Control)
                 .when_some(min_w, |d, w| d.min_w(px(w)))
                 .when_some(width, |d, w| d.w(px(w)))
                 .when(full_width, |d| d.w_full())
@@ -207,7 +208,6 @@ impl RenderOnce for MumoSelect {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .line_height(px(20.))
                         .text_color(if is_placeholder { muted_fg } else { fg })
                         .child(shown_text.clone()),
                 )
@@ -243,7 +243,9 @@ impl RenderOnce for MumoSelect {
         let on_change = self.on_change;
         let ring_color = rgba_alpha(palette.foreground, if dark { 0.10 } else { 0.05 });
         let item_hover = hover_bg(&palette);
-        let min_menu_w = width.or(min_w).unwrap_or(144.0);
+        let available = super::popover::popover_bounds(window).size;
+        let menu_height = px(288.).min(available.height);
+        let min_menu_w = px(width.or(min_w).unwrap_or(144.0)).min(available.width);
         let popup_id = crate::components::keyed_id("mumo-select-popover", &self.id);
         let opt_base_id = crate::components::keyed_id("mumo-select-opt", &self.id);
         let scroll_body_id = crate::components::keyed_id("mumo-select-scroll-body", &self.id);
@@ -277,7 +279,7 @@ impl RenderOnce for MumoSelect {
                             .py(px(8.))
                             .pl(px(12.))
                             .pr(px(32.))
-                            .text_size(px(14.))
+                            .text_role(TextRole::Control)
                             .text_color(rgb(palette.popover_foreground.rgb()))
                             .when(is_selected, |d| d.font_weight(FontWeight::MEDIUM))
                             .when(opt_disabled, |d| d.opacity(0.50))
@@ -301,7 +303,6 @@ impl RenderOnce for MumoSelect {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .line_height(px(20.))
                                     .child(label),
                             )
                             .when(is_selected, |d| {
@@ -319,8 +320,9 @@ impl RenderOnce for MumoSelect {
                 }
 
                 div()
-                    .min_w(px(min_menu_w))
-                    .max_h(px(288.))
+                    .min_w(min_menu_w)
+                    .max_w(available.width)
+                    .max_h(menu_height)
                     .rounded(px(18.))
                     .bg(rgb(palette.popover.rgb()))
                     .text_color(rgb(palette.popover_foreground.rgb()))
@@ -331,11 +333,11 @@ impl RenderOnce for MumoSelect {
                     .child(
                         div()
                             .relative()
-                            .max_h(px(288.))
+                            .max_h(menu_height)
                             .child(
                                 div()
                                     .id(scroll_body_id.clone())
-                                    .max_h(px(288.))
+                                    .max_h(menu_height)
                                     .overflow_y_scroll()
                                     .smooth_scroll(&scroll)
                                     .child(list),

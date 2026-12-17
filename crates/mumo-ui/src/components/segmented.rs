@@ -1,3 +1,4 @@
+use crate::typography::{TextRole, TextRoleExt};
 use std::{
     rc::Rc,
     time::{Duration, Instant},
@@ -36,11 +37,11 @@ impl SegmentedSize {
         }
     }
 
-    const fn text_px(self) -> f32 {
+    const fn text_role(self) -> TextRole {
         match self {
-            Self::Sm => 12.0,
-            Self::Default => 13.0,
-            Self::Lg => 14.0,
+            Self::Sm => TextRole::ControlCompact,
+            Self::Default => TextRole::Secondary,
+            Self::Lg => TextRole::Control,
         }
     }
 }
@@ -177,7 +178,7 @@ impl RenderOnce for SegmentedControl {
             fg
         };
         let item_h = self.size.item_height_px();
-        let item_text = self.size.text_px();
+        let item_text = self.size.text_role();
 
         let rail_state = state.clone();
         let mut root = div()
@@ -238,7 +239,7 @@ impl RenderOnce for SegmentedControl {
                     .px(px(12.))
                     .rounded_full()
                     .when(!disabled, |btn| btn.cursor_pointer())
-                    .text_size(px(item_text))
+                    .text_role(item_text)
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {

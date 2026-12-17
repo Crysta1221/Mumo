@@ -9,6 +9,7 @@ use crate::{
     components::{SelectOption, SelectSize, mumo_segmented, mumo_select, mumo_switch},
     composer::mode_label,
     motion::{hover_bg, rgba_alpha},
+    typography::{TextRole, TextRoleExt},
 };
 use gpui_kit::{
     Anchor, AnyElement, App, Axis, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
@@ -124,6 +125,7 @@ fn patch_setting(
 fn render_translation_only_notice(palette: &ThemePalette) -> Div {
     div().pt(px(16.)).child(
         div()
+            .text_role(TextRole::Label)
             .flex()
             .items_start()
             .gap(px(8.))
@@ -131,8 +133,6 @@ fn render_translation_only_notice(palette: &ThemePalette) -> Div {
             .py(px(10.))
             .rounded(px(16.))
             .bg(rgba_alpha(palette.muted, 0.60))
-            .text_size(px(12.))
-            .line_height(px(18.))
             .text_color(rgb(palette.muted_foreground.rgb()))
             .child(div().pt(px(1.)).child(icon(I::Info, 15.)))
             .child(ui_text!(
@@ -152,7 +152,7 @@ fn render_approach_cards(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -
         .gap(px(8.))
         .child(
             div()
-                .text_size(px(14.))
+                .text_role(TextRole::InteractiveItem)
                 .font_weight(FontWeight::MEDIUM)
                 .when(translation_only, |el| el.opacity(0.5))
                 .child(ui_text!("mode_settings.translation.approach_label")),
@@ -242,8 +242,8 @@ fn render_approach_cards(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -
                                     )
                                     .child(
                                         div()
+                                            .text_role(TextRole::InteractiveItem)
                                             .flex_1()
-                                            .text_size(px(14.))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(preferences::label(val)),
                                     )
@@ -261,8 +261,7 @@ fn render_approach_cards(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
-                                    .line_height(px(17.))
+                                    .text_role(TextRole::Helper)
                                     .text_color(rgb(palette.muted_foreground.rgb()))
                                     .child(desc),
                             )
@@ -282,7 +281,7 @@ fn render_common_section(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -
         .py(px(16.))
         .child(
             div()
-                .text_size(px(12.))
+                .text_role(TextRole::Label)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.muted_foreground.rgb()))
                 .child(ui_text!("mode_settings.options.settings")),
@@ -298,7 +297,7 @@ fn render_common_section(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -
                 .when(state.detail_disabled, |el| el.opacity(0.5))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_role(TextRole::InteractiveItem)
                         .font_weight(FontWeight::MEDIUM)
                         .child(ui_text!("mode_settings.options.detail")),
                 )
@@ -435,8 +434,8 @@ fn render_mode_section(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -> 
         .border_color(rgba_alpha(palette.border, 0.5))
         .child(
             div()
+                .text_role(TextRole::Label)
                 .mb(px(4.))
-                .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.muted_foreground.rgb()))
                 .child(ui_fmt!(
@@ -491,7 +490,7 @@ fn render_mode_section(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -> 
                     .when(field_disabled, |el| el.opacity(0.5))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_role(TextRole::InteractiveItem)
                             .font_weight(FontWeight::MEDIUM)
                             .child(label),
                     )
@@ -559,14 +558,14 @@ fn switch_row(
                 .gap(px(2.))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_role(TextRole::InteractiveItem)
                         .font_weight(FontWeight::MEDIUM)
                         .child(label),
                 )
                 .when_some(desc, |col, text| {
                     col.child(
                         div()
-                            .text_size(px(12.))
+                            .text_role(TextRole::Helper)
                             .text_color(rgb(palette.muted_foreground.rgb()))
                             .child(text),
                     )

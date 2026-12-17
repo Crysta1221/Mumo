@@ -40,13 +40,13 @@ Never hardcode raw hex or RGB colors in UI views. Always consume semantic tokens
 
 - **Primary Font**: `Figtree`, loaded from static TTF weight instances in `assets/fonts/Figtree-*.ttf` (`MumoAssets` explicitly excludes `Figtree-Variable.ttf` so native font matching selects exact weights).
 - **CJK / System Fallback Stack**: `["Yu Gothic UI", "Meiryo UI", "Noto Sans CJK JP"]`, configured on the workspace root.
-- **Type Scale**:
-  - Base body text: `14px` / `21px` line-height (`FontWeight::NORMAL` / `MEDIUM`).
-  - Page & dialog titles: `16px–26px` (`FontWeight::SEMIBOLD`).
-  - Settings row titles: `14px` (`FontWeight::MEDIUM`, `foreground`).
-  - Row descriptions & helper text: `12px–13px` / `17px–20px` line-height (`muted_foreground`).
-  - Form field labels & section eyebrows: `12px` (`FontWeight::BOLD` or `SEMIBOLD`, `muted_foreground`).
-  - Badges & compact pills: `11px` (`FontWeight::SEMIBOLD`).
+- **Type scale**: Use `mumo_ui::typography::TextRole` for text size and line-height together. Apply the role to the text child of a button, where it overrides the button's default line height. Set weight and color where their meaning depends on the state.
+  - `Body` (16/24): chat and translation prose, user messages, composer text, and readable document passages. `SupportingProse` (15/24) is used for correction feedback and notes. Translation notes and back-translation checks use `ResultBullet` (14/24).
+  - `UiBody` and `InteractiveItem` (14/21), `Control` (14/20), `Secondary` (13/20): standard UI copy, list names, controls, and secondary details.
+  - `Helper` (12/17), `Label` (12/18), `Caption` (11/17), `CompactBadge` (11/15): help, labels, captions, and pills.
+  - `ControlCompact` and `Tooltip` (12/16); `CardTab` (13/20) for result-card tabs.
+  - Headings use `Lead` (15/22), `SectionHeading` (16/22), `SmallHeading` (17/24), `Subheading` (18/25), `PageHeading` (20/28), `StepHeading` (21/28), or `HeroHeading` (26/34). `QuizPrompt` (17/30) is also used for featured examples and correction text.
+  - Use `ui_font()` for application surfaces and their text measurements. Windows caption controls, graphic icons, rendered PDF pages, and in-place Snapshot glyphs use their own metrics.
 
 ## 3. Iconography & Visual Assets
 

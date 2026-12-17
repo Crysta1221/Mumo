@@ -1,4 +1,5 @@
 use super::*;
+use crate::typography::{TextRole, TextRoleExt};
 
 impl SettingsView {
     pub(in super::super) fn provider_editor_subpage(
@@ -264,7 +265,7 @@ impl SettingsView {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_role(TextRole::InteractiveItem)
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()
                             .child(SharedString::from(header_name.to_owned())),
@@ -272,7 +273,7 @@ impl SettingsView {
                     .when(header_name != kind_label(ed.kind), |header| {
                         header.child(
                             div()
-                                .text_size(px(12.))
+                                .text_role(TextRole::Helper)
                                 .text_color(rgb(p.muted_foreground.rgb()))
                                 .child(kind_label(ed.kind)),
                         )

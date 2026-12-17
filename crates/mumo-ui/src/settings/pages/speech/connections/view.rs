@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::{dialog::confirm_delete_dialog, input::ApiKeyAction};
+use crate::typography::{TextRole, TextRoleExt};
 
 impl SettingsView {
     pub(in super::super) fn speech_editor_subpage(
@@ -37,8 +38,7 @@ impl SettingsView {
         if let Some(hint) = hint {
             body.push(
                 div()
-                    .text_size(px(12.))
-                    .line_height(px(18.))
+                    .text_role(TextRole::Helper)
                     .text_color(rgb(p.muted_foreground.rgb()))
                     .child(SharedString::from(hint.to_owned()))
                     .into_any_element(),
@@ -131,7 +131,7 @@ impl SettingsView {
             ))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_role(TextRole::InteractiveItem)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(SharedString::from(ed.initial.name.clone())),
             )

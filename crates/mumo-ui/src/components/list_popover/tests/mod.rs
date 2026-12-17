@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn theme_menu_flips_only_when_the_rows_do_not_fit_below() {
+    let panel = Bounds::new(point(px(80.), px(100.)), size(px(640.), px(500.)));
+    let button = Bounds::new(point(px(640.), px(450.)), size(px(32.), px(32.)));
+    assert_eq!(
+        fit_list(Anchor::TopRight, px(82.), button, panel).0,
+        Anchor::TopRight
+    );
+    assert_eq!(
+        fit_list(Anchor::TopRight, px(154.), button, panel).0,
+        Anchor::BottomRight
+    );
+}
+
+#[test]
 fn list_uses_the_preferred_side_when_it_fits() {
     let viewport = Bounds::new(point(px(0.), px(36.)), size(px(640.), px(604.)));
     let trigger = Bounds::new(point(px(20.), px(410.)), size(px(136.), px(32.)));
