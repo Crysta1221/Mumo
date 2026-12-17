@@ -84,7 +84,10 @@ impl Workspace {
         let (main_opacity, panel_fill) = chat_layers(expanded, opacity);
         // GPUI applies the request against this frame's measured scroll range.
         // Include the final animation frame and instant (reduced motion) resize.
-        if chat.open && panel_size_changed(&mut chat.panel_size, (panel_width, panel_height)) {
+        if chat.open
+            && panel_size_changed(&mut chat.panel_size, (panel_width, panel_height))
+            && crate::workspace::render::near_bottom(&chat.scroll)
+        {
             chat.scroll.scroll_to_bottom();
         }
         let transcript_extent = chat.scroll_extent.clone();
@@ -298,7 +301,10 @@ impl Workspace {
                                     let max = transcript_scroll.max_offset().y;
                                     let previous = transcript_extent.replace(max);
                                     let offset = transcript_scroll.offset();
-                                    if previous != max && offset.y != -max {
+                                    if previous != max
+                                        && should_follow(previous, offset.y)
+                                        && offset.y != -max
+                                    {
                                         window.defer(cx, move |window, _| {
                                             if transcript_scroll.offset() == offset
                                                 && transcript_scroll.max_offset().y == max
@@ -366,6 +372,17 @@ impl Workspace {
         };
         Some((panel, main_opacity))
     }
+}
+
+fn should_follow(previous: gpui_kit::Pixels, offset: gpui_kit::Pixels) -> bool {
+    previous + offset <= px(80.)
+}
+
+#[test]
+fn transcript_follows_only_when_near_the_previous_bottom() {
+    assert!(should_follow(px(400.), px(-320.)));
+    assert!(!should_follow(px(400.), px(-319.)));
+    assert!(should_follow(px(0.), px(0.)));
 }
 
 fn chat_layers(expanded: f32, presence: f32) -> (f32, f32) {

@@ -41,7 +41,7 @@
   "setup.mode_unavailable_desc": "翻訳専用モデルのみ設定されています。チャットや学習を使うには対応モデルを追加してください。",
   "setup.add_compatible_model": "対応モデルを追加",
   "setup.return_to_translate": "翻訳に戻る",
-  "languages.auto_swap_unavailable": "{src_label}が「自動」のときは入れ替えできません",
+  "languages.auto_swap_unavailable": "{src_label}が「自動判定」のときは入れ替えできません",
   "languages.swap": "入れ替え",
   "model_picker.manage": "モデルを管理",
   "model_picker.empty": "モデルがありません",

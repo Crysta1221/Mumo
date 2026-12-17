@@ -7,8 +7,8 @@ use std::{
 };
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels, ScrollHandle, Subscription, Window,
-    WindowAppearance, base::input::InputState,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels, ScrollHandle,
+    Subscription, Window, WindowAppearance, base::input::InputState,
 };
 use mumo_core::{
     byok::{
@@ -302,6 +302,8 @@ impl Workspace {
                         document.update(cx, |document, cx| {
                             document.show_toast(error.clone(), ToastTone::Error, cx);
                         });
+                    } else if let Some(chat) = this.quiz_chat.as_mut().filter(|chat| chat.open) {
+                        chat.error = Some(error.clone());
                     } else {
                         this.show_chat_error(error.clone(), cx);
                     }
@@ -328,8 +330,7 @@ impl Workspace {
                             // preserving the user's draft text and restoring composer focus without auto-sending.
                             this.settings = this.services.settings();
                             this.reload_models(window, cx);
-                            this.composer
-                                .update(cx, |composer, cx| composer.focus(window, cx));
+                            this.focus_composer(window, cx);
                         }
                     }
                     cx.notify();
@@ -461,6 +462,8 @@ impl Workspace {
     pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = &self.onboarding_view {
             view.read(cx).focus_handle(cx).focus(window, cx);
+        } else if let Some(chat) = self.quiz_chat.as_ref().filter(|chat| chat.open) {
+            chat.draft.focus_handle(cx).focus(window, cx);
         } else {
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
@@ -603,6 +606,20 @@ impl Workspace {
             }
             SettingsChange::General => {
                 crate::i18n::apply_settings(&self.settings);
+                for input in self.quiz_ui.values().filter_map(|ui| ui.input.as_ref()) {
+                    input.field.update(cx, |state, cx| {
+                        state.set_placeholder(
+                            ui_text!("workspace.reply.quiz_answer_placeholder"),
+                            window,
+                            cx,
+                        )
+                    });
+                }
+                if let Some(chat) = &self.quiz_chat {
+                    chat.draft.update(cx, |state, cx| {
+                        state.set_placeholder(ui_text!("messages.quiz.placeholder"), window, cx)
+                    });
+                }
                 self.refresh_composer(window, cx);
             }
             SettingsChange::Speech | SettingsChange::Glossary | SettingsChange::Styles => {
@@ -733,9 +750,11 @@ impl Workspace {
             .settings_view
             .as_ref()
             .and_then(|view| view.read(cx).theme_preview_palette())
-            .or_else(|| self.onboarding_view.as_ref().map(|view| {
-                view.read(cx).theme_preview_palette(window.appearance())
-            }))
+            .or_else(|| {
+                self.onboarding_view
+                    .as_ref()
+                    .map(|view| view.read(cx).theme_preview_palette(window.appearance()))
+            })
             .unwrap_or_else(|| {
                 let scheme = color_scheme(&self.settings, window.appearance());
                 (scheme, resolve_palette(&self.settings, scheme))

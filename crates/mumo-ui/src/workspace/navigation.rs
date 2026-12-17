@@ -37,6 +37,13 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|rename| rename.input.focus_handle(cx).is_focused(window))
         {
+            if self
+                .history_rename
+                .as_ref()
+                .is_some_and(|rename| rename.input.read(cx).is_composing())
+            {
+                return false;
+            }
             self.finish_history_rename(false, true, window, cx);
             return true;
         }
@@ -52,7 +59,10 @@ impl Workspace {
             return close_shortcut;
         }
         if let Some(chat) = &self.quiz_chat {
-            if keys.key == "escape" && !chat.composing(cx) {
+            if chat.composing(cx) {
+                return false;
+            }
+            if keys.key == "escape" {
                 self.close_quiz_chat(window, cx);
                 return true;
             }
@@ -158,8 +168,7 @@ impl Workspace {
                 });
             })
             .detach();
-            self.composer
-                .update(cx, |composer, cx| composer.focus(window, cx));
+            self.focus_composer(window, cx);
             cx.notify();
         }
     }

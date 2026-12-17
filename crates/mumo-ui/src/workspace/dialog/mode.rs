@@ -483,6 +483,7 @@ fn render_mode_section(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -> 
             section = section.child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(px(16.))

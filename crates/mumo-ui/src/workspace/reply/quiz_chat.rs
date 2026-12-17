@@ -33,14 +33,14 @@ use std::{
 };
 
 pub(in crate::workspace) struct QuizChat {
-    open: bool,
+    pub(in crate::workspace) open: bool,
     maximized: bool,
     presence: PresenceState,
     expansion: Transition<1>,
     location: ReplyLocation,
     focus: FocusHandle,
     selection_scope: TextSelectionScopeId,
-    draft: Entity<TextareaState>,
+    pub(in crate::workspace) draft: Entity<TextareaState>,
     _events: Subscription,
     draft_scroll: ScrollHandle,
     enter_to_send: bool,
@@ -49,7 +49,7 @@ pub(in crate::workspace) struct QuizChat {
     panel_size: Option<(f32, f32)>,
     turns: Vec<QuizExchange>,
     pending: Option<Pending>,
-    error: Option<String>,
+    pub(in crate::workspace) error: Option<String>,
     arrived_at: Option<Instant>,
 }
 
@@ -244,7 +244,6 @@ impl Workspace {
                     {
                         stream.update(cx, |stream, cx| stream.update_output(&delta, None, cx));
                         if !delta.is_empty() {
-                            chat.scroll.scroll_to_bottom();
                             cx.notify();
                         }
                     }
@@ -261,7 +260,6 @@ impl Workspace {
                     return;
                 };
                 chat.pending = None;
-                chat.scroll.scroll_to_bottom();
                 let answer = match result.map(|outcome| outcome.map(|output| output.reply)) {
                     Ok(Ok(HarnessReplyOutput::Answer {
                         markdown,

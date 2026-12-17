@@ -248,6 +248,7 @@ impl Render for Composer {
         let controls = div()
             .id("composer-controls")
             .flex()
+            .flex_wrap()
             .gap(px(4.))
             .items_center()
             .px(px(12.))

@@ -90,6 +90,9 @@ impl Workspace {
         self.palette = mix_palette(&self.palette_from, &self.palette_target, p_t);
 
         let responsive = window.viewport_size().width < px(SIDEBAR_BREAKPOINT);
+        if !responsive && self.sidebar_sheet_open {
+            self.close_sidebar_sheet(window, cx);
+        }
         let ([side_open], sidebar_moving) = self.sidebar_motion.sample(
             now,
             if reduce_motion {
@@ -425,6 +428,7 @@ impl Workspace {
                     div()
                         .text_role(TextRole::InteractiveItem)
                         .id("session-title")
+                        .min_w_0()
                         .truncate()
                         .px(px(8.))
                         .font_weight(FontWeight::MEDIUM)
@@ -686,42 +690,47 @@ impl Workspace {
                             .child(self.composer.clone()),
                     )
             } else {
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .pb(px(48.))
-                    .gap(px(8.))
-                    .child(
-                        empty_headline("empty-headline", self.mode, &palette).animate(
-                            crate::settings::empty_headline_animation_enabled(&self.settings),
+                div().flex_1().min_h_0().child(
+                    div()
+                        .id("empty-conversation-scroll")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_h_full()
+                                .items_center()
+                                .justify_center()
+                                .py(px(16.))
+                                .gap(px(8.))
+                                .child(
+                                    empty_headline("empty-headline", self.mode, &palette).animate(
+                                        crate::settings::empty_headline_animation_enabled(
+                                            &self.settings,
+                                        ),
+                                    ),
+                                )
+                                .children(mode_unavailable_banner)
+                                .child(
+                                    div()
+                                        .relative()
+                                        .w_full()
+                                        .max_w(px(768.))
+                                        .child(self.composer.clone())
+                                        .child(
+                                            div()
+                                                .mt(px(-2.))
+                                                .flex()
+                                                .flex_wrap()
+                                                .justify_center()
+                                                .px(px(16.))
+                                                .gap(px(8.))
+                                                .children(self.starters(cx)),
+                                        ),
+                                ),
                         ),
-                    )
-                    .children(mode_unavailable_banner)
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .max_w(px(768.))
-                            .child(self.composer.clone())
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_full()
-                                    .left_0()
-                                    .right_0()
-                                    .mt(px(-2.))
-                                    .flex()
-                                    .flex_wrap()
-                                    .justify_center()
-                                    .px(px(16.))
-                                    .gap(px(8.))
-                                    .children(self.starters(cx)),
-                            ),
-                    )
+                )
             });
 
         div()
@@ -877,7 +886,8 @@ impl Workspace {
                 .child(onboarding.clone());
         }
 
-        let drop_blocked = self.quiz_chat.is_some() || self.loading.is_some()
+        let drop_blocked = self.quiz_chat.is_some()
+            || self.loading.is_some()
             || self.reading_attachment
             || self.onboarding_view.is_some()
             || self
@@ -1011,7 +1021,7 @@ impl Render for Workspace {
                 root.children(bg_image_layer)
             })
             .when(cfg!(windows), |root| {
-                root.child(crate::window::titlebar::titlebar(window, self.scheme.is_dark()))
+                root.child(crate::window::titlebar::titlebar(window, &self.palette))
             })
             .child(body)
     }

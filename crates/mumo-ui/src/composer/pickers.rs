@@ -175,8 +175,16 @@ impl Composer {
                         .flex_shrink_0()
                         .bg(rgb(palette.border.rgb())),
                 )
-                .child(self.picker(PickerKind::LearnKind, cx))
-                .child(self.picker(PickerKind::LearnLevel, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(self.picker(PickerKind::LearnKind, cx)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(self.picker(PickerKind::LearnLevel, cx)),
+                )
                 .into_any_element()
         } else {
             let now = Instant::now();
@@ -393,7 +401,14 @@ fn render_picker_button(props: PickerButtonProps<'_>) -> gpui_kit::base::Button 
             .pr(px(10.))
             .text_role(TextRole::Secondary)
             .font_weight(FontWeight::NORMAL)
-            .accessibility_label(format!("{title}：{label}"))
+            .accessibility_label(format!(
+                "{title}{}{label}",
+                if crate::i18n::current_locale_id() == "ja" {
+                    "："
+                } else {
+                    ": "
+                }
+            ))
             .text_color(fg);
         if matches!(kind, PickerKind::Source | PickerKind::Target) && mode != Mode::Learn {
             s = s.w_full();

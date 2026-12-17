@@ -202,7 +202,9 @@ impl Render for ListPopoverList {
         }
 
         div()
-            .id(SharedString::from(format!("list-popover-surface-{scope:?}")))
+            .id(SharedString::from(format!(
+                "list-popover-surface-{scope:?}"
+            )))
             .when(!show_search, |surface| {
                 surface.track_focus(&self.list_focus)
             })
@@ -217,7 +219,7 @@ impl Render for ListPopoverList {
             .shadow_lg()
             .overflow_hidden()
             .capture_key_down(cx.listener(move |list, key: &KeyDownEvent, window, cx| {
-                let count = list.visible.rows.len();
+                let count = list.visible.rows.len() + usize::from(list.footer_label.is_some());
                 if count == 0 || (show_search && list.search.read(cx).is_composing()) {
                     return;
                 }
@@ -231,6 +233,16 @@ impl Render for ListPopoverList {
                         .and_then(|index| index.checked_sub(1))
                         .unwrap_or(count - 1),
                     "down" => from.map_or(0, |index| (index + 1) % count),
+                    "enter"
+                        if list.key_nav_active
+                            && list.highlighted == list.visible.rows.len()
+                            && list.footer_label.is_some() =>
+                    {
+                        list.trigger_footer(window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        return;
+                    }
                     "enter" if !show_search && list.key_nav_active => {
                         if let Some(id) = list.highlighted_item().map(|item| item.id.clone()) {
                             list.pick(id, window, cx);
@@ -281,6 +293,7 @@ impl Render for ListPopoverList {
             }))
             .when_some(self.footer_label.clone(), |root, footer| {
                 let footer_icon = self.footer_icon;
+                let focused = self.key_nav_active && self.highlighted == self.visible.rows.len();
                 root.child(
                     div()
                         .mt(px(4.))
@@ -300,6 +313,7 @@ impl Render for ListPopoverList {
                                 .text_role(TextRole::Control)
                                 .text_color(rgb(palette.muted_foreground.rgb()))
                                 .hover(move |s| s.bg(hover).text_color(fg))
+                                .when(focused, |s| s.bg(hover).text_color(fg))
                                 .when_some(footer_icon, |row, glyph| {
                                     row.child(div().flex_shrink_0().child(icon(glyph, 16.)))
                                 })

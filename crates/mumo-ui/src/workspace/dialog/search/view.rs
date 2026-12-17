@@ -307,6 +307,16 @@ fn handle_search_key_down(
     cx: &mut Context<Workspace>,
 ) {
     let key = key.keystroke.key.as_str();
+    if key == "escape"
+        && this
+            .dialog
+            .as_ref()
+            .and_then(|dialog| dialog.entry.as_ref())
+            .is_some_and(|input| input.read(cx).is_composing())
+    {
+        cx.stop_propagation();
+        return;
+    }
     if !matches!(key, "up" | "down" | "enter") {
         return;
     }
@@ -388,6 +398,8 @@ fn render_search_footer(query: &str, count: usize, palette: &ThemePalette) -> Di
     div()
         .text_role(TextRole::Label)
         .flex()
+        .flex_wrap()
+        .gap(px(6.))
         .items_center()
         .justify_between()
         .flex_shrink_0()
@@ -406,6 +418,7 @@ fn render_search_footer(query: &str, count: usize, palette: &ThemePalette) -> Di
                 .flex()
                 .items_center()
                 .gap(px(12.))
+                .flex_wrap()
                 .child(
                     div()
                         .flex()

@@ -66,7 +66,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dispatch_turn(text, drill, false, window, cx);
+        self.dispatch_turn(text, drill, drill.is_some(), window, cx);
     }
 
     pub(super) fn send_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -118,7 +118,7 @@ impl Workspace {
         };
         let reference = active_model_snap.reference.clone();
         let mut input = turn_config::run_input(
-            self.mode,
+            turn_mode,
             &self.settings,
             text.clone(),
             self.session
@@ -127,11 +127,15 @@ impl Workspace {
             |mode| self.active_model(mode).cloned(),
         );
         if let Some(kind) = drill {
+            input.auto_mode = false;
             input.current_mode = ModeId::Learn;
             input.mode_targets.learn.learn_kind = Some(kind);
         }
-        let quote = self.quote.take();
-        let origin_target = self.quote_origin_target.take();
+        let (quote, origin_target) = if drill.is_some() {
+            (None, None)
+        } else {
+            (self.quote.take(), self.quote_origin_target.take())
+        };
         if self.mode == Mode::Translate
             && let Some(q) = &quote
             && q.intent == "adjust"
@@ -364,10 +368,17 @@ impl Workspace {
             }
             _ => None,
         };
-        let selection_index = self.session.as_ref()
+        let selection_index = self
+            .session
+            .as_ref()
             .filter(|session| session.id == session_id)
             .map_or(1, |session| {
-                if retrying && let Some(index) = session.messages.iter().position(|msg| msg.id() == answer_id) {
+                if retrying
+                    && let Some(index) = session
+                        .messages
+                        .iter()
+                        .position(|msg| msg.id() == answer_id)
+                {
                     index
                 } else {
                     session.messages.len() + 1
@@ -375,7 +386,10 @@ impl Workspace {
             });
         let stream = cx.new(|_| {
             crate::message::StreamView::new(
-                self.scheme, turn_mode, learn_kind_label, document,
+                self.scheme,
+                turn_mode,
+                learn_kind_label,
+                document,
                 crate::message::transcript_order(selection_index),
             )
         });
@@ -634,7 +648,10 @@ fn classify_turn_error(raw: &str) -> (&'static str, String) {
 }
 
 fn session_title(text: &str, attached: Option<&str>) -> String {
-    conversation_title(text, attached.unwrap_or(ui_text!("workspace.turn.new_conversation")))
+    conversation_title(
+        text,
+        attached.unwrap_or(ui_text!("workspace.turn.new_conversation")),
+    )
 }
 
 pub(super) fn conversation_title(text: &str, fallback: &str) -> String {

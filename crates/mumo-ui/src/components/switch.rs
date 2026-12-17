@@ -7,7 +7,7 @@ use gpui_kit::{
     App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
     base::Switch, div, px, rgb,
 };
-use mumo_core::theme::{Color, ColorScheme, Oklch, ThemePalette};
+use mumo_core::theme::{ColorScheme, Oklch, ThemePalette};
 
 use crate::motion::{EASE_SETTLE, Transition, mix, mix_color_oklch, rgba_alpha};
 
@@ -62,18 +62,12 @@ impl MumoSwitch {
         self
     }
 
-    pub fn on_toggle(
-        mut self,
-        handler: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(handler));
         self
     }
 
-    pub fn on_change(
-        self,
-        handler: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub fn on_change(self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle(handler)
     }
 }
@@ -123,7 +117,7 @@ impl RenderOnce for MumoSwitch {
         let thumb_unchecked = if self.scheme.is_dark() {
             self.palette.foreground
         } else {
-            Color::WHITE
+            self.palette.card
         };
         let thumb_color = mix_color_oklch(thumb_unchecked, self.palette.primary_foreground, factor);
         let thumb_x = mix(2.0, 18.0, factor);

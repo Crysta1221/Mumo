@@ -41,7 +41,7 @@
   "setup.mode_unavailable_desc": "Only a translation-only model is configured. Add a chat-capable model to use Talk or Learn.",
   "setup.add_compatible_model": "Add Compatible Model",
   "setup.return_to_translate": "Back to Translate",
-  "languages.auto_swap_unavailable": "Cannot swap while {src_label} is set to Auto",
+  "languages.auto_swap_unavailable": "Cannot swap while {src_label} is set to Automatic",
   "languages.swap": "Swap languages",
   "model_picker.manage": "Manage models",
   "model_picker.empty": "No models available",

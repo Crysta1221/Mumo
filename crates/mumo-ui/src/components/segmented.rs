@@ -182,7 +182,7 @@ impl RenderOnce for SegmentedControl {
 
         let rail_state = state.clone();
         let mut root = div()
-            .id(self.id.clone())
+            .id(self.id.clone()).min_w_0()
             .relative()
             .flex()
             .items_center()
@@ -230,7 +230,7 @@ impl RenderOnce for SegmentedControl {
 
             root = root.child(
                 div()
-                    .id(item_id)
+                    .id(item_id).min_w_0()
                     .relative()
                     .flex()
                     .items_center()
@@ -266,7 +266,7 @@ impl RenderOnce for SegmentedControl {
                     .when_some(self.icons.get(index).copied(), |button, glyph| {
                         button.gap(px(6.)).child(icon(glyph, 14.))
                     })
-                    .child(label)
+                    .child(div().min_w_0().truncate().child(label))
                     .child(
                         canvas(
                             move |bounds, _, cx| {

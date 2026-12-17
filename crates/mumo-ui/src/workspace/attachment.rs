@@ -100,7 +100,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AttachmentRequestToken> {
-        if self.reading_attachment
+        if self.quiz_chat.is_some()
+            || self.reading_attachment
             || self.loading.is_some()
             || self.dialog.is_some()
             || self.open_document.is_some()

@@ -1,7 +1,8 @@
 use gpui_kit::{
     Bounds, Div, InteractiveElement, ParentElement, Pixels, StatefulInteractiveElement, Styled,
-    Window, WindowControlArea, div, hsla, point, px, rgb, size,
+    Window, WindowControlArea, div, point, px, rgb, size,
 };
+use mumo_core::theme::{ThemePalette, contrast_ratio};
 
 const HEIGHT: Pixels = px(36.);
 
@@ -14,8 +15,8 @@ pub(crate) fn overlay_bounds(window: &Window) -> Bounds<Pixels> {
     )
 }
 
-pub fn titlebar(window: &Window, dark: bool) -> gpui_kit::Stateful<Div> {
-    let foreground = if dark { rgb(0xffffff) } else { rgb(0) };
+pub fn titlebar(window: &Window, palette: &ThemePalette) -> gpui_kit::Stateful<Div> {
+    let foreground = rgb(palette.foreground.rgb());
     let fade = if window.is_window_active() { 1.0 } else { 0.45 };
     div()
         .id("titlebar")
@@ -23,7 +24,10 @@ pub fn titlebar(window: &Window, dark: bool) -> gpui_kit::Stateful<Div> {
         .flex_shrink_0()
         .w_full()
         .h(HEIGHT)
-        .text_color(gpui_kit::Rgba { a: fade, ..foreground })
+        .text_color(gpui_kit::Rgba {
+            a: fade,
+            ..foreground
+        })
         .child(
             div()
                 .id("caption")
@@ -36,18 +40,44 @@ pub fn titlebar(window: &Window, dark: bool) -> gpui_kit::Stateful<Div> {
                 .text_size(px(12.))
                 .child("Mumo"),
         )
-        .child(caption_button("minimize", '\u{e921}', WindowControlArea::Min, dark))
+        .child(caption_button(
+            "minimize",
+            '\u{e921}',
+            WindowControlArea::Min,
+            palette,
+        ))
         .child(caption_button(
             "maximize",
-            if window.is_maximized() { '\u{e923}' } else { '\u{e922}' },
+            if window.is_maximized() {
+                '\u{e923}'
+            } else {
+                '\u{e922}'
+            },
             WindowControlArea::Max,
-            dark,
+            palette,
         ))
-        .child(caption_button("close", '\u{e8bb}', WindowControlArea::Close, dark))
+        .child(caption_button(
+            "close",
+            '\u{e8bb}',
+            WindowControlArea::Close,
+            palette,
+        ))
 }
 
-fn caption_button(id: &'static str, glyph: char, area: WindowControlArea, dark: bool) -> gpui_kit::Stateful<Div> {
-    let hover = if dark { hsla(0., 0., 1., 0.06) } else { hsla(0., 0., 0., 0.04) };
+fn caption_button(
+    id: &'static str,
+    glyph: char,
+    area: WindowControlArea,
+    palette: &ThemePalette,
+) -> gpui_kit::Stateful<Div> {
+    let hover = crate::motion::hover_bg(palette);
+    let close = palette.destructive;
+    let glyph_color =
+        if contrast_ratio(close, palette.foreground) > contrast_ratio(close, palette.content) {
+            palette.foreground
+        } else {
+            palette.content
+        };
     let is_close = matches!(area, WindowControlArea::Close);
     div()
         .id(id)
@@ -62,7 +92,9 @@ fn caption_button(id: &'static str, glyph: char, area: WindowControlArea, dark: 
         .text_size(px(10.))
         .hover(move |style| {
             if is_close {
-                style.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+                style
+                    .bg(rgb(close.rgb()))
+                    .text_color(rgb(glyph_color.rgb()))
             } else {
                 style.bg(hover)
             }
