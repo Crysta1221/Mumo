@@ -11,9 +11,10 @@
   "hud.models_empty": "モデルがありません",
   "hud.incomplete_translation": "一部のテキストを翻訳できませんでした。",
   "hud.toggle_peek": "原文 / 訳文を切り替え",
+  "startup.data_directory_error": "Mumo のデータ保存先を準備できませんでした。Mumo を閉じ、下の内容を確認してから起動し直してください。",
   "install.mumo": "Mumo を開く",
   "install.quit": "終了",
-  "install.tooltip": "Mumo（クリックして開く）",
+  "install.tooltip": "Mumo",
   "hud.region": "範囲を選び直す",
   "hud.translation_copy": "訳文をコピー"
 }

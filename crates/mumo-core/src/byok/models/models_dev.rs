@@ -14,7 +14,6 @@ use serde_json::Value;
 
 use crate::{paths::AppPaths, storage::atomic};
 
-const CACHE_FILE: &str = "models-dev-v1.json";
 const API_URL: &str = "https://models.dev/api.json";
 const MAX_AGE: u64 = 24 * 60 * 60;
 const MAX_CACHE_BYTES: usize = 1024 * 1024;
@@ -202,13 +201,13 @@ impl Catalog {
 
 /// Publish the last good snapshot before waiting for revalidation, even when stale.
 pub fn load_models_dev_cache(paths: &AppPaths) -> bool {
-    load(&paths.local_data_dir.join(CACHE_FILE))
+    load(&paths.models_dev_cache())
         .is_some_and(|saved| CURRENT.publish(saved.providers))
 }
 
 /// Run at startup off the UI thread. True means that existing model rows need reclassification.
 pub async fn refresh_models_dev_catalog(paths: &AppPaths) -> bool {
-    let path = paths.local_data_dir.join(CACHE_FILE);
+    let path = paths.models_dev_cache();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

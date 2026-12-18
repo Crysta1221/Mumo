@@ -15,8 +15,6 @@ const KEYRING_OAUTH_ENTRY_ID: &str = "oauth-credentials";
 const KEYRING_HOST_ID_USER: &str = "mumo-oauth/ext-agent-host-id";
 #[cfg(windows)]
 const DPAPI_OAUTH_ENTROPY: &[u8] = b"mumo-chatgpt-oauth-v1";
-#[cfg(windows)]
-const DPAPI_DIR_NAME: &str = "oauth";
 
 fn oauth_keyring_entry(provider_id: &str) -> Result<Entry, String> {
     let id = validate_provider_id(provider_id)?;
@@ -154,7 +152,7 @@ mod win_dpapi {
 fn default_dpapi_dir() -> Result<PathBuf, String> {
     let paths = crate::paths::AppPaths::discover()
         .ok_or_else(|| "ユーザーデータ保存先ディレクトリを特定できませんでした。".to_string())?;
-    Ok(paths.local_data_dir.join(DPAPI_DIR_NAME))
+    Ok(paths.oauth_dir())
 }
 
 #[cfg(windows)]

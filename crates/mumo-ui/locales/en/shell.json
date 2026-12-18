@@ -11,9 +11,10 @@
   "hud.models_empty": "No models available",
   "hud.incomplete_translation": "Some text could not be translated.",
   "hud.toggle_peek": "Toggle source / translation",
+  "startup.data_directory_error": "Mumo could not prepare its data folder. Close Mumo and check the details below before starting it again.",
   "install.mumo": "Open Mumo",
   "install.quit": "Quit",
-  "install.tooltip": "Mumo (Click to open)",
+  "install.tooltip": "Mumo",
   "hud.region": "Reselect region",
   "hud.translation_copy": "Copy translation"
 }

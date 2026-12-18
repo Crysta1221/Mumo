@@ -21,7 +21,10 @@ fn main() -> anyhow::Result<()> {
     let Some(_instance) = shell::single_instance::acquire() else {
         return Ok(());
     };
-    let paths = AppPaths::discover().context("locate the Mumo data directories")?;
+    let paths = AppPaths::discover_for_startup();
+    #[cfg(windows)]
+    let paths = paths.inspect_err(show_data_directory_error);
+    let paths = paths?;
     let worker_threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(worker_threads)
@@ -143,6 +146,30 @@ fn main() -> anyhow::Result<()> {
             .detach();
         });
     Ok(())
+}
+
+#[cfg(windows)]
+fn show_data_directory_error(error: &anyhow::Error) {
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
+        core::{PCWSTR, w},
+    };
+
+    mumo_ui::i18n::apply_settings(&mumo_core::storage::SettingsFile::default());
+    let label = mumo_ui::ui_text!("shell.startup.data_directory_error");
+    let message: Vec<u16> = format!("{label}\r\n\r\n{error:#}")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // The message and title are terminated and live for the duration of this call.
+    unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(message.as_ptr()),
+            w!("Mumo"),
+            MB_OK | MB_ICONERROR,
+        )
+    };
 }
 
 #[cfg(windows)]

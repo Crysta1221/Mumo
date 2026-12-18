@@ -24,7 +24,7 @@ fn feed(output: &str) -> Value {
 #[tokio::test]
 async fn startup_reuses_disk_and_revalidates_only_when_due() {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join(CACHE_FILE);
+    let path = AppPaths::new(temp.path(), temp.path()).models_dev_cache();
     let mut first = Response::json("200 OK", feed("text"));
     first.extra_headers = "ETag: \"v1\"\r\n".into();
     let (url, server) = serve(vec![
@@ -75,7 +75,7 @@ async fn startup_reuses_disk_and_revalidates_only_when_due() {
 #[tokio::test]
 async fn failed_updates_preserve_the_last_good_snapshot() {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join(CACHE_FILE);
+    let path = AppPaths::new(temp.path(), temp.path()).models_dev_cache();
     let (url, server) = serve(vec![
         Response::json("200 OK", feed("text")),
         Response::json("200 OK", feed("unknown")),
