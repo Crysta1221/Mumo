@@ -464,7 +464,7 @@ fn render_picker_button(props: PickerButtonProps<'_>) -> gpui_kit::base::Button 
                 .min_w_0()
                 .truncate()
                 .text_role(TextRole::Control)
-                .when(!is_model, |text| text.relative().top(px(0.5)))
+                .when(!is_model, |text| text.relative().top(px(-1.)))
                 .child(label.to_owned()),
         );
     }
