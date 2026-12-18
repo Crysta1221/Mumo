@@ -13,6 +13,7 @@ pub(crate) const ERROR_PREFIX_CHATGPT_USAGE_LIMIT: &str = "MUMO_CHATGPT_USAGE_LI
 pub(crate) const ERROR_PREFIX_CHATGPT_USAGE_UNAVAILABLE: &str = "MUMO_CHATGPT_USAGE_UNAVAILABLE:";
 pub(crate) const ERROR_PREFIX_CHATGPT_NOT_ELIGIBLE: &str = "MUMO_CHATGPT_NOT_ELIGIBLE:";
 pub(crate) const ERROR_PREFIX_OAUTH_SAVE_FAILED: &str = "MUMO_OAUTH_SAVE_FAILED:";
+pub(crate) const ERROR_PREFIX_API_KEY_REJECTED: &str = "MUMO_API_KEY_REJECTED:";
 pub(crate) const ERROR_PREFIX_MODEL_FETCH_FAILED: &str = "MUMO_MODEL_FETCH_FAILED:";
 pub(crate) const ERROR_PREFIX_STREAM_INTERRUPTED: &str = "MUMO_STREAM_INTERRUPTED:";
 
@@ -25,6 +26,7 @@ pub enum ByokErrorKind {
     ChatGptUsageUnavailable,
     ChatGptNotEligible,
     OAuthSaveFailed,
+    ApiKeyRejected,
     ModelFetchFailed,
     StreamInterrupted,
     Other,
@@ -50,6 +52,8 @@ impl ByokErrorKind {
             Self::ChatGptNotEligible
         } else if trimmed.starts_with(ERROR_PREFIX_OAUTH_SAVE_FAILED) {
             Self::OAuthSaveFailed
+        } else if trimmed.starts_with(ERROR_PREFIX_API_KEY_REJECTED) {
+            Self::ApiKeyRejected
         } else if trimmed.starts_with(ERROR_PREFIX_MODEL_FETCH_FAILED) {
             Self::ModelFetchFailed
         } else if trimmed.contains(ERROR_PREFIX_STREAM_INTERRUPTED) {
@@ -66,6 +70,7 @@ impl ByokErrorKind {
             ERROR_PREFIX_CHATGPT_USAGE_UNAVAILABLE,
             ERROR_PREFIX_CHATGPT_NOT_ELIGIBLE,
             ERROR_PREFIX_OAUTH_SAVE_FAILED,
+            ERROR_PREFIX_API_KEY_REJECTED,
             ERROR_PREFIX_MODEL_FETCH_FAILED,
             ERROR_PREFIX_STREAM_INTERRUPTED,
             "HARNESS_EMPTY_RESPONSE:",

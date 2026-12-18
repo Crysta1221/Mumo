@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use std::time::{Duration, Instant};
 
@@ -6,13 +7,11 @@ use gpui_kit::{
 };
 
 use crate::{
-    components::{
-        AvatarMood, AvatarVariant, ButtonSize, ButtonVariant, assistant_avatar, mumo_button,
-    },
+    components::{ButtonSize, ButtonVariant, mumo_button},
     motion::{EASE_SETTLE, entrance, mix},
 };
 
-use super::{OnboardingView, Step};
+use super::OnboardingView;
 
 impl OnboardingView {
     pub(super) fn render_welcome(
@@ -83,14 +82,13 @@ impl OnboardingView {
                     .flex_col()
                     .items_center()
                     .gap(px(19.))
-                    .child(div().relative().top(px(avatar_y)).opacity(avatar_in).child(
-                        assistant_avatar(
-                            "onboarding-welcome-avatar",
-                            AvatarVariant::Ghost,
-                            AvatarMood::Neutral,
-                            68.,
-                        ),
-                    ))
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(avatar_y))
+                            .opacity(avatar_in)
+                            .child(super::art::render_art(super::art::OnboardingArt::Welcome)),
+                    )
                     .child(
                         div()
                             .relative()
@@ -117,45 +115,11 @@ impl OnboardingView {
             )
             .child(
                 div()
-                    .relative()
-                    .top(px(mix(14.0, 0.0, cta_t)))
                     .opacity(cta_t)
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div().flex().gap(px(4.)).children(
-                            crate::i18n::locales()
-                                .iter()
-                                .enumerate()
-                                .map(|(index, locale)| {
-                                    let active = locale.id == crate::i18n::current_locale_id();
-                                    mumo_button(
-                                        ("onboarding-locale", index),
-                                        if active {
-                                            ButtonVariant::Secondary
-                                        } else {
-                                            ButtonVariant::Ghost
-                                        },
-                                        ButtonSize::Sm,
-                                        &p,
-                                    )
-                                    .disabled(cta_t == 0.)
-                                    .child(locale.name)
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.draft.extra.insert(
-                                                "uiLocale".into(),
-                                                serde_json::json!(locale.id),
-                                            );
-                                            crate::i18n::set_locale(locale.id);
-                                            cx.notify();
-                                        },
-                                    ))
-                                }),
-                        ),
-                    )
+                    .gap(px(8.))
                     .child(
                         mumo_button(
                             "onboarding-welcome-continue",
@@ -163,11 +127,24 @@ impl OnboardingView {
                             ButtonSize::Default,
                             &p,
                         )
-                        .min_w(px(132.))
+                        .min_w(px(160.))
                         .disabled(cta_t == 0.)
-                        .child(ui_text!("onboarding.welcome.continue"))
+                        .text_label(ui_text!("onboarding.welcome.continue"))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.go_to_step(Step::Appearance, window, cx);
+                            this.advance(window, cx);
+                        })),
+                    )
+                    .child(
+                        mumo_button(
+                            "onboarding-welcome-skip",
+                            ButtonVariant::Link,
+                            ButtonSize::Sm,
+                            &p,
+                        )
+                        .disabled(cta_t == 0.)
+                        .text_label(ui_text!("onboarding.welcome.skip"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.skip_setup(window, cx);
                         })),
                     ),
             )

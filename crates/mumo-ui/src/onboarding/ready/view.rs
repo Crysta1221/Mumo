@@ -1,9 +1,10 @@
+use crate::components::button::ButtonLabelExt as _;
 use super::super::art::{OnboardingArt, render_art};
 use super::{Job, OnboardingView, Role, Stage, Status, Step, set_snapshot};
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{
-        AvatarMood, AvatarVariant, ButtonSize, ButtonVariant, assistant_avatar, button::row_button,
+        ButtonSize, ButtonVariant, button::row_button,
         grouped_card::GroupedCardRow, mumo_button, mumo_progress, mumo_switch,
     },
     settings::{
@@ -76,7 +77,7 @@ impl OnboardingView {
             ButtonSize::Default,
             &self.palette,
         )
-        .child(label)
+        .text_label(label)
         .on_click(cx.listener(|this, _, window, cx| match this.setup.stage {
             Stage::RequiredFailure => {
                 this.setup.stage = Stage::Review;
@@ -140,12 +141,7 @@ impl OnboardingView {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .child(assistant_avatar(
-                        "ob-complete",
-                        AvatarVariant::Ghost,
-                        AvatarMood::Happy,
-                        90.,
-                    ))
+                    .child(render_art(OnboardingArt::Complete))
                     .child(
                         div()
                             .mt(px(19.))
@@ -160,7 +156,11 @@ impl OnboardingView {
                             .text_role(TextRole::UiBody)
                             .text_color(rgb(p.muted_foreground.rgb()))
                             .text_center()
-                            .child(ui_text!("onboarding_final.complete_hint")),
+                            .child(if self.setup.skipped {
+                                ui_text!("onboarding.welcome.skipped_hint")
+                            } else {
+                                ui_text!("onboarding_final.complete_hint")
+                            }),
                     )
                     .into_any_element();
             }
@@ -176,7 +176,7 @@ impl OnboardingView {
                     .flex_col()
                     .items_center()
                     .w_full()
-                    .child(render_art(art, &p))
+                    .child(render_art(art))
                     .child(
                         div()
                             .mt(px(19.))
@@ -226,7 +226,17 @@ impl OnboardingView {
             || ui_text!("onboarding.ready.no_providers").to_owned(),
             |model| model.provider_name.clone(),
         );
+        let locale = crate::i18n::locale_from_settings(&self.draft);
+        let locale = crate::i18n::locales()
+            .iter()
+            .find(|entry| entry.id == locale)
+            .map_or(locale, |entry| entry.name);
         let mut rows = vec![
+            (
+                Step::Language,
+                ui_text!("settings.general.ui_language.label"),
+                locale.to_owned(),
+            ),
             (
                 Step::Appearance,
                 ui_text!("onboarding.ready.row_appearance"),

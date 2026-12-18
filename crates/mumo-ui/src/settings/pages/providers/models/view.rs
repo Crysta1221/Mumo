@@ -1,5 +1,6 @@
 use super::*;
 use crate::assets::{PhosphorWeight, icon_weighted};
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 impl SettingsView {
@@ -57,7 +58,7 @@ impl SettingsView {
                         } else {
                             icon(I::ArrowsClockwise, 14.).into_any_element()
                         })
-                        .child(ui_text!("settings.providers.models.update"))
+                        .text_label(ui_text!("settings.providers.models.update"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.refresh_provider(&pid_refresh, cx);
                         })),
@@ -71,7 +72,7 @@ impl SettingsView {
                         )
                         .disabled(busy || ed.adding_model)
                         .child(icon(I::Plus, 14.))
-                        .child(ui_text!("settings.providers.add_model"))
+                        .text_label(ui_text!("settings.providers.add_model"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             if let Some(editor) = &mut this.providers.editor {
                                 editor.adding_model = true;
@@ -92,12 +93,11 @@ impl SettingsView {
                     .p(px(12.))
                     .border_b_1()
                     .border_color(surface_border(p))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(input_shell(p, Input::new(&ed.manual_model_input))),
-                    )
+                    .child(div().flex_1().min_w_0().child(self.validation.decorate(
+                        input_shell(p, Input::new(&ed.manual_model_input)),
+                        &ed.manual_model_input,
+                        p,
+                    )))
                     .child(
                         mumo_button(
                             "manual-model-cancel",
@@ -106,7 +106,7 @@ impl SettingsView {
                             p,
                         )
                         .disabled(busy || is_testing)
-                        .child(ui_text!("common.cancel"))
+                        .text_label(ui_text!("common.cancel"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(editor) = &mut this.providers.editor {
                                 editor.adding_model = false;
@@ -122,7 +122,7 @@ impl SettingsView {
                             p,
                         )
                         .disabled(busy || is_testing)
-                        .child(ui_text!("common.add"))
+                        .text_label(ui_text!("common.add"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.submit_manual_model(window, cx);
                         })),

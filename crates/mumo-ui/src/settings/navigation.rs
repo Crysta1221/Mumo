@@ -62,7 +62,6 @@ impl SettingsView {
             return;
         }
         self.providers.choosing_preset = true;
-        self.providers.other_presets_open = true;
         cx.notify();
     }
 
@@ -91,6 +90,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.clear_field_error();
         self.dismiss_confirmation(cx);
         self.search_item = None;
         #[cfg(windows)]
@@ -108,7 +108,6 @@ impl SettingsView {
         self.form = None;
         self.local_models_open = false;
         self.providers.choosing_preset = false;
-        self.providers.other_presets_open = true;
         self.providers.editor = None;
         if let Some(st) = &mut self.speech_state {
             st.editor = None;
@@ -148,6 +147,7 @@ impl SettingsView {
         self.cancel_theme_refresh(cx);
         self.opened = false;
         self.ime_keys = None;
+        self.validation = Default::default();
         self.toast = None;
         let closed_at = Instant::now();
         self.closing_at = Some(closed_at);
@@ -312,6 +312,7 @@ impl SettingsView {
         {
             return;
         }
+        self.clear_field_error();
         if self.dialog_prompt.take().is_some() || self.dismiss_confirmation(cx) {
             cx.notify();
         } else if self.local_models_open {

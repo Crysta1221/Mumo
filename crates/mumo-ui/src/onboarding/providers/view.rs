@@ -1,5 +1,6 @@
 use super::super::StageLayout;
 use super::*;
+use crate::components::button::ButtonLabelExt as _;
 use crate::{
     components::SmoothScrollExt,
     typography::{TextRole, TextRoleExt},
@@ -52,70 +53,44 @@ impl OnboardingView {
             return col.into_any_element();
         }
 
-        let status_text =
-            if let Some(email) = ed.oauth_status.email.as_deref().filter(|e| !e.is_empty()) {
-                ui_fmt!("settings.providers.oauth.connected_as", email = email)
-            } else {
-                ui_text!("settings.providers.oauth.connected").to_owned()
-            };
-
         col.child(
             group_surface(&p).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .p(px(16.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .text_role(TextRole::Secondary)
-                            .text_color(rgb(p.primary.rgb()))
-                            .child(icon(I::CheckCircle, 16.).flex_shrink_0().mt(px(2.)))
-                            .child(div().min_w_0().child(SharedString::from(status_text))),
-                    )
-                    .when(ed.models_fetch_failed, |card| {
-                        card.child(
-                            div()
-                                .text_role(TextRole::Helper)
-                                .text_color(rgb(p.muted_foreground.rgb()))
-                                .child(ui_text!("onboarding.providers.retry_hint")),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .child(render_chatgpt_sign_in_button(
-                                "ob-provider-oauth-resignin",
-                                true,
-                                ed.oauth_signing_in,
-                                busy,
+                crate::providers::oauth_status_card(
+                    &p,
+                    ed.oauth_status.email.as_deref(),
+                    ed.models_fetch_failed
+                        .then(|| ui_text!("onboarding.providers.retry_hint")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(render_chatgpt_sign_in_button(
+                            "ob-provider-oauth-resignin",
+                            true,
+                            ed.oauth_signing_in,
+                            busy,
+                            &p,
+                            cx.listener(|this, _, window, cx| {
+                                this.start_onboarding_oauth(window, cx);
+                            }),
+                        ))
+                        .child(
+                            mumo_button(
+                                "ob-provider-oauth-signout",
+                                ButtonVariant::Ghost,
+                                ButtonSize::Default,
                                 &p,
-                                cx.listener(|this, _, window, cx| {
-                                    this.start_onboarding_oauth(window, cx);
-                                }),
-                            ))
-                            .child(
-                                mumo_button(
-                                    "ob-provider-oauth-signout",
-                                    ButtonVariant::Ghost,
-                                    ButtonSize::Default,
-                                    &p,
-                                )
-                                .disabled(busy)
-                                .child(ui_text!("settings.providers.oauth.sign_out"))
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.sign_out_onboarding_oauth(cx);
-                                    },
-                                )),
-                            ),
-                    ),
+                            )
+                            .disabled(busy)
+                            .text_label(ui_text!("settings.providers.oauth.sign_out"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sign_out_onboarding_oauth(cx);
+                            })),
+                        ),
+                ),
             ),
         )
         .child(render_chatgpt_usage_banner(
@@ -162,8 +137,8 @@ impl OnboardingView {
                     .accessibility_label(test_label)
                     .focus_visible(move |button| button.border_color(rgb(p.ring.rgb())))
                     .child(test_label)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.test_onboarding_provider(cx);
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.test_onboarding_provider(window, cx);
                     })),
                 ),
         );
@@ -214,7 +189,12 @@ impl OnboardingView {
                                     &p,
                                 ))
                                 .child(
-                                    input_shell(&p, Input::new(&ed.name_input))
+                                    self.validation
+                                        .decorate(
+                                            input_shell(&p, Input::new(&ed.name_input)),
+                                            &ed.name_input,
+                                            &p,
+                                        )
                                         .when(busy, |d| d.opacity(0.55)),
                                 ),
                         )
@@ -239,6 +219,9 @@ impl OnboardingView {
                                         scheme,
                                     )
                                     .w_full(true)
+                                    .accessibility_label(ui_text!(
+                                        "settings.providers.fields.protocol"
+                                    ))
                                     .disabled(busy)
                                     .on_change(cx.listener(
                                         |this, key, _, cx| {
@@ -264,17 +247,22 @@ impl OnboardingView {
                             &p,
                         ))
                         .child(
-                            input_shell(&p, Input::new(&ed.url_input))
+                            self.validation
+                                .decorate(
+                                    input_shell(&p, Input::new(&ed.url_input)),
+                                    &ed.url_input,
+                                    &p,
+                                )
                                 .when(busy, |d| d.opacity(0.55)),
                         ),
                 );
 
             let (auth_fields, connection_fields) =
-                Self::render_extra_fields(ed, busy, false, false, p, scheme, cx);
+                self.render_extra_fields(ed, busy, false, false, p, cx);
             let key_field = ed
                 .options
                 .shows_key()
-                .then(|| Self::render_key_input_field(ed, busy, &p, cx));
+                .then(|| self.render_key_input_field(ed, busy, &p, cx));
             return form
                 .child(identity_col)
                 .child(
@@ -303,15 +291,8 @@ impl OnboardingView {
                 let Some(ed) = &this.editor else {
                     return div().into_any_element();
                 };
-                let (auth_fields, connection_fields) = Self::render_extra_fields(
-                    ed,
-                    ed.is_busy(),
-                    true,
-                    ed.is_local_server(),
-                    p,
-                    scheme,
-                    cx,
-                );
+                let (auth_fields, connection_fields) =
+                    this.render_extra_fields(ed, ed.is_busy(), true, ed.is_local_server(), p, cx);
                 div()
                     .flex()
                     .flex_col()
@@ -332,11 +313,17 @@ impl OnboardingView {
                     .gap(px(6.))
                     .child(field_label(ui_text!("settings.providers.form.url"), &p))
                     .child(
-                        input_shell(&p, Input::new(&ed.url_input)).when(busy, |d| d.opacity(0.55)),
+                        self.validation
+                            .decorate(
+                                input_shell(&p, Input::new(&ed.url_input)),
+                                &ed.url_input,
+                                &p,
+                            )
+                            .when(busy, |d| d.opacity(0.55)),
                     ),
             );
         } else if ed.options.shows_key() {
-            form = form.child(Self::render_key_input_field(ed, busy, &p, cx));
+            form = form.child(self.render_key_input_field(ed, busy, &p, cx));
         }
 
         form.child(
@@ -355,7 +342,6 @@ impl OnboardingView {
                         ButtonSize::Sm,
                         &p,
                     )
-                    .disabled(busy)
                     .focus_visible(move |button| button.bg(rgba_alpha(p.ring, 0.18)))
                     .child(icon(
                         if adv_open {
@@ -365,13 +351,17 @@ impl OnboardingView {
                         },
                         13.,
                     ))
-                    .child(ui_text!("settings.providers.form.auth_header_settings"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(ed) = &mut this.editor {
-                            ed.advanced_open = !ed.advanced_open;
-                            cx.notify();
-                        }
-                    })),
+                    .text_label(ui_text!("settings.providers.form.auth_header_settings"))
+                    .disclosure(
+                        adv_open,
+                        busy,
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(ed) = &mut this.editor {
+                                ed.advanced_open = !ed.advanced_open;
+                                cx.notify();
+                            }
+                        }),
+                    ),
                 )
                 .child(div().w_full().child(advanced)),
         )
@@ -390,7 +380,20 @@ impl OnboardingView {
                 .enumerate()
                 .map(|(i, preset)| {
                     let selected = self.selected_preset == Some(preset.preset_id);
-                    let row = group_row(&p, i > 0)
+                    let row = group_row(&p, false)
+                        .relative()
+                        .when(i > 0, |row| {
+                            let inset = px(crate::settings::parts::SETTINGS_CARD_RADIUS);
+                            row.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left(inset)
+                                    .right(inset)
+                                    .h(px(1.))
+                                    .bg(rgb(p.border.rgb())),
+                            )
+                        })
                         .w_full()
                         .min_w_0()
                         .text_left()
@@ -473,18 +476,24 @@ impl OnboardingView {
         );
         let layout = StageLayout::for_window(window);
         group_surface(&p)
-            .relative()
             .flex_shrink_0()
             .h(px(layout.list_height))
             .child(
                 div()
-                    .id("ob-provider-catalog")
-                    .h_full()
-                    .overflow_y_scroll()
-                    .smooth_scroll(&self.provider_scroll)
-                    .child(rows),
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        div()
+                            .id("ob-provider-catalog")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .smooth_scroll(&self.provider_scroll)
+                            .child(rows),
+                    )
+                    .child(Scrollbar::vertical(&self.provider_scroll)),
             )
-            .child(Scrollbar::vertical(&self.provider_scroll))
             .into_any_element()
     }
 }

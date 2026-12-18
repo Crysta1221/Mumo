@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use gpui_kit::{ClipboardItem, img};
 use mumo_core::updater::{
@@ -5,7 +6,6 @@ use mumo_core::updater::{
 };
 
 use crate::assets::{PhosphorWeight, app_icon_image, icon_weighted};
-use crate::components::mumo_progress;
 
 use crate::settings::*;
 
@@ -13,7 +13,6 @@ use crate::settings::*;
 pub(in crate::settings) enum AboutState {
     Idle,
     Checking,
-    UpToDate,
     Available(AvailableUpdate),
     Downloading {
         update: AvailableUpdate,
@@ -59,6 +58,7 @@ impl SettingsView {
                     && matches!(this.about, None | Some(AboutState::Idle))
                     && auto_check_enabled(&this.store.snapshot())
                 {
+                    cx.emit(SettingsEvent::UpdateNotice(Some(update.version.clone())));
                     this.about_update = Some(update.clone());
                     if this.about.is_some() {
                         this.about = Some(AboutState::Available(update));
@@ -84,12 +84,15 @@ impl SettingsView {
                 this.about_busy = false;
                 match result {
                     Ok(Ok(UpdateCheck::Available(update))) => {
+                        cx.emit(SettingsEvent::UpdateNotice(Some(update.version.clone())));
                         this.about_update = Some(update.clone());
                         this.about = Some(AboutState::Available(update));
                     }
                     Ok(Ok(UpdateCheck::Current | UpdateCheck::Unavailable)) => {
+                        cx.emit(SettingsEvent::UpdateNotice(None));
                         this.about_update = None;
-                        this.about = Some(AboutState::UpToDate);
+                        this.about = Some(AboutState::Idle);
+                        this.status(ui_text!("settings.about.updates.current_latest"), cx);
                     }
                     Ok(Err(error)) => {
                         this.about = Some(AboutState::Idle);
@@ -120,6 +123,7 @@ impl SettingsView {
             return;
         }
         self.about_busy = true;
+        cx.emit(SettingsEvent::UpdateNotice(None));
         self.about = Some(AboutState::Downloading {
             update: update.clone(),
             received: 0,
@@ -243,9 +247,6 @@ impl SettingsView {
             Some(AboutState::ReadyToInstall { update, .. }) => {
                 ui_fmt!("settings.about.updates.available", update.version)
             }
-            Some(AboutState::UpToDate) => {
-                ui_text!("settings.about.updates.current_latest").to_owned()
-            }
             _ => available.map_or_else(
                 || ui_fmt!("settings.about.updates.current", version = version),
                 |update| ui_fmt!("settings.about.updates.available", update.version),
@@ -268,9 +269,8 @@ impl SettingsView {
                 ButtonSize::Sm,
                 &p,
             )
-            .px(px(16.))
             .disabled(true)
-            .child(ui_text!("settings.about.updates.downloading"))
+            .text_label(ui_text!("settings.about.updates.downloading"))
             .into_any_element(),
             Some(AboutState::ReadyToInstall { staged, .. }) => {
                 let staged = staged.clone();
@@ -280,8 +280,7 @@ impl SettingsView {
                     ButtonSize::Sm,
                     &p,
                 )
-                .px(px(16.))
-                .child(ui_text!("settings.about.updates.restart_to_update"))
+                .text_label(ui_text!("settings.about.updates.restart_to_update"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.apply_staged_update(staged.clone(), cx);
                 }))
@@ -296,8 +295,7 @@ impl SettingsView {
                         ButtonSize::Sm,
                         &p,
                     )
-                    .px(px(16.))
-                    .child(ui_text!("settings.about.updates.download_update"))
+                    .text_label(ui_text!("settings.about.updates.download_update"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.download_update(update.clone(), cx);
                     }))
@@ -309,8 +307,7 @@ impl SettingsView {
                         ButtonSize::Sm,
                         &p,
                     )
-                    .px(px(16.))
-                    .child(ui_text!("settings.about.updates.release"))
+                    .text_label(ui_text!("settings.about.updates.release"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Err(error) = updater::open_release_page(&update) {
                             this.error(error, cx);
@@ -325,9 +322,8 @@ impl SettingsView {
                 ButtonSize::Sm,
                 &p,
             )
-            .px(px(16.))
             .disabled(checking)
-            .child(ui_text!("settings.about.check_updates"))
+            .text_label(ui_text!("settings.about.check_updates"))
             .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx)))
             .into_any_element(),
         }
@@ -340,38 +336,18 @@ impl SettingsView {
         let available = self.about_available_update();
         let description = self.about_update_description(version, available);
         let update_button = self.about_update_button(available, cx);
-        let download_progress = match &self.about {
-            Some(AboutState::Downloading {
-                received, total, ..
-            }) => Some((*received, *total)),
-            _ => None,
-        };
 
         parts::group_surface(&p)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        parts::group_row(&p, false)
-                            .gap(px(14.))
-                            .child(div().text_color(muted).child(icon(I::ArrowsClockwise, 18.)))
-                            .child(parts::row_copy(
-                                ui_text!("settings.about.updates"),
-                                Some(&description),
-                                &p,
-                            ))
-                            .child(update_button),
-                    )
-                    .when_some(download_progress, |col, (received, total)| {
-                        let fraction =
-                            (total > 0).then(|| (received as f32 / total as f32).min(1.0));
-                        col.child(
-                            div().px(px(16.)).pb(px(12.)).child(
-                                mumo_progress("about-update-progress", fraction, &p).height(5.),
-                            ),
-                        )
-                    }),
+                parts::group_row(&p, false)
+                    .gap(px(14.))
+                    .child(div().text_color(muted).child(icon(I::ArrowsClockwise, 18.)))
+                    .child(parts::row_copy(
+                        ui_text!("settings.about.updates"),
+                        Some(&description),
+                        &p,
+                    ))
+                    .child(update_button),
             )
             .child(
                 parts::group_row(&p, true)
@@ -423,6 +399,7 @@ impl SettingsView {
         parts::group_surface(&p)
             .child(
                 Button::new("about-open-repository")
+                    .accessibility_label(ui_text!("settings.about.repository_description"))
                     .w_full()
                     .min_h(px(64.))
                     .min_w_0()

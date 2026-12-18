@@ -20,13 +20,13 @@ use crate::{
     providers::{ProviderPreset, format_byok_error},
     settings::{RoleUi, parts},
     turn_config::{
-        Model, local_model, local_model_label, provider_display_name,
+        Model, local_model, local_model_label,
         roles::{Role, role_allows, role_pin, set_role_pin},
     },
     typography::{TextRole, TextRoleExt},
 };
 
-use super::{OnboardingView, Step, art::OnboardingArt, providers::PendingProvider};
+use super::{OnboardingView, Step, providers::PendingProvider};
 
 /// Only translation is required. Optional modes must not silently request a download.
 fn compute_role_assignments<'a>(
@@ -353,34 +353,6 @@ impl OnboardingView {
             });
         })
         .detach();
-    }
-
-    pub(super) fn models_art(&self) -> OnboardingArt {
-        let provider = self.pending_provider.as_ref().map(|p| &p.file).or_else(|| {
-            let id = role_pin(&self.draft, Role::Translate)?.split_once(':')?.0;
-            self.catalog
-                .as_ref()?
-                .providers
-                .iter()
-                .find(|file| file.id == id)
-        });
-        let label = if self.selected_provider_is_local() || self.selected_local_repo().is_some() {
-            ui_text!("onboarding.models.this_pc")
-        } else if let Some(file) = provider {
-            provider_display_name(file)
-        } else {
-            self.selected_preset
-                .and_then(ProviderPreset::by_id)
-                .map_or("", |preset| (preset.name)())
-        };
-        OnboardingArt::Models {
-            label: label.to_owned().into(),
-            logo: self.selected_preset.or_else(|| {
-                let file = provider?;
-                let preset = ProviderPreset::by_id(file.preset_id().unwrap_or(&file.id))?;
-                (file.kind()? == preset.kind).then_some(preset.preset_id)
-            }),
-        }
     }
 
     pub(super) fn choose_installed_local(&mut self, id: &str, cx: &mut Context<Self>) {

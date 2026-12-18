@@ -1,6 +1,6 @@
 {
   "start": "セットアップを開始",
-  "launch": "Mumoを始める",
+  "launch": "Mumoを起動",
   "review": "この内容でセットアップしますか？",
   "edit_hint": "変更したい項目を選ぶと、その設定に戻れます。",
   "applying": "Mumoを設定しています",
@@ -10,7 +10,7 @@
   "required": "セットアップを完了できませんでした",
   "required_hint": "失敗した項目を確認し、再試行するか設定を見直してください。",
   "optional": "一部の機能を準備できませんでした",
-  "optional_hint": "失敗した機能を使わずに始めることもできます。あとから設定で変更できます。",
+  "optional_hint": "失敗した機能を使わずに始めることもできます。",
   "omit": "このまま始める",
   "revise": "設定を見直す",
   "provider": "プロバイダー",
@@ -35,6 +35,6 @@
   "required_translate": "翻訳モデルを取得できませんでした",
   "required_save": "設定を保存できませんでした",
   "optional_inpaint": "高精度な背景補完を準備できませんでした",
-  "optional_inpaint_hint": "翻訳とスナップショットは使えます。背景補完はあとから設定できます。",
+  "optional_inpaint_hint": "翻訳とスナップショットは使えます。",
   "optional_snapshot": "スナップショットを準備できませんでした"
 }

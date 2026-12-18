@@ -105,13 +105,13 @@
   "models.search_placeholder": "Search model name or ID",
   "fields.prefix_placeholder": "e.g. Bearer ",
   "fields.header_or_query_value": "Value",
+  "models.manual_id": "Model ID",
   "models.manual_id_placeholder": "e.g. qwen3:8b",
   "openai": "OpenAI / Anthropic / Gemini / Ollama compatible endpoint",
   "protocol.openai_compatible": "OpenAI-compatible",
   "openai_api": "Connect with an OpenAI API key",
   "preset_choices.added": "Already added",
   "preset_choices.duplicate": "This connection is already added. Edit it in the provider list.",
-  "preset_choices.other_options": "Other connection options",
   "preset_choices.retry_models": "Retry fetching models",
   "confirmations.add_delete": "Remove manually added \"{mid}\" from the list.",
   "confirmations.api_connection_settings_save": "This deletes the connection and saved credentials.",
@@ -163,5 +163,7 @@
   "local_models.added": "Added \"{label}\"",
   "local_models.assignment_failed": "Added “{label}”, but could not save the model assignment: {error}",
   "local_models.download_cancelled": "Download cancelled",
+  "validation.rejected_key": "API key rejected. Check the key and authentication settings.",
+  "validation.invalid_url": "Enter a valid URL starting with http:// or https://",
   "validation.base_url_required": "Please enter a base URL"
 }

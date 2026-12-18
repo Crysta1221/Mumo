@@ -4,12 +4,12 @@ use gpui_kit::StatefulInteractiveElement;
 
 impl OnboardingView {
     pub(super) fn render_extra_fields(
+        &self,
         ed: &OnboardingProviderEditor,
         busy: bool,
         include_identity: bool,
         include_key: bool,
         p: mumo_core::theme::ThemePalette,
-        scheme: mumo_core::theme::ColorScheme,
         cx: &mut Context<Self>,
     ) -> (Div, Div) {
         let mut auth_fields = div().flex().flex_col().gap(px(14.));
@@ -26,7 +26,12 @@ impl OnboardingView {
                             &p,
                         ))
                         .child(
-                            input_shell(&p, Input::new(&ed.name_input))
+                            self.validation
+                                .decorate(
+                                    input_shell(&p, Input::new(&ed.name_input)),
+                                    &ed.name_input,
+                                    &p,
+                                )
                                 .when(busy, |d| d.opacity(0.55)),
                         ),
                 )
@@ -38,7 +43,12 @@ impl OnboardingView {
                             .gap(px(6.))
                             .child(field_label(ui_text!("settings.providers.form.url"), &p))
                             .child(
-                                input_shell(&p, Input::new(&ed.url_input))
+                                self.validation
+                                    .decorate(
+                                        input_shell(&p, Input::new(&ed.url_input)),
+                                        &ed.url_input,
+                                        &p,
+                                    )
                                     .when(busy, |d| d.opacity(0.55)),
                             ),
                     )
@@ -46,19 +56,20 @@ impl OnboardingView {
         }
 
         if include_key {
-            auth_fields = auth_fields.child(Self::render_key_input_field(ed, busy, &p, cx));
+            auth_fields = auth_fields.child(self.render_key_input_field(ed, busy, &p, cx));
         }
 
         ed.options.render(
             auth_fields,
             busy,
             p,
-            scheme,
+            self.scheme,
             |this| this.editor.as_mut().map(|ed| &mut ed.options),
             cx,
         )
     }
     pub(super) fn render_key_input_field(
+        &self,
         ed: &OnboardingProviderEditor,
         busy: bool,
         p: &mumo_core::theme::ThemePalette,
@@ -95,7 +106,13 @@ impl OnboardingView {
                 ))
             })
             .child(field_label(label, p))
-            .child(ed.key_input.render("ob-provider-key-reveal", busy, p, cx))
+            .child(ed.key_input.render(
+                "ob-provider-key-reveal",
+                busy,
+                self.validation.matches(ed.key_input.field()),
+                p,
+                cx,
+            ))
     }
 
     pub(super) fn render_local_setup(

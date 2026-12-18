@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::components::dialog::confirm_delete_dialog;
 use crate::typography::{TextRole, TextRoleExt};
 
@@ -113,7 +114,10 @@ impl SettingsView {
             let mut field = InputState::new(window, cx)
                 .placeholder(label)
                 .default_value(theme.name.clone());
-            field.set_accessibility(InputAccessibility::new(None).with_label(Some(label.into())));
+            field.set_accessibility(
+                InputAccessibility::new(Some(gpui_kit::Role::TextInput))
+                    .with_label(Some(label.into())),
+            );
             field
         });
         name_input.focus_handle(cx).focus(window, cx);
@@ -134,15 +138,22 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub(in crate::settings) fn save_theme_editor(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::settings) fn save_theme_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let settings = self.store.snapshot();
         let Some(draft) = self.appearance.as_ref().and_then(|st| st.editor.as_ref()) else {
             return;
         };
         let clean_name = draft.name_input.read(cx).value().trim().to_owned();
         if clean_name.is_empty() {
-            self.error(
+            self.field_error(
+                draft.name_input.clone(),
+                draft.scroll.clone(),
                 ui_text!("settings.appearance.theme_validation.theme_input_required"),
+                window,
                 cx,
             );
             return;
@@ -152,8 +163,11 @@ impl SettingsView {
                 && t.name.trim().eq_ignore_ascii_case(&clean_name)
         });
         if duplicate {
-            self.error(
+            self.field_error(
+                draft.name_input.clone(),
+                draft.scroll.clone(),
                 ui_text!("settings.appearance.theme_validation.name_theme"),
+                window,
                 cx,
             );
             return;
@@ -167,9 +181,16 @@ impl SettingsView {
                     ColorScheme::Light => saved_theme.light_overrides.extend(colors),
                     ColorScheme::Dark => saved_theme.dark_overrides.extend(colors),
                 },
-                Err(label) => {
-                    self.error(
+                Err((label, field)) => {
+                    let scroll = draft.scroll.clone();
+                    if let Some(ed) = self.appearance.as_mut().and_then(|st| st.editor.as_mut()) {
+                        ed.color_side = side;
+                    }
+                    self.field_error(
+                        field,
+                        scroll,
                         ui_fmt!("settings.appearance.colors.invalid", label = label),
+                        window,
                         cx,
                     );
                     return;
@@ -321,7 +342,11 @@ impl SettingsView {
                     ui_text!("settings.appearance.theme_editor.theme"),
                     &p,
                 ))
-                .child(input_shell(&p, Input::new(&ed.name_input)))
+                .child(self.validation.decorate(
+                    input_shell(&p, Input::new(&ed.name_input)),
+                    &ed.name_input,
+                    &p,
+                ))
                 .into_any_element(),
         );
 
@@ -394,7 +419,7 @@ impl SettingsView {
                     ButtonSize::Sm,
                     &p,
                 )
-                .child(
+                .text_label(
                     if self
                         .appearance
                         .as_ref()
@@ -418,7 +443,7 @@ impl SettingsView {
                     ButtonSize::Default,
                     &p,
                 )
-                .child(ui_text!("common.cancel"))
+                .text_label(ui_text!("common.cancel"))
                 .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
             )
             .child(
@@ -428,8 +453,8 @@ impl SettingsView {
                     ButtonSize::Default,
                     &p,
                 )
-                .child(ed.save_label)
-                .on_click(cx.listener(|this, _, _, cx| this.save_theme_editor(cx))),
+                .text_label(ed.save_label)
+                .on_click(cx.listener(|this, _, window, cx| this.save_theme_editor(window, cx))),
             )
             .into_any_element();
 
@@ -439,6 +464,7 @@ impl SettingsView {
             &ed.scroll,
             body,
             Some(footer),
+            Some(self.field_toast(cx)),
         )
     }
 }

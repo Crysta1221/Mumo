@@ -3,6 +3,7 @@ mod oauth;
 mod view;
 
 use super::*;
+use crate::components::input::InputLabelExt as _;
 
 impl SettingsView {
     pub(in crate::settings) fn open_provider_preset(
@@ -68,12 +69,14 @@ impl SettingsView {
                 .placeholder(label)
                 .default_value(initial_name.clone());
             input.set_accessibility(
-                gpui_kit::base::input::InputAccessibility::new(None).with_label(Some(label.into())),
+                gpui_kit::base::input::InputAccessibility::new(Some(gpui_kit::Role::TextInput))
+                    .with_label(Some(label.into())),
             );
             input
         });
         let url_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .input_label(ui_text!("settings.providers.form.url"))
                 .placeholder("https://api.example.com/v1")
                 .default_value(initial_url)
         });
@@ -82,6 +85,7 @@ impl SettingsView {
         let options = ProviderOptions::new(auth_mode, values, key_input.clone(), window, cx);
         let model_search = cx.new(|cx| {
             InputState::new(window, cx)
+                .input_label(ui_text!("settings.providers.models.search_placeholder"))
                 .placeholder(ui_text!("settings.providers.models.search_placeholder"))
         });
         cx.subscribe_in(&model_search, window, |_, _, ev: &InputEvent, _, cx| {
@@ -93,6 +97,7 @@ impl SettingsView {
 
         let manual_model_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .input_label(ui_text!("settings.providers.models.manual_id"))
                 .placeholder(ui_text!("settings.providers.models.manual_id_placeholder"))
         });
         cx.subscribe_in(
@@ -204,7 +209,30 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub(in crate::settings) fn test_provider_editor(&mut self, cx: &mut Context<Self>) {
+    fn provider_field_error(
+        &mut self,
+        error: ConnectionFieldError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ed) = &mut self.providers.editor else {
+            return;
+        };
+        let field = match error {
+            ConnectionFieldError::Url | ConnectionFieldError::InvalidUrl => ed.url_input.clone(),
+            ConnectionFieldError::ApiKey | ConnectionFieldError::RejectedKey => {
+                ed.key_input.field().clone()
+            }
+        };
+        let scroll = ed.scroll.clone();
+        self.field_error(field, scroll, error.message(), window, cx);
+    }
+
+    pub(in crate::settings) fn test_provider_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(ed) = &self.providers.editor else {
             return;
         };
@@ -212,13 +240,14 @@ impl SettingsView {
             return;
         }
         let draft = Draft::read(ed.kind, &ed.url_input, &ed.key_input, &ed.options, cx);
-        let Some(input) = draft.test_input(ed.editing_id.as_deref()) else {
-            self.error(
-                ui_text!("settings.providers.validation.base_url_required"),
-                cx,
-            );
-            return;
-        };
+        let input =
+            match draft.test_input(ed.editing_id.as_deref(), ed.key_saved && !ed.key_editing) {
+                Ok(input) => input,
+                Err(error) => {
+                    self.provider_field_error(error, window, cx);
+                    return;
+                }
+            };
         let field = ed.key_input.clone();
         if let Some(ed) = &mut self.providers.editor {
             ed.set_busy(true, cx);
@@ -227,9 +256,9 @@ impl SettingsView {
         let task = self
             .runtime
             .spawn(async move { byok_test_connection(input).await });
-        cx.spawn(async move |weak, cx| {
+        cx.spawn_in(window, async move |weak, cx| {
             let res = task.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = weak.update(cx, |this, cx| {
+            let _ = weak.update_in(cx, |this, window, cx| {
                 if let Some(ed) = this
                     .providers
                     .editor
@@ -237,10 +266,21 @@ impl SettingsView {
                     .filter(|ed| ed.key_input == field)
                 {
                     ed.set_busy(false, cx);
-                    match res {
-                        Ok(result) if result.ok => this.status(result.message, cx),
-                        Ok(result) => this.error(format_byok_error(&result.message), cx),
-                        Err(err) => this.error(format_byok_error(&err), cx),
+                    let error = match res {
+                        Ok(result) if result.ok => {
+                            this.status(result.message, cx);
+                            return;
+                        }
+                        Ok(result) => result.message,
+                        Err(err) => err,
+                    };
+                    if ByokErrorKind::classify(&error) == ByokErrorKind::ApiKeyRejected
+                        && ed.options.shows_key()
+                        && (!ed.key_saved || ed.key_editing)
+                    {
+                        this.provider_field_error(ConnectionFieldError::RejectedKey, window, cx);
+                    } else {
+                        this.error(format_byok_error(&error), cx);
                     }
                     cx.notify();
                 }
@@ -267,26 +307,18 @@ impl SettingsView {
         let logo_id = ed.logo_id.clone();
 
         if clean_name.is_empty() {
-            ed.name_input.focus_handle(cx).focus(window, cx);
-            self.error(
+            let (name, scroll) = (ed.name_input.clone(), ed.scroll.clone());
+            self.field_error(
+                name,
+                scroll,
                 ui_text!("settings.providers.validation.connection_input_required"),
+                window,
                 cx,
             );
             return;
         }
         if let Err(missing) = draft.validate(key_saved && !ed.key_editing) {
-            let (field, message) = match missing {
-                MissingField::Url => (
-                    &ed.url_input,
-                    ui_text!("settings.providers.validation.base_url_required"),
-                ),
-                MissingField::ApiKey => (
-                    ed.key_input.field(),
-                    ui_text!("settings.providers.validation.api_key_input_required"),
-                ),
-            };
-            field.focus_handle(cx).focus(window, cx);
-            self.error(message, cx);
+            self.provider_field_error(missing, window, cx);
             return;
         }
 
@@ -338,8 +370,15 @@ impl SettingsView {
                 if let Some(ed) = editor {
                     ed.set_busy(false, cx);
                     if matches!(result, Ok(None)) {
-                        ed.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
-                        ed.name_input.focus_handle(cx).focus(window, cx);
+                        let (name, scroll) = (ed.name_input.clone(), ed.scroll.clone());
+                        this.field_error(
+                            name,
+                            scroll,
+                            ui_text!("settings.providers.validation.duplicate_name"),
+                            window,
+                            cx,
+                        );
+                        return;
                     }
                     if let Ok(Some((_, saved))) = &result {
                         ed.editing_id = Some(provider_id.clone());

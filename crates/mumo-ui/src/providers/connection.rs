@@ -44,9 +44,22 @@ impl SetupMode {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) enum MissingField {
+pub(crate) enum ConnectionFieldError {
     Url,
+    InvalidUrl,
     ApiKey,
+    RejectedKey,
+}
+
+impl ConnectionFieldError {
+    pub(crate) fn message(&self) -> &'static str {
+        match self {
+            Self::Url => ui_text!("settings.providers.validation.base_url_required"),
+            Self::InvalidUrl => ui_text!("settings.providers.validation.invalid_url"),
+            Self::ApiKey => ui_text!("settings.providers.validation.api_key_input_required"),
+            Self::RejectedKey => ui_text!("settings.providers.validation.rejected_key"),
+        }
+    }
 }
 
 pub(crate) struct Draft {
@@ -97,25 +110,30 @@ impl Draft {
         }
     }
 
-    pub(crate) fn test_input(mut self, existing: Option<&str>) -> Option<FetchModelsInput> {
-        if self.transport.base_url.is_empty() {
-            return None;
-        }
+    pub(crate) fn test_input(
+        mut self,
+        existing: Option<&str>,
+        can_reuse_key: bool,
+    ) -> Result<FetchModelsInput, ConnectionFieldError> {
+        self.validate(can_reuse_key)?;
         self.transport.provider_id = existing
             .map(str::to_owned)
             .unwrap_or_else(|| format!("draft-{}", Uuid::new_v4()));
-        Some(self.transport.fetch_models_input(self.key))
+        Ok(self.transport.fetch_models_input(self.key))
     }
 
-    pub(crate) fn validate(&self, can_reuse_key: bool) -> Result<(), MissingField> {
+    pub(crate) fn validate(&self, can_reuse_key: bool) -> Result<(), ConnectionFieldError> {
         if self.transport.base_url.is_empty() {
-            return Err(MissingField::Url);
+            return Err(ConnectionFieldError::Url);
+        }
+        if !self.transport.has_valid_base_url() {
+            return Err(ConnectionFieldError::InvalidUrl);
         }
         if self.key.is_none()
             && !can_reuse_key
             && requires_api_key(self.transport.kind, self.transport.auth_mode)
         {
-            return Err(MissingField::ApiKey);
+            return Err(ConnectionFieldError::ApiKey);
         }
         Ok(())
     }

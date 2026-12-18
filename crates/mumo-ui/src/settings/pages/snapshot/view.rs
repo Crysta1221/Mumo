@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 impl SettingsView {
     pub(in crate::settings) fn snapshot_page(
@@ -119,9 +120,7 @@ impl SettingsView {
                             self.scheme,
                         )
                         .disabled(!available || self.ocr.is_none() || locked)
-                        .accessibility_label(ui_text!(
-                            "settings.snapshot.controls.inpaint_enabled"
-                        ))
+                        .accessibility_label(ui_text!("settings.snapshot.controls.inpaint_enabled"))
                         .on_toggle({
                             let entity = cx.entity().downgrade();
                             move |&checked, _, cx| {
@@ -321,7 +320,7 @@ impl SettingsView {
                                     ButtonSize::Sm,
                                     &p,
                                 )
-                                .child(ui_text!("settings.snapshot.controls.open_models"))
+                                .text_label(ui_text!("settings.snapshot.controls.open_models"))
                                 .on_click(cx.listener(
                                     |this, _, window, cx| {
                                         this.navigate(SettingsSection::Models, true, window, cx);
@@ -492,7 +491,7 @@ impl SettingsView {
             )
             .disabled(blocked)
             .child(icon(I::DownloadSimple, 16.))
-            .child(ui_text!("settings.snapshot.ocr_row.download"))
+            .text_label(ui_text!("settings.snapshot.ocr_row.download"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.start_direct_download(id, download_label.clone(), cx);
             }))

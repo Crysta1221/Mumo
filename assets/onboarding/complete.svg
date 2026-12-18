@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 172">
+<defs>
+<linearGradient id="app-surface" x1="0" y1="0" x2="0" y2="1">
+<stop stop-color="#405276">
+</stop>
+<stop offset="1" stop-color="#273653">
+</stop>
+</linearGradient>
+<linearGradient id="app-spirit" x1="0" y1="0" x2="0" y2="1">
+<stop stop-color="#c4d7f5">
+</stop>
+<stop offset="1" stop-color="#91adde">
+</stop>
+</linearGradient>
+</defs>
+<rect x="5" y="6" width="212" height="142" rx="14" fill="#526687">
+</rect>
+<rect x="6" y="7" width="210" height="140" rx="13" fill="url(#app-surface)">
+</rect>
+<path d="M6 28H216" fill="none" stroke="#536789" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">
+</path>
+<circle cx="16" cy="17" r="2.1" fill="#93a8c8">
+</circle>
+<circle cx="24" cy="17" r="2.1" fill="#93a8c8">
+</circle>
+<circle cx="32" cy="17" r="2.1" fill="#93a8c8">
+</circle>
+<g transform="translate(59 35) scale(1.625)">
+<path fill="url(#app-spirit)" d="M32 6.5C45.4 6.5 55 17.1 55 30.5V51C55 56.7 48.7 58.7 45.2 54.8L43.3 52.8C41.8 51.2 39.2 51.4 37.8 53.1L36.7 54.5C34.4 57.5 29.6 57.5 27.3 54.5L26.2 53.1C24.8 51.4 22.2 51.2 20.7 52.8L18.8 54.8C15.3 58.7 9 56.7 9 51V30.5C9 17.1 18.6 6.5 32 6.5Z">
+</path>
+<ellipse cx="24" cy="32" rx="3.2" ry="4.1" fill="#263952">
+</ellipse>
+<ellipse cx="40" cy="32" rx="3.2" ry="4.1" fill="#263952">
+</ellipse>
+</g>
+<circle cx="202" cy="136" r="31" fill="#151a24">
+</circle>
+<circle cx="202" cy="136" r="28" fill="#8bd47e">
+</circle>
+<g transform="translate(184 118) scale(0.03515625)">
+<path d="M918.64 310.64l-512 512c-5.792 5.798-13.797 9.385-22.64 9.385s-16.848-3.587-22.64-9.385l-0-0-224-224c-5.794-5.794-9.378-13.799-9.378-22.64 0-17.683 14.335-32.018 32.018-32.018 8.841 0 16.846 3.584 22.64 9.378l0 0 201.36 201.4 489.36-489.4c5.794-5.794 13.799-9.378 22.64-9.378 17.683 0 32.018 14.335 32.018 32.018 0 8.841-3.584 16.846-9.378 22.64l0-0z" fill="#151a24">
+</path>
+</g>
+</svg>

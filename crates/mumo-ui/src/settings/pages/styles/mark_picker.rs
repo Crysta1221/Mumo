@@ -5,6 +5,8 @@
 // the app ships. Both are parsed once, the first time a picker opens.
 
 use crate::components::SmoothScrollExt;
+use crate::components::button::ButtonLabelExt as _;
+use crate::components::input::InputLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -380,8 +382,11 @@ impl MarkPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(ui_text!("common.search")));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .input_label(ui_text!("common.search"))
+                .placeholder(ui_text!("common.search"))
+        });
         let events = cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
                 // Typing puts the keyboard on the first match, as in the previous picker.
@@ -662,7 +667,7 @@ impl Render for MarkPicker {
                             .bg(rgb(p.accent.rgb()))
                             .text_color(rgb(p.accent_foreground.rgb()))
                     })
-                    .child(label)
+                    .text_label(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.switch_tab(tab, cx)))
             }),
         );
@@ -724,7 +729,7 @@ impl Render for MarkPicker {
                                     .line_height(px(20.))
                                     .child(mark.clone()),
                             )
-                            .child(ui_text!("settings.styles.icon_picker.use_emoji"))
+                            .text_label(ui_text!("settings.styles.icon_picker.use_emoji"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.pick(mark.clone(), window, cx)
                             })),

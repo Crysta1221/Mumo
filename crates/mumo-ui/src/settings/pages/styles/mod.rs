@@ -1,5 +1,7 @@
 mod mark_picker;
 
+use crate::components::button::ButtonLabelExt as _;
+use crate::components::input::InputLabelExt as _;
 use crate::components::{MumoPopover, with_tooltip_shortcut};
 use crate::typography::{TextRole, TextRoleExt};
 
@@ -88,7 +90,7 @@ impl SettingsView {
                     .child(
                         mumo_button("styles-add", ButtonVariant::Default, ButtonSize::Sm, &p)
                             .child(icon(I::Plus, 14.))
-                            .child(ui_text!("settings.styles.customization.style_add"))
+                            .text_label(ui_text!("settings.styles.customization.style_add"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.edit_style(None, window, cx)
@@ -352,7 +354,9 @@ impl SettingsView {
                     .truncate()
                     .child(title),
             );
-        let border = if editor.name.focus_handle(cx).is_focused(window) {
+        let border = if self.validation.matches(&editor.name) {
+            p.destructive
+        } else if editor.name.focus_handle(cx).is_focused(window) {
             p.ring
         } else {
             p.input
@@ -423,7 +427,7 @@ impl SettingsView {
                 ButtonSize::Default,
                 &p,
             )
-            .child(save)
+            .text_label(save)
             .on_click(cx.listener(|this, _, window, cx| this.save_style(window, cx))),
             "styles-save-tip",
             save,
@@ -458,6 +462,7 @@ impl SettingsView {
                 &editor.scroll,
                 sections,
                 None,
+                Some(self.field_toast(cx)),
             ))
             .into_any_element()
     }
@@ -471,11 +476,13 @@ impl SettingsView {
     ) {
         let name = cx.new(|cx| {
             InputState::new(window, cx)
+                .input_label(ui_text!("settings.styles.editor.name"))
                 .placeholder(ui_text!("settings.styles.editor.name_placeholder"))
                 .default_value(existing.map_or("", |style| style.name.as_str()))
         });
         let instruction = cx.new(|cx| {
             TextareaState::new(window, cx)
+                .input_label(ui_text!("settings.styles.editor.instructions_label"))
                 .placeholder(ui_text!("settings.styles.editor.instruction_placeholder"))
                 .default_value(existing.map_or("", |style| style.instruction.as_str()))
                 .auto_grow(3, 10)
@@ -594,9 +601,14 @@ impl SettingsView {
         }
     }
     fn show_style_error(&mut self, message: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(editor) = &mut self.style_editor {
-            editor.name.focus_handle(cx).focus(window, cx);
-            self.error(message, cx);
+        if let Some(editor) = &self.style_editor {
+            self.field_error(
+                editor.name.clone(),
+                editor.scroll.clone(),
+                message,
+                window,
+                cx,
+            );
         }
     }
 }

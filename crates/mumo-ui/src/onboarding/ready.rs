@@ -51,6 +51,7 @@ pub(super) struct SetupState {
     stage: Stage,
     jobs: Vec<(Job, Status)>,
     fraction: Option<f32>,
+    skipped: bool,
     launch_after_save: bool,
     omitted_shared: Option<String>,
 }
@@ -75,6 +76,7 @@ impl SetupState {
             stage: Stage::Running,
             jobs,
             fraction: None,
+            skipped: false,
             launch_after_save: false,
             omitted_shared: None,
         }
@@ -173,6 +175,18 @@ fn set_snapshot(draft: &mut SettingsFile, enabled: bool, inpaint: bool) {
 }
 
 impl OnboardingView {
+    pub(super) fn skip_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.step != Step::Welcome || self.is_any_busy() || self.dialog_open {
+            return;
+        }
+        self.setup = SetupState {
+            stage: Stage::Complete,
+            skipped: true,
+            ..Default::default()
+        };
+        self.go_to_step(Step::Ready, window, cx);
+    }
+
     pub(super) fn final_busy(&self) -> bool {
         self.setup.stage == Stage::Running
     }

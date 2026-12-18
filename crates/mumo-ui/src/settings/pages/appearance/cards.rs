@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use gpui_kit::{
     Div, StatefulInteractiveElement,
@@ -324,7 +325,7 @@ impl SettingsView {
                                     button.text_color(rgb(palette.destructive.rgb()))
                                 })
                                 .child(icon(glyph, 16.))
-                                .child(label)
+                                .text_label(label)
                                 .on_click(move |_, window, cx| {
                                     let _ = popover
                                         .update(cx, |popover, cx| popover.dismiss(window, cx));

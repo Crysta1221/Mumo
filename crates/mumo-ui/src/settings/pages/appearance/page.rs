@@ -216,6 +216,7 @@ impl SettingsView {
                                             ButtonSize::IconSm,
                                             &p,
                                         )
+                                        .accessibility_label(ui_text!("settings.appearance.customization.background_image_select"))
                                         .child(icon(I::FolderOpen, 16.))
                                         .on_click(
                                             cx.listener(|this, _, _, cx| {

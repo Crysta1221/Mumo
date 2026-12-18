@@ -1,7 +1,8 @@
 use super::*;
+use crate::components::button::ButtonLabelExt as _;
+use crate::components::button::row_button;
 use crate::components::grouped_card::GroupedCardRow;
 use crate::typography::{TextRole, TextRoleExt};
-use crate::{components::button::row_button, settings::parts::SETTINGS_CARD_RADIUS};
 use gpui_kit::Hsla;
 
 impl SettingsView {
@@ -47,10 +48,9 @@ impl SettingsView {
                     &p,
                 )
                 .child(icon(I::Plus, 15.))
-                .child(ui_text!("settings.providers.add_provider"))
+                .text_label(ui_text!("settings.providers.add_provider"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.providers.choosing_preset = true;
-                    this.providers.other_presets_open = true;
                     this.providers.preset_scroll = ScrollHandle::new();
                     cx.notify();
                 })),
@@ -84,6 +84,7 @@ impl SettingsView {
                 window,
                 cx,
             )
+            .accessibility_label(display_name.to_owned())
             .w_full()
             .min_h(px(64.))
             .grouped_corners(index, saved_count + usize::from(show_local))
@@ -233,164 +234,43 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let p = self.palette;
-        let narrow = window.viewport_size().width < px(640.);
-
-        // 3 equal-sized primary cards matching Onboarding: Gemini, ChatGPT, このPCで翻訳.
-        let primary_grid = div()
-            .grid()
-            .grid_cols(if narrow { 1 } else { 3 })
-            .gap(px(12.))
-            .w_full()
-            .children(PRIMARY_PRESETS.iter().copied().map(|preset| {
+        let muted = rgb(p.muted_foreground.rgb());
+        group_surface(&p).children(presets::PRESETS.iter().copied().enumerate().map(
+            |(position, preset)| {
                 let added = preset.existing(saved).is_some();
-                row_button(
-                    SharedString::from(format!("preset-primary-card-{}", preset.preset_id)),
-                    rgba_alpha(p.muted, 0.50),
+                let row = row_button(
+                    ("preset-choice", position),
+                    Hsla::transparent_black(),
                     rgb(p.foreground.rgb()).into(),
                     &p,
                     window,
                     cx,
                 )
+                .w_full()
                 .disabled(added)
                 .accessibility_label((preset.name)())
-                .flex()
-                .flex_col()
-                .justify_start()
-                .w_full()
-                .h_full()
-                .min_h(px(144.))
-                .p(px(16.))
-                .rounded(px(SETTINGS_CARD_RADIUS))
-                .border_1()
-                .border_color(surface_border(&p))
+                .grouped_corners(position, presets::PRESETS.len())
+                .child(
+                    group_row(&p, false)
+                        .w_full()
+                        .child(logo_tile(preset.preset_id, preset.kind, &p))
+                        .child(row_copy((preset.name)(), Some((preset.description)()), &p))
+                        .child(if added {
+                            added_label(&p)
+                        } else {
+                            div().text_color(muted).child(icon(I::Plus, 16.))
+                        }),
+                )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_provider_preset(preset, window, cx);
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(logo_tile(preset.preset_id, preset.kind, &p))
-                                .when(added, |row| row.child(added_label(&p))),
-                        )
-                        .child(
-                            div()
-                                .text_role(TextRole::InteractiveItem)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(p.foreground.rgb()))
-                                .child((preset.name)()),
-                        )
-                        .child(
-                            div()
-                                .text_role(TextRole::Helper)
-                                .text_color(rgb(p.muted_foreground.rgb()))
-                                .child((preset.description)()),
-                        ),
-                )
-            }));
-
-        let other_open = self.providers.other_presets_open;
-        let added: Vec<_> = OTHER_PRESETS
-            .iter()
-            .map(|preset| preset.existing(saved).is_some())
-            .collect();
-        let weak = cx.entity().downgrade();
-        let other_list =
-            reveal_lazy(
-                "settings-other-presets-reveal",
-                other_open,
-                move |window, cx| {
-                    weak.update(cx, |this, cx| {
-                        let p = this.palette;
-                        let muted = rgb(p.muted_foreground.rgb());
-                        group_surface(&p)
-                            .children(OTHER_PRESETS.iter().copied().enumerate().map(
-                                |(position, preset)| {
-                                    let added = added[position];
-                                    let row = row_button(
-                                        ("preset-other-choice", position),
-                                        Hsla::transparent_black(),
-                                        rgb(p.foreground.rgb()).into(),
-                                        &p,
-                                        window,
-                                        cx,
-                                    )
-                                    .w_full()
-                                    .disabled(added)
-                                    .accessibility_label((preset.name)())
-                                    .grouped_corners(position, OTHER_PRESETS.len())
-                                    .child(
-                                        group_row(&p, false)
-                                            .w_full()
-                                            .child(logo_tile(preset.preset_id, preset.kind, &p))
-                                            .child(row_copy(
-                                                (preset.name)(),
-                                                Some((preset.description)()),
-                                                &p,
-                                            ))
-                                            .child(if added {
-                                                added_label(&p)
-                                            } else {
-                                                div().text_color(muted).child(icon(I::Plus, 16.))
-                                            }),
-                                    )
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_provider_preset(preset, window, cx);
-                                    }));
-                                    div()
-                                        .when(position > 0, |row| {
-                                            row.border_t_1().border_color(rgb(p.border.rgb()))
-                                        })
-                                        .child(row)
-                                },
-                            ))
-                            .into_any_element()
-                    })
-                    .unwrap_or_else(|_| div().into_any_element())
-                },
-            );
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(primary_grid)
-            .child(
+                }));
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .items_start()
-                    .child(
-                        mumo_button(
-                            "settings-other-presets-toggle",
-                            ButtonVariant::Ghost,
-                            ButtonSize::Sm,
-                            &p,
-                        )
-                        .child(icon(
-                            if other_open {
-                                I::CaretDown
-                            } else {
-                                I::CaretRight
-                            },
-                            13.,
-                        ))
-                        .child(ui_text!("settings.providers.preset_choices.other_options"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.providers.other_presets_open = !this.providers.other_presets_open;
-                            cx.notify();
-                        })),
-                    )
-                    .child(div().w_full().child(other_list)),
-            )
+                    .when(position > 0, |row| {
+                        row.border_t_1().border_color(rgb(p.border.rgb()))
+                    })
+                    .child(row)
+            },
+        ))
     }
 
     fn preset_chooser_subpage(
@@ -427,6 +307,7 @@ impl SettingsView {
             header,
             &self.providers.preset_scroll,
             vec![card.into_any_element()],
+            None,
             None,
         )
     }

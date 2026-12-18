@@ -6,6 +6,7 @@ mod page;
 mod preview;
 mod refresh;
 
+use crate::components::input::InputLabelExt as _;
 use colors::ThemeColorInputs;
 pub(crate) use preview::mode_preview;
 use refresh::{ThemePreview, ThemeRefresh};
@@ -297,7 +298,8 @@ impl AppearanceState {
             let label = ui_text!("settings.appearance.category.search");
             let mut input = InputState::new(window, cx).placeholder(label);
             input.set_accessibility(
-                gpui_kit::base::input::InputAccessibility::new(None).with_label(Some(label.into())),
+                gpui_kit::base::input::InputAccessibility::new(Some(gpui_kit::Role::TextInput))
+                    .with_label(Some(label.into())),
             );
             input
         });
@@ -319,6 +321,7 @@ impl AppearanceState {
         let initial_opacity = background_opacity(settings);
         let opacity_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .input_label(ui_text!("settings.appearance.background_opacity.label"))
                 .placeholder("0.15")
                 .default_value(format!("{initial_opacity}"))
         });

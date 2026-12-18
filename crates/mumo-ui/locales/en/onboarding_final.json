@@ -10,7 +10,7 @@
   "required": "Setup couldn’t finish",
   "required_hint": "Check the failed step, then try again or review your settings.",
   "optional": "Some features couldn’t be set up",
-  "optional_hint": "You can start without the failed features and set them up later.",
+  "optional_hint": "You can start without the failed features.",
   "omit": "Start anyway",
   "revise": "Review settings",
   "provider": "Provider",
@@ -35,6 +35,6 @@
   "required_translate": "Couldn’t prepare the translation model",
   "required_save": "Couldn’t save your settings",
   "optional_inpaint": "Couldn’t set up high-quality background fill",
-  "optional_inpaint_hint": "Translation and Snapshot are ready. You can set up background fill later.",
+  "optional_inpaint_hint": "Translation and Snapshot are ready.",
   "optional_snapshot": "Couldn’t set up Snapshot"
 }

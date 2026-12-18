@@ -2,11 +2,13 @@ mod appearance;
 mod art;
 mod catalog;
 mod draft;
+mod language;
 mod models;
 mod providers;
 mod ready;
 mod welcome;
 
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use std::{
     sync::Arc,
@@ -87,16 +89,18 @@ impl StageLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
     Welcome = 0,
-    Appearance = 1,
-    Providers = 2,
-    Models = 3,
-    Snapshot = 4,
-    Ready = 5,
+    Language = 1,
+    Appearance = 2,
+    Providers = 3,
+    Models = 4,
+    Snapshot = 5,
+    Ready = 6,
 }
 
 impl Step {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Welcome,
+        Self::Language,
         Self::Appearance,
         Self::Providers,
         Self::Models,
@@ -109,19 +113,13 @@ impl Step {
     }
 
     fn from_index(i: usize) -> Self {
-        match i {
-            0 => Self::Welcome,
-            1 => Self::Appearance,
-            2 => Self::Providers,
-            3 => Self::Models,
-            4 => Self::Snapshot,
-            _ => Self::Ready,
-        }
+        Self::ALL.get(i).copied().unwrap_or(Self::Ready)
     }
 
     fn title(self) -> &'static str {
         match self {
             Self::Welcome => ui_text!("onboarding.step.welcome"),
+            Self::Language => ui_text!("onboarding.step.language"),
             Self::Appearance => ui_text!("onboarding.step.appearance"),
             Self::Providers => ui_text!("onboarding.step.providers"),
             Self::Models => ui_text!("onboarding.step.models"),
@@ -225,7 +223,7 @@ pub struct OnboardingView {
     step_started_at: Option<Instant>,
     max_visited: usize,
     pub(super) welcome_started_at: Option<Instant>,
-    dot_widths: [Transition<1>; 6],
+    dot_widths: [Transition<1>; Step::ALL.len()],
     provider_scroll: ScrollHandle,
     selected_preset: Option<&'static str>,
     pending_provider: Option<providers::PendingProvider>,
@@ -245,6 +243,7 @@ pub struct OnboardingView {
     model_pickers: [Entity<ListPopoverList>; 4],
     setup: ready::SetupState,
     toast: ScreenToast,
+    validation: crate::components::validation::Validation,
     scroll: ScrollHandle,
     focus: FocusHandle,
 }
@@ -304,6 +303,7 @@ impl OnboardingView {
             model_pickers,
             setup: Default::default(),
             toast: ScreenToast::default(),
+            validation: Default::default(),
             scroll: ScrollHandle::new(),
             focus,
         };
@@ -354,11 +354,13 @@ impl OnboardingView {
     }
 
     pub(super) fn show_status(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.validation = Default::default();
         self.toast.show(ToastTone::Success, text);
         cx.notify();
     }
 
     pub(super) fn show_error(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.validation = Default::default();
         self.toast.show(ToastTone::Error, text);
         cx.notify();
     }
@@ -367,6 +369,7 @@ impl OnboardingView {
         if self.editor.is_none() || self.is_any_busy() {
             return;
         }
+        self.validation = Default::default();
         self.suspend_provider_editor();
         self.toast.change_screen();
         self.focus.focus(window, cx);
@@ -375,7 +378,7 @@ impl OnboardingView {
 
     pub(super) fn go_to_step(&mut self, next: Step, window: &mut Window, cx: &mut Context<Self>) {
         // A refreshed catalog can invalidate the translation pin during review edits.
-        let next = if next == Step::Ready && !self.translation_selected() {
+        let next = if next == Step::Ready && !self.final_complete() && !self.translation_selected() {
             Step::Models
         } else {
             next
@@ -404,6 +407,7 @@ impl OnboardingView {
         self.max_visited = self.max_visited.max(next.index());
         // Restart only the step transition, preserving the welcome intro on Back.
         self.step_started_at = Some(now);
+        self.validation = Default::default();
         self.suspend_provider_editor();
         self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
 
@@ -456,7 +460,7 @@ impl OnboardingView {
             }
             Step::Models if !self.translation_selected() => {}
             Step::Ready => self.final_primary(window, cx),
-            Step::Appearance | Step::Models
+            Step::Language | Step::Appearance | Step::Models
                 if self.return_to_review && self.translation_selected() =>
             {
                 self.go_to_step(Step::Ready, window, cx);
@@ -503,7 +507,12 @@ impl OnboardingView {
             || self.final_busy()
     }
 
-    fn render_header(&self, models_empty: bool, layout: &StageLayout) -> Option<AnyElement> {
+    fn render_header(
+        &self,
+        models_empty: bool,
+        layout: &StageLayout,
+        field_toast: Option<crate::components::MumoToast>,
+    ) -> Option<AnyElement> {
         let p = self.palette;
         // Connection details use a smaller, shared badge so there is room for their form.
         let details =
@@ -513,7 +522,7 @@ impl OnboardingView {
         } else {
             layout.art_height
         };
-        let illustration = |art| render_art_in_slot(art, &p, slot);
+        let illustration = |art| render_art_in_slot(art, slot);
         let badge = |logo: AnyElement| {
             div()
                 .size(px(66.))
@@ -537,7 +546,7 @@ impl OnboardingView {
                 {
                     div()
                         .w(px(36.))
-                        .child(render_art(OnboardingArt::AuthFailure, &p))
+                        .child(render_art(OnboardingArt::AuthFailure))
                         .into_any_element()
                 } else {
                     provider_logo(&ed.preset_id, ed.kind, 34., &p)
@@ -562,18 +571,16 @@ impl OnboardingView {
                 (local.page == LocalPage::Library)
                     .then(|| ui_text!("onboarding.providers.local_description")),
             ),
-            Step::Appearance => {
-                let active = self.draft.extra.get("themeId").and_then(Value::as_str);
-                let selected_preset = mumo_core::theme::PRESETS
-                    .iter()
-                    .position(|preset| Some(preset.id) == active)
-                    .unwrap_or_default();
-                (
-                    illustration(OnboardingArt::Appearance { selected_preset }),
-                    self.step.title().into(),
-                    Some(ui_text!("onboarding.appearance.description")),
-                )
-            }
+            Step::Language => (
+                illustration(OnboardingArt::Language),
+                self.step.title().into(),
+                Some(ui_text!("onboarding.language.description")),
+            ),
+            Step::Appearance => (
+                illustration(OnboardingArt::Appearance),
+                self.step.title().into(),
+                Some(ui_text!("onboarding.appearance.description")),
+            ),
             Step::Providers => (
                 illustration(OnboardingArt::Provider),
                 self.step.title().into(),
@@ -585,7 +592,7 @@ impl OnboardingView {
                 Some(ui_text!("onboarding.snapshot.description")),
             ),
             Step::Models if models_empty => (
-                render_art(OnboardingArt::EmptyModels, &p),
+                render_art(OnboardingArt::EmptyModels),
                 ui_text!("onboarding.models.empty_heading").into(),
                 Some(if self.can_retry_empty_models() {
                     ui_text!("onboarding.models.empty_subtitle")
@@ -594,11 +601,14 @@ impl OnboardingView {
                 }),
             ),
             Step::Models => (
-                illustration(self.models_art()),
+                illustration(OnboardingArt::Models),
                 self.step.title().into(),
                 Some(ui_text!("onboarding.models.description")),
             ),
         };
+        // Reuse the decorative slot so an error never reduces the form viewport.
+        let has_error = field_toast.is_some();
+        let visual = field_toast.map_or(image.into_any_element(), IntoElement::into_any_element);
         Some(
             div()
                 .flex()
@@ -610,11 +620,15 @@ impl OnboardingView {
                     div()
                         .flex()
                         .w_full()
-                        .h(px(if models_empty { 36. } else { slot }))
+                        .when_else(
+                            has_error,
+                            |row| row.min_h(px(slot)),
+                            |row| row.h(px(if models_empty { 36. } else { slot })),
+                        )
                         .items_center()
                         .justify_center()
                         .mb(px(12.))
-                        .child(image),
+                        .child(visual),
                 )
                 .child(
                     div()
@@ -760,11 +774,12 @@ impl OnboardingView {
             return footer.into_any_element();
         }
         let complete = self.step == Step::Ready && self.final_complete();
+        let show_next = !models_empty || self.can_retry_empty_models();
         let back = if show_steps {
             mumo_button("ob-prev", ButtonVariant::Secondary, ButtonSize::Default, &p)
                 .min_w(px(90.))
                 .disabled(self.is_any_busy())
-                .child(if models_empty {
+                .text_label(if models_empty {
                     ui_text!("onboarding.models.empty_back")
                 } else {
                     ui_text!("onboarding.footer.back")
@@ -777,7 +792,7 @@ impl OnboardingView {
         let next = mumo_button("ob-next", ButtonVariant::Default, ButtonSize::Default, &p)
             .min_w(px(132.))
             .disabled(blocked)
-            .child(label)
+            .text_label(label)
             .on_click(cx.listener(|this, _, window, cx| this.advance(window, cx)));
         footer = footer
             .pt(px(if show_steps && !models_empty {
@@ -792,15 +807,13 @@ impl OnboardingView {
                     .flex_wrap()
                     .items_center()
                     .when_else(
-                        complete,
+                        complete || !show_next,
                         |row| row.justify_center(),
                         |row| row.justify_between(),
                     )
                     .gap(px(14.))
                     .when(!complete, |row| row.child(back))
-                    .when(!models_empty || self.can_retry_empty_models(), |row| {
-                        row.child(next)
-                    }),
+                    .when(show_next, |row| row.child(next)),
             );
         footer
             .when(show_steps && !models_empty, |footer| {
@@ -826,10 +839,9 @@ impl Render for OnboardingView {
         );
         let layout = StageLayout::for_window(window);
         let models_empty = self.step == Step::Models && self.models_empty();
-        let header = self.render_header(models_empty, &layout);
-        let anchored = header.is_some() && !models_empty;
         let step_body = match self.step {
             Step::Welcome => self.render_welcome(now, window, cx),
+            Step::Language => self.render_language(cx),
             Step::Appearance => self.render_appearance(cx),
             Step::Providers => self.render_providers(window, cx),
             Step::Models => self.render_models(window, cx),
@@ -862,8 +874,14 @@ impl Render for OnboardingView {
                 .child(dialog)
                 .focus_trap("onboarding-dialog-focus", &self.dialog_focus)
         });
+        let field_error = self.validation.is_active() && self.toast.message.is_some();
+        let toast_id = if field_error {
+            "onboarding-field-toast"
+        } else {
+            "onboarding-toast"
+        };
         let toast = mumo_toast(
-            ("onboarding-toast", self.toast.screen),
+            (toast_id, self.toast.screen),
             self.toast.message.clone(),
             &p,
         )
@@ -873,14 +891,25 @@ impl Render for OnboardingView {
         }));
         // Bind the toast to the content area so even its exit animation clears the actions.
         // The empty catalog has no body; its retry error needs the uncollapsed overlay.
-        let (body_toast, overlay_toast) = if dialog.is_some() || models_empty {
-            (None, Some(toast))
+        let (field_toast, body_toast, overlay_toast) = if dialog.is_some() || models_empty {
+            (None, None, Some(toast))
+        } else if field_error {
+            (Some(toast.in_flow()), None, None)
         } else {
             (
-                Some(div().absolute().inset_0().overflow_hidden().child(toast)),
+                None,
+                Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .overflow_hidden()
+                        .child(toast.bottom_offset(2.)),
+                ),
                 None,
             )
         };
+        let header = self.render_header(models_empty, &layout, field_toast);
+        let anchored = header.is_some() && !models_empty;
         let gutter = if window.viewport_size().width <= px(470.) {
             px(12.)
         } else {

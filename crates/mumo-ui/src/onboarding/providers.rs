@@ -1,3 +1,4 @@
+use crate::components::input::InputLabelExt as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::components::provider_options::{
@@ -38,7 +39,7 @@ use crate::{
     },
     motion::rgba_alpha,
     providers::{
-        Draft, MissingField, OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, SetupMode,
+        ConnectionFieldError, Draft, OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, SetupMode,
         api_key_guide, format_byok_error, key_placeholder, mark_chatgpt_welcome, option_values,
         register_provider_id, render_api_key_guide, render_chatgpt_sign_in_button,
         render_chatgpt_usage_banner, render_chatgpt_welcome,
@@ -336,8 +337,16 @@ impl OnboardingView {
         let preset_name = (preset.name)().to_owned();
         let name = existing.map_or(&preset_name, |file| &file.name);
         let url = existing.map_or(preset.default_url, |file| file.base_url.as_str());
-        let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name.clone()));
-        let url_input = cx.new(|cx| InputState::new(window, cx).default_value(url.to_owned()));
+        let name_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .input_label(ui_text!("settings.providers.fields.display_name"))
+                .default_value(name.clone())
+        });
+        let url_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .input_label(ui_text!("settings.providers.form.url"))
+                .default_value(url.to_owned())
+        });
         let key_input =
             crate::components::SecretInput::new(key_placeholder(preset.kind), window, cx);
         let (auth_mode, values) = existing
@@ -446,7 +455,32 @@ impl OnboardingView {
         }
     }
 
-    pub(super) fn test_onboarding_provider(&mut self, cx: &mut Context<Self>) {
+    fn provider_field_error(
+        &mut self,
+        error: ConnectionFieldError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ed) = &mut self.editor else { return };
+        let field = match error {
+            ConnectionFieldError::Url | ConnectionFieldError::InvalidUrl => {
+                ed.advanced_open |= !ed.is_gateway && !ed.is_local_server();
+                ed.url_input.clone()
+            }
+            ConnectionFieldError::ApiKey | ConnectionFieldError::RejectedKey => {
+                ed.advanced_open |= ed.is_local_server();
+                ed.key_input.field().clone()
+            }
+        };
+        self.show_error(error.message(), cx);
+        self.validation
+            .mark(&field, &self.scroll, window, cx, |view| {
+                view.validation = Default::default();
+                view.toast.message = None;
+            });
+    }
+
+    pub(super) fn test_onboarding_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ed) = &mut self.editor else {
             return;
         };
@@ -454,9 +488,12 @@ impl OnboardingView {
             return;
         }
         let draft = Draft::read(ed.kind, &ed.url_input, &ed.key_input, &ed.options, cx);
-        let Some(input) = draft.test_input(ed.saved_provider_id.as_deref()) else {
-            self.show_error(ui_text!("onboarding.providers.url_required"), cx);
-            return;
+        let input = match draft.test_input(ed.saved_provider_id.as_deref(), ed.previous.is_some()) {
+            Ok(input) => input,
+            Err(error) => {
+                self.provider_field_error(error, window, cx);
+                return;
+            }
         };
         ed.testing = true;
         ed.set_inputs_disabled(true, cx);
@@ -466,9 +503,9 @@ impl OnboardingView {
         let task = self
             .runtime
             .spawn(async move { byok_test_connection(input).await });
-        cx.spawn(async move |weak, cx| {
+        cx.spawn_in(window, async move |weak, cx| {
             let res = task.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = weak.update(cx, |this, cx| {
+            let _ = weak.update_in(cx, |this, window, cx| {
                 if this.toast.screen != request_screen {
                     return;
                 }
@@ -477,10 +514,20 @@ impl OnboardingView {
                 };
                 ed.testing = false;
                 ed.set_inputs_disabled(ed.is_busy(), cx);
-                match res {
-                    Ok(result) if result.ok => this.show_status(result.message, cx),
-                    Ok(result) => this.show_error(format_byok_error(&result.message), cx),
-                    Err(err) => this.show_error(format_byok_error(&err), cx),
+                let error = match res {
+                    Ok(result) if result.ok => {
+                        this.show_status(result.message, cx);
+                        return;
+                    }
+                    Ok(result) => result.message,
+                    Err(err) => err,
+                };
+                if ByokErrorKind::classify(&error) == ByokErrorKind::ApiKeyRejected
+                    && ed.options.shows_key()
+                {
+                    this.provider_field_error(ConnectionFieldError::RejectedKey, window, cx);
+                } else {
+                    this.show_error(format_byok_error(&error), cx);
                 }
                 cx.notify();
             });
@@ -507,15 +554,7 @@ impl OnboardingView {
         };
         let draft = Draft::read(ed.kind, &ed.url_input, &ed.key_input, &ed.options, cx);
         if let Err(missing) = draft.validate(ed.previous.is_some()) {
-            let (field, message) = match missing {
-                MissingField::Url => (&ed.url_input, ui_text!("onboarding.providers.url_required")),
-                MissingField::ApiKey => (
-                    ed.key_input.field(),
-                    ui_text!("settings.providers.validation.api_key_input_required"),
-                ),
-            };
-            field.focus_handle(cx).focus(window, cx);
-            self.show_error(message, cx);
+            self.provider_field_error(missing, window, cx);
             return;
         }
         let uses_oauth = ed.options.auth_mode == AuthMode::OAuth;
@@ -573,6 +612,14 @@ impl OnboardingView {
                         let kind = ByokErrorKind::classify(&err);
                         ed.models_fetch_failed = true;
                         ed.usage_limit_reached = kind == ByokErrorKind::ChatGptUsageLimitReached;
+                        if kind == ByokErrorKind::ApiKeyRejected && ed.options.shows_key() {
+                            this.provider_field_error(
+                                ConnectionFieldError::RejectedKey,
+                                window,
+                                cx,
+                            );
+                            return;
+                        }
                         if kind == ByokErrorKind::OAuthReauthRequired {
                             ed.oauth_status.connected = false;
                         }

@@ -1,6 +1,6 @@
 use super::*;
+use crate::components::button::ButtonLabelExt as _;
 use crate::components::input::ApiKeyAction;
-use crate::typography::{TextRole, TextRoleExt};
 
 impl SettingsView {
     pub(super) fn provider_oauth_field(
@@ -26,12 +26,6 @@ impl SettingsView {
             ));
         }
 
-        let status_text =
-            if let Some(email) = ed.oauth_status.email.as_deref().filter(|e| !e.is_empty()) {
-                ui_fmt!("settings.providers.oauth.connected_as", email = email)
-            } else {
-                ui_text!("settings.providers.oauth.connected").to_owned()
-            };
         let retry_pid = ed.editing_id.clone();
 
         div()
@@ -40,84 +34,67 @@ impl SettingsView {
             .gap(px(12.))
             .child(
                 group_surface(p).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .p(px(16.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .text_role(TextRole::Secondary)
-                                .text_color(rgb(p.primary.rgb()))
-                                .child(icon(I::CheckCircle, 16.).flex_shrink_0().mt(px(2.)))
-                                .child(div().min_w_0().child(SharedString::from(status_text))),
-                        )
-                        .when(ed.models_fetch_failed, |card| {
-                            card.child(
-                                div()
-                                    .text_role(TextRole::Helper)
-                                    .text_color(rgb(p.muted_foreground.rgb()))
-                                    .child(ui_text!("settings.providers.oauth.fetch_retry_hint")),
-                            )
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_wrap()
-                                .gap(px(8.))
-                                .when_some(
-                                    ed.models_fetch_failed.then_some(retry_pid).flatten(),
-                                    |row, pid| {
-                                        row.child(
-                                            mumo_button(
-                                                "provider-oauth-retry-models",
-                                                ButtonVariant::Default,
-                                                ButtonSize::Default,
-                                                p,
-                                            )
-                                            .disabled(busy)
-                                            .child(icon(I::ArrowsClockwise, 14.))
-                                            .child(ui_text!(
-                                                "settings.providers.preset_choices.retry_models"
-                                            ))
-                                            .on_click(
-                                                cx.listener(move |this, _, _, cx| {
-                                                    this.refresh_provider(&pid, cx);
-                                                }),
-                                            ),
+                    crate::providers::oauth_status_card(
+                        p,
+                        ed.oauth_status.email.as_deref(),
+                        ed.models_fetch_failed
+                            .then(|| ui_text!("settings.providers.oauth.fetch_retry_hint")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .when_some(
+                                ed.models_fetch_failed.then_some(retry_pid).flatten(),
+                                |row, pid| {
+                                    row.child(
+                                        mumo_button(
+                                            "provider-oauth-retry-models",
+                                            ButtonVariant::Default,
+                                            ButtonSize::Default,
+                                            p,
                                         )
-                                    },
-                                )
-                                .child(render_chatgpt_sign_in_button(
-                                    "provider-oauth-signin",
-                                    true,
-                                    ed.oauth_signing_in,
-                                    busy,
-                                    p,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.start_provider_oauth(window, cx);
-                                    }),
-                                ))
-                                .child(
-                                    mumo_button(
-                                        "provider-oauth-signout",
-                                        ButtonVariant::Ghost,
-                                        ButtonSize::Default,
-                                        p,
+                                        .disabled(busy)
+                                        .child(icon(I::ArrowsClockwise, 14.))
+                                        .text_label(ui_text!(
+                                            "settings.providers.preset_choices.retry_models"
+                                        ))
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.refresh_provider(&pid, cx);
+                                            }),
+                                        ),
                                     )
-                                    .disabled(busy)
-                                    .child(ui_text!("settings.providers.oauth.sign_out"))
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.sign_out_provider_oauth(cx);
-                                        },
-                                    )),
-                                ),
-                        ),
+                                },
+                            )
+                            .child(render_chatgpt_sign_in_button(
+                                "provider-oauth-signin",
+                                true,
+                                ed.oauth_signing_in,
+                                busy,
+                                p,
+                                cx.listener(|this, _, window, cx| {
+                                    this.start_provider_oauth(window, cx);
+                                }),
+                            ))
+                            .child(
+                                mumo_button(
+                                    "provider-oauth-signout",
+                                    ButtonVariant::Ghost,
+                                    ButtonSize::Default,
+                                    p,
+                                )
+                                .disabled(busy)
+                                .text_label(ui_text!("settings.providers.oauth.sign_out"))
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.sign_out_provider_oauth(cx);
+                                    },
+                                )),
+                            ),
+                    ),
                 ),
             )
             .child(render_chatgpt_usage_banner(
@@ -173,8 +150,11 @@ impl SettingsView {
                 p,
             ))
             .child(ed.key_input.api_key_row(
-                ed.key_saved,
-                ed.key_editing,
+                crate::components::input::ApiKeyState {
+                    saved: ed.key_saved,
+                    editing: ed.key_editing,
+                    invalid: self.validation.matches(ed.key_input.field()),
+                },
                 busy,
                 p,
                 cx,

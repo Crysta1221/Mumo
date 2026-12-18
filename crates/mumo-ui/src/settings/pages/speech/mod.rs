@@ -1,6 +1,7 @@
 mod connections;
 mod page;
 
+use crate::components::input::InputLabelExt as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
@@ -279,6 +280,7 @@ impl SpeechState {
             let initial = route.voice_id.clone().unwrap_or_default();
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
+                    .input_label(ui_text!("settings.speech.fields.voice_id_placeholder"))
                     .placeholder(ui_text!("settings.speech.fields.voice_id_placeholder"))
                     .default_value(initial)
             });
@@ -306,6 +308,7 @@ impl SpeechState {
         if sample_text(code).is_empty() && !self.sample_inputs.contains_key(code) {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
+                    .input_label(ui_text!("settings.speech.sample_text_placeholder"))
                     .placeholder(ui_text!("settings.speech.sample_text_placeholder"))
             });
             self.sample_inputs.insert(code.to_owned(), input);

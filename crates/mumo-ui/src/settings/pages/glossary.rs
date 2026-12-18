@@ -1,3 +1,5 @@
+use crate::components::button::ButtonLabelExt as _;
+use crate::components::input::InputLabelExt as _;
 use crate::settings::*;
 
 /// Past this many terms the list gets a filter field, like the previous implementation.
@@ -11,6 +13,7 @@ impl SettingsView {
     ) {
         let search = cx.new(|cx| {
             InputState::new(window, cx)
+                .input_label(ui_text!("settings.glossary.filter_placeholder"))
                 .placeholder(ui_text!("settings.glossary.filter_placeholder"))
         });
         let events = cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
@@ -87,7 +90,7 @@ impl SettingsView {
                     .child(
                         mumo_button("glossary-add", ButtonVariant::Default, ButtonSize::Sm, &p)
                             .child(icon(I::Plus, 14.))
-                            .child(ui_text!("settings.glossary.add_term"))
+                            .text_label(ui_text!("settings.glossary.add_term"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.edit_glossary(None, window, cx)
                             })),
@@ -170,7 +173,7 @@ impl SettingsView {
                     ButtonSize::Sm,
                     &p,
                 )
-                .child(ui_text!("common.delete"))
+                .text_label(ui_text!("common.delete"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let id = id.clone();
                     this.confirm(
@@ -272,14 +275,20 @@ impl SettingsView {
             .map(|field| field.read(cx).value().trim().to_owned())
             .collect();
         if fields[0].is_empty() {
-            return self.error(
+            return self.field_error(
+                form.fields[0].clone(),
+                self.scroll.clone(),
                 ui_text!("settings.glossary.validation.source_required"),
+                window,
                 cx,
             );
         }
         if fields[1].is_empty() {
-            return self.error(
+            return self.field_error(
+                form.fields[1].clone(),
+                self.scroll.clone(),
                 ui_text!("settings.glossary.validation.target_required"),
+                window,
                 cx,
             );
         }
@@ -292,7 +301,13 @@ impl SettingsView {
                     .as_str()
                     .is_some_and(|other| other.trim().to_lowercase() == source)
         }) {
-            return self.error(ui_text!("settings.glossary.validation.duplicate_source"), cx);
+            return self.field_error(
+                form.fields[0].clone(),
+                self.scroll.clone(),
+                ui_text!("settings.glossary.validation.duplicate_source"),
+                window,
+                cx,
+            );
         }
         let id = existing.unwrap_or_else(|| Uuid::new_v4().to_string());
         let mut term = terms

@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 impl SettingsView {
@@ -65,54 +66,59 @@ impl SettingsView {
             }
         } else {
             let protocol_label = ui_text!("settings.providers.fields.protocol");
-            let identity_col = div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(
-                    div()
-                        .grid()
-                        .grid_cols(if ed.is_gateway { 2 } else { 1 })
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.))
-                                .child(field_label(
-                                    ui_text!("settings.providers.fields.display_name"),
-                                    &p,
-                                ))
-                                .child(
-                                    input_shell(&p, Input::new(&ed.name_input))
-                                        .when(busy, |d| d.opacity(0.55)),
-                                ),
-                        )
-                        .when(ed.is_gateway, |row| {
-                            row.child(
+            let identity_col =
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .grid()
+                            .grid_cols(if ed.is_gateway { 2 } else { 1 })
+                            .gap(px(12.))
+                            .child(
                                 div()
                                     .flex()
                                     .flex_col()
                                     .gap(px(6.))
-                                    .child(field_label(protocol_label, &p))
+                                    .child(field_label(
+                                        ui_text!("settings.providers.fields.display_name"),
+                                        &p,
+                                    ))
                                     .child(
-                                        mumo_select(
-                                            "provider-gw-kind",
-                                            GATEWAY_KINDS
-                                                .iter()
-                                                .map(|(kind, label)| {
-                                                    SelectOption::new(kind.id(), label())
-                                                })
-                                                .collect(),
-                                            ed.kind.id(),
-                                            &p,
-                                            scheme,
-                                        )
-                                        .w_full(true)
-                                        .disabled(busy)
-                                        .accessibility_label(protocol_label)
-                                        .on_change(
-                                            cx.listener(|this, key, _, cx| {
+                                        self.validation
+                                            .decorate(
+                                                input_shell(&p, Input::new(&ed.name_input)),
+                                                &ed.name_input,
+                                                &p,
+                                            )
+                                            .when(busy, |d| d.opacity(0.55)),
+                                    ),
+                            )
+                            .when(ed.is_gateway, |row| {
+                                row.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(6.))
+                                        .child(field_label(protocol_label, &p))
+                                        .child(
+                                            mumo_select(
+                                                "provider-gw-kind",
+                                                GATEWAY_KINDS
+                                                    .iter()
+                                                    .map(|(kind, label)| {
+                                                        SelectOption::new(kind.id(), label())
+                                                    })
+                                                    .collect(),
+                                                ed.kind.id(),
+                                                &p,
+                                                scheme,
+                                            )
+                                            .w_full(true)
+                                            .disabled(busy)
+                                            .accessibility_label(protocol_label)
+                                            .on_change(cx.listener(|this, key, _, cx| {
                                                 if let Some((kind, _)) = GATEWAY_KINDS
                                                     .iter()
                                                     .find(|(kind, _)| kind.id() == *key)
@@ -121,30 +127,34 @@ impl SettingsView {
                                                     editor.kind = *kind;
                                                     cx.notify();
                                                 }
-                                            }),
+                                            })),
                                         ),
-                                    ),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(field_label(
-                            if ed.is_gateway {
-                                ui_text!("settings.providers.form.gateway_url")
-                            } else {
-                                ui_text!("settings.providers.form.url")
-                            },
-                            &p,
-                        ))
-                        .child(
-                            input_shell(&p, Input::new(&ed.url_input))
-                                .when(busy, |d| d.opacity(0.55)),
-                        ),
-                );
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(field_label(
+                                if ed.is_gateway {
+                                    ui_text!("settings.providers.form.gateway_url")
+                                } else {
+                                    ui_text!("settings.providers.form.url")
+                                },
+                                &p,
+                            ))
+                            .child(
+                                self.validation
+                                    .decorate(
+                                        input_shell(&p, Input::new(&ed.url_input)),
+                                        &ed.url_input,
+                                        &p,
+                                    )
+                                    .when(busy, |d| d.opacity(0.55)),
+                            ),
+                    );
 
             let adv_open = ed.advanced_open;
             let mut auth_col = div()
@@ -203,7 +213,6 @@ impl SettingsView {
                                 ButtonSize::Default,
                                 &p,
                             )
-                            .disabled(busy)
                             .child(icon(
                                 if adv_open {
                                     I::CaretDown
@@ -212,15 +221,17 @@ impl SettingsView {
                                 },
                                 13.,
                             ))
-                            .child(ui_text!(
-                                "settings.providers.form.auth_header_settings"
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(editor) = &mut this.providers.editor {
-                                    editor.advanced_open = !editor.advanced_open;
-                                    cx.notify();
-                                }
-                            })),
+                            .text_label(ui_text!("settings.providers.form.auth_header_settings"))
+                            .disclosure(
+                                adv_open,
+                                busy,
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(editor) = &mut this.providers.editor {
+                                        editor.advanced_open = !editor.advanced_open;
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
                         )
                         .child(advanced),
                 );
@@ -297,9 +308,7 @@ impl SettingsView {
                         )
                         .disabled(busy)
                         .child(icon(I::Trash, 16.))
-                        .child(ui_text!(
-                            "settings.providers.form.delete_provider"
-                        ))
+                        .text_label(ui_text!("settings.providers.form.delete_provider"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(editor) = &mut this.providers.editor {
                                 editor.confirm_delete_provider = true;
@@ -328,9 +337,7 @@ impl SettingsView {
                             )
                             .disabled(busy)
                             .child(icon(I::Trash, 16.))
-                            .child(ui_text!(
-                                "settings.providers.form.delete_provider"
-                            ))
+                            .text_label(ui_text!("settings.providers.form.delete_provider"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(editor) = &mut this.providers.editor {
                                     editor.confirm_delete_provider = true;
@@ -350,10 +357,12 @@ impl SettingsView {
                             &p,
                         )
                         .disabled(busy)
-                        .child(ui_text!(
-                            "settings.providers.form.connection"
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| this.test_provider_editor(cx))),
+                        .text_label(ui_text!("settings.providers.form.connection"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.test_provider_editor(window, cx)
+                            }),
+                        ),
                     )
                     .child(
                         mumo_button(
@@ -363,7 +372,7 @@ impl SettingsView {
                             &p,
                         )
                         .disabled(busy)
-                        .child(if busy {
+                        .text_label(if busy {
                             ui_text!("settings.providers.form.working")
                         } else {
                             ui_text!("common.save")
@@ -376,7 +385,14 @@ impl SettingsView {
             )
         };
 
-        let subpage = settings_subpage("provider-editor-subpage", header, &ed.scroll, body, footer);
+        let subpage = settings_subpage(
+            "provider-editor-subpage",
+            header,
+            &ed.scroll,
+            body,
+            footer,
+            Some(self.field_toast(cx)),
+        );
         let _ = window;
         subpage.into_any_element()
     }

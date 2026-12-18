@@ -149,6 +149,7 @@ pub fn settings_subpage(
     scroll: &ScrollHandle,
     body_children: Vec<AnyElement>,
     footer: Option<AnyElement>,
+    field_toast: Option<crate::components::MumoToast>,
 ) -> AnyElement {
     let body = div()
         .relative()
@@ -173,7 +174,14 @@ pub fn settings_subpage(
                 ),
         )
         .child(Scrollbar::vertical(scroll));
-    settings_subpage_frame(id, header_content, body, footer)
+    let content = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .children(field_toast)
+        .child(body);
+    settings_subpage_frame(id, header_content, content, footer)
 }
 
 pub(super) fn settings_subpage_frame(

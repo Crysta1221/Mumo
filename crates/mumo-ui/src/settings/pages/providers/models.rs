@@ -217,9 +217,24 @@ impl SettingsView {
             return;
         }
         let model_id = ed.manual_model_input.read(cx).value().trim().to_owned();
-        if model_id.is_empty() {
-            ed.manual_model_input.focus_handle(cx).focus(window, cx);
-            self.error(ui_text!("settings.providers.manual_model.required"), cx);
+        let duplicate = ed.saved_provider.as_ref().is_some_and(|file| {
+            file.models
+                .iter()
+                .any(|model| model.id() == Some(model_id.as_str()))
+        });
+        if model_id.is_empty() || duplicate {
+            let message = if duplicate {
+                ui_text!("settings.providers.manual_model.duplicate")
+            } else {
+                ui_text!("settings.providers.manual_model.required")
+            };
+            self.field_error(
+                ed.manual_model_input.clone(),
+                ed.scroll.clone(),
+                message,
+                window,
+                cx,
+            );
             return;
         }
         let Some(file) = self.edit_provider_models(

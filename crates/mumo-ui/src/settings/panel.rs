@@ -19,6 +19,18 @@ use gpui_kit::{
 };
 use std::time::{Duration, Instant};
 
+impl SettingsView {
+    pub(super) fn field_toast(&self, cx: &Context<Self>) -> crate::components::MumoToast {
+        let message = self.toast.clone().filter(|_| self.validation.is_active());
+        mumo_toast("settings-field-toast", message, &self.palette)
+            .in_flow()
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.toast = None;
+                cx.notify();
+            }))
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_locale_inputs(window, cx);
@@ -454,17 +466,24 @@ impl Render for SettingsView {
             .text_role(TextRole::UiBody)
             .when(!narrow || !detail, |panel| panel.child(nav_pane))
             .when(detail, |panel| panel.child(right_pane))
-            .when(!confirmation_open, |panel| {
-                panel.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .when(!narrow, |slot| slot.left(px(224.)))
-                        .child(toast("settings-toast")),
-                )
-            });
+            .when(
+                !confirmation_open && !self.validation.is_active(),
+                |panel| {
+                    panel.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .when(!narrow, |slot| slot.left(px(224.)))
+                            .child(toast("settings-toast")),
+                    )
+                },
+            );
         let inner = div()
             .id("mumo-settings")
+            .when(
+                confirmation_open,
+                crate::components::dialog::hide_modal_background,
+            )
             .track_focus(&self.focus)
             .flex()
             .flex_col()

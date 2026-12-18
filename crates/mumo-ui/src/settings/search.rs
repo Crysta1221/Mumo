@@ -342,7 +342,10 @@ impl SettingsView {
         let input = cx.new(|cx| {
             let label = ui_text!("settings.navigation.search");
             let mut input = InputState::new(window, cx).placeholder(label);
-            input.set_accessibility(InputAccessibility::new(None).with_label(Some(label.into())));
+            input.set_accessibility(
+                InputAccessibility::new(Some(gpui_kit::Role::TextInput))
+                    .with_label(Some(label.into())),
+            );
             input
         });
         cx.subscribe_in(
@@ -487,7 +490,6 @@ impl SettingsView {
                 SearchTarget::Provider(id) => self.open_matching_provider(id, window, cx),
                 SearchTarget::LocalServers | SearchTarget::OtherProviders => {
                     self.providers.choosing_preset = true;
-                    self.providers.other_presets_open = true;
                 }
                 SearchTarget::Section(_) | SearchTarget::SpeechEngines => {}
             }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 fn preset_added(preset: &SpeechPreset, connections: &[SavedTtsConnection]) -> bool {
@@ -83,8 +84,8 @@ fn speech_picker(
     if busy {
         return button.disabled(true).into_any_element();
     }
-    list_popover(id, list, Anchor::TopLeft, move |_, _, _| {
-        button.into_any_element()
+    list_popover(id, list, Anchor::TopLeft, move |open, focus| {
+        button.popover_trigger(open, focus).into_any_element()
     })
     .into_any_element()
 }
@@ -385,15 +386,16 @@ impl SettingsView {
                     "speech-add-connection",
                     &st.add_conn_list,
                     Anchor::TopRight,
-                    move |_open, _, _| {
+                    move |open, focus| {
                         mumo_button(
                             "speech-add-conn-btn",
                             ButtonVariant::Default,
                             ButtonSize::Default,
                             &p,
                         )
+                        .popover_trigger(open, focus)
                         .child(icon(I::Plus, 15.))
-                        .child(ui_text!("settings.speech.add_connection"))
+                        .text_label(ui_text!("settings.speech.add_connection"))
                         .into_any_element()
                     },
                 )
@@ -495,15 +497,16 @@ impl SettingsView {
                     "speech-add-language",
                     &st.add_lang_list,
                     Anchor::TopRight,
-                    move |_open, _, _| {
+                    move |open, focus| {
                         mumo_button(
                             "speech-add-lang-btn",
                             ButtonVariant::Default,
                             ButtonSize::Default,
                             &p,
                         )
+                        .popover_trigger(open, focus)
                         .child(icon(I::Plus, 15.))
-                        .child(ui_text!("settings.speech.add_language"))
+                        .text_label(ui_text!("settings.speech.add_language"))
                         .into_any_element()
                     },
                 )
@@ -834,7 +837,7 @@ impl SettingsView {
             .w_full()
             .disabled(busy)
             .child(icon(I::ArrowsClockwise, 14.))
-            .child(ui_text!("settings.speech.language_voices.os_voice_retry"))
+            .text_label(ui_text!("settings.speech.language_voices.os_voice_retry"))
             .on_click(cx.listener(|this, _, _, cx| this.refresh_os_voices(cx)))
             .into_any_element(),
             VoiceAvailability::NotInstalled => div()
@@ -932,7 +935,7 @@ impl SettingsView {
                         &p,
                     )
                     .child(icon(I::ArrowsClockwise, 14.))
-                    .child(ui_text!("settings.speech.language_voices.retry_catalogs"))
+                    .text_label(ui_text!("settings.speech.language_voices.retry_catalogs"))
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.refresh_speech_catalogs(Some(&id), cx);

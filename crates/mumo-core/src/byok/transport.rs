@@ -41,6 +41,12 @@ impl ProviderTransport {
         }
     }
 
+    pub fn has_valid_base_url(&self) -> bool {
+        !self.base_url.trim().is_empty()
+            && super::http::normalize_base_url(self.kind, &self.base_url)
+                .is_ok_and(|url| reqwest::Url::parse(&url).is_ok_and(|url| url.host().is_some()))
+    }
+
     /// Legacy files use both null and missing fields. Reject malformed non-null
     /// settings rather than silently changing the requested authentication mode.
     pub fn from_file(file: &ProviderFile) -> Option<Self> {

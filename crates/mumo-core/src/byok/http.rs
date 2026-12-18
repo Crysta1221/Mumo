@@ -285,7 +285,19 @@ impl ProviderClient<'_> {
             .client
             .get(append_query_params(url, self.query))
             .headers(self.headers.clone());
-        let response = send_request(request, self.auth_mode).await?;
+        let response = send_request(request, self.auth_mode)
+            .await
+            .map_err(|mut error| {
+                if error.status == Some(StatusCode::UNAUTHORIZED)
+                    && !matches!(self.auth_mode, AuthMode::None | AuthMode::OAuth)
+                {
+                    error.message = super::types::tag_error(
+                        super::types::ERROR_PREFIX_API_KEY_REJECTED,
+                        error.message,
+                    );
+                }
+                error
+            })?;
         let status = response.status();
         read_json(response)
             .await

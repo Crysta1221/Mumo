@@ -1,6 +1,8 @@
 use crate::components::provider_options::{GATEWAY_KINDS, ProviderOptions, ProviderValues};
+#[cfg(test)]
+use crate::providers::{OTHER_PRESETS, PRIMARY_PRESETS};
 use crate::providers::{
-    Draft, MissingField, OTHER_PRESETS, PRIMARY_PRESETS, ProviderPreset, SetupMode, api_key_guide,
+    Draft, ConnectionFieldError, ProviderPreset, SetupMode, api_key_guide,
     format_byok_error, key_placeholder, mark_chatgpt_welcome, option_values, presets,
     refresh_models, register_provider_id, render_api_key_guide, render_chatgpt_sign_in_button,
     render_chatgpt_usage_banner, render_chatgpt_welcome, save_edit, sign_in,
@@ -49,7 +51,7 @@ use crate::{
     assets::{PhosphorIcon as I, icon, spinning_svg},
     components::{
         ButtonSize, ButtonVariant, SelectOption, mumo_button, mumo_select, mumo_switch,
-        reveal::reveal_lazy, with_tooltip,
+        with_tooltip,
     },
     motion::rgba_alpha,
     turn_config::classify_provider_models,
@@ -122,7 +124,6 @@ pub(in crate::settings) struct ProvidersState {
     catalog: catalog::CatalogState,
     chatgpt_welcome: bool,
     pub(in crate::settings) choosing_preset: bool,
-    pub(in crate::settings) other_presets_open: bool,
     preset_scroll: ScrollHandle,
     pub(in crate::settings) has_key: HashMap<String, bool>,
     pub(in crate::settings) oauth_connected: HashMap<String, bool>,
@@ -137,7 +138,6 @@ impl ProvidersState {
             catalog: catalog::CatalogState::default(),
             chatgpt_welcome: false,
             choosing_preset: false,
-            other_presets_open: true,
             preset_scroll: ScrollHandle::new(),
             has_key: HashMap::new(),
             oauth_connected: HashMap::new(),

@@ -178,7 +178,8 @@ impl ThemeColorInputs {
                         let mut field =
                             InputState::new(window, cx).default_value(p.get(token).to_string());
                         field.set_accessibility(
-                            InputAccessibility::new(None).with_label(Some(label.into())),
+                            InputAccessibility::new(Some(gpui_kit::Role::TextInput))
+                                .with_label(Some(label.into())),
                         );
                         field
                     });
@@ -204,7 +205,7 @@ impl ThemeColorInputs {
         side: ColorScheme,
         strict: bool,
         cx: &Context<SettingsView>,
-    ) -> Result<ColorInput, &'static str> {
+    ) -> Result<ColorInput, (&'static str, Entity<InputState>)> {
         let mut colors = ColorInput::new();
         let index = side_index(side);
         for (&(token, label), field) in GROUPS
@@ -216,7 +217,7 @@ impl ThemeColorInputs {
                 Ok(Some(color)) if color != self.initial[index].get(token) => {
                     colors.insert(token, color);
                 }
-                Err(()) if strict => return Err(crate::i18n::lookup(label)),
+                Err(()) if strict => return Err((crate::i18n::lookup(label), field.clone())),
                 _ => {}
             }
         }

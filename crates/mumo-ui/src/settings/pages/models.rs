@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::components::{ListPopoverList, reveal::reveal_lazy};
 use crate::settings::*;
 use crate::turn_config::Model;
@@ -162,7 +163,7 @@ impl SettingsView {
                         ButtonSize::Default,
                         &p,
                     )
-                    .child(ui_text!("settings.models.add_connection"))
+                    .text_label(ui_text!("settings.models.add_connection"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.navigate(SettingsSection::Providers, true, window, cx);
                     })),
@@ -245,7 +246,7 @@ impl SettingsView {
                         },
                         13.,
                     ))
-                    .child(ui_text!("settings.models.customize_roles"))
+                    .text_label(ui_text!("settings.models.customize_roles"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.models_overrides_open = !this.models_overrides_open;
                         cx.notify();
@@ -325,7 +326,7 @@ impl SettingsView {
                                 ButtonSize::Default,
                                 &p,
                             )
-                            .child(ui_text!("settings.models.assignment.unassign"))
+                            .text_label(ui_text!("settings.models.assignment.unassign"))
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.assign_role(role, None, cx);

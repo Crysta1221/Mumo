@@ -1,4 +1,5 @@
 use super::presets::ApiKeyGuide;
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     assets::{PhosphorIcon as I, icon, mono_logo_svg},
@@ -19,7 +20,7 @@ pub(crate) fn render_api_key_guide(
     open: bool,
     busy: bool,
     p: &ThemePalette,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_toggle: impl Fn(&(), &mut Window, &mut App) + 'static,
     on_open_error: impl Fn(String, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let palette = *p;
@@ -109,9 +110,10 @@ pub(crate) fn render_api_key_guide(
                         ButtonSize::Sm,
                         p,
                     )
+                    .px(px(10.))
                     .disabled(busy)
                     .child(icon(I::ArrowSquareOut, 14.))
-                    .child((guide.create_label)())
+                    .text_label((guide.create_label)())
                     .on_click(move |_, window, cx| {
                         if let Err(err) = open::that(url) {
                             on_open_error(
@@ -129,10 +131,10 @@ pub(crate) fn render_api_key_guide(
                         ButtonSize::Sm,
                         p,
                     )
-                    .disabled(busy)
+                    .px(px(10.))
                     .child(icon(if open { I::CaretDown } else { I::CaretRight }, 13.))
-                    .child(ui_text!("settings.providers.api_key_guide.toggle"))
-                    .on_click(on_toggle),
+                    .text_label(ui_text!("settings.providers.api_key_guide.toggle"))
+                    .disclosure(open, busy, on_toggle),
                 ),
         )
         .child(steps)
@@ -167,10 +169,9 @@ pub(crate) fn render_chatgpt_sign_in_button(
     };
     mumo_button(id, variant, ButtonSize::Default, p)
         .disabled(busy)
-        .px(px(16.))
         .gap(px(8.))
         .child(mono_logo_svg("logos/openai.svg", 16., icon_color))
-        .child(label)
+        .text_label(label)
         .on_click(on_click)
         .into_any_element()
 }
@@ -207,7 +208,7 @@ pub(crate) fn render_chatgpt_welcome(
                     ButtonSize::Default,
                     palette,
                 )
-                .child(ui_text!("settings.providers.oauth.welcome_done"))
+                .text_label(ui_text!("settings.providers.oauth.welcome_done"))
                 .on_click(move |_, window, cx| click(&(), window, cx)),
             ),
         );
@@ -274,7 +275,7 @@ pub(crate) fn render_chatgpt_usage_banner(
                 p,
             )
             .child(icon(I::ArrowSquareOut, 16.))
-            .child(ui_text!("settings.providers.oauth.manage_usage"))
+            .text_label(ui_text!("settings.providers.oauth.manage_usage"))
             .on_click(move |_, window, cx| {
                 if let Err(err) = open::that(CHATGPT_USAGE_SETTINGS_URL) {
                     on_open_error(
@@ -296,4 +297,39 @@ pub(crate) fn render_chatgpt_usage_banner(
         })
         .child(row)
         .into_any_element()
+}
+
+pub(crate) fn oauth_status_card(
+    p: &ThemePalette,
+    email: Option<&str>,
+    retry_hint: Option<&'static str>,
+) -> gpui_kit::Div {
+    let status_text = if let Some(email) = email.filter(|e| !e.is_empty()) {
+        ui_fmt!("settings.providers.oauth.connected_as", email = email)
+    } else {
+        ui_text!("settings.providers.oauth.connected").to_owned()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(16.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_role(TextRole::Secondary)
+                .text_color(rgb(p.primary.rgb()))
+                .child(icon(I::CheckCircle, 16.).flex_shrink_0().mt(px(2.)))
+                .child(div().min_w_0().child(SharedString::from(status_text))),
+        )
+        .when_some(retry_hint, |card, hint| {
+            card.child(
+                div()
+                    .text_role(TextRole::Helper)
+                    .text_color(rgb(p.muted_foreground.rgb()))
+                    .child(hint),
+            )
+        })
 }

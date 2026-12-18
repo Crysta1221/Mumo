@@ -7,6 +7,8 @@ pub(crate) mod parts;
 mod search;
 mod section;
 
+use crate::components::button::ButtonLabelExt as _;
+use crate::components::input::InputLabelExt as _;
 use crate::components::local_models;
 use crate::typography::{TextRole, TextRoleExt};
 pub(crate) use pages::appearance::theme_palette;
@@ -75,6 +77,7 @@ pub enum SettingsChange {
 }
 
 pub enum SettingsEvent {
+    UpdateNotice(Option<String>),
     Changed(SettingsChange),
     ThemePreviewChanged,
     Closed,
@@ -121,6 +124,7 @@ pub struct SettingsView {
     shortcut_recording: Option<pages::shortcuts::Recording>,
     toast: Option<ToastMessage>,
     toast_seq: u64,
+    validation: crate::components::validation::Validation,
     appearance: Option<appearance::AppearanceState>,
     providers: providers::ProvidersState,
     local_models: Option<local_models::LocalModelsState>,
@@ -179,6 +183,7 @@ impl SettingsView {
             shortcut_recording: None,
             toast: None,
             toast_seq: 0,
+            validation: Default::default(),
             appearance: None,
             providers: providers::ProvidersState::new(),
             local_models: None,
@@ -250,7 +255,7 @@ impl SettingsView {
             input.update(cx, |state, cx| {
                 state.set_placeholder(label, window, cx);
                 state.set_accessibility(
-                    gpui_kit::base::input::InputAccessibility::new(None)
+                    gpui_kit::base::input::InputAccessibility::new(Some(gpui_kit::Role::TextInput))
                         .with_label(Some(label.into())),
                 );
             });
@@ -265,7 +270,7 @@ impl SettingsView {
             appearance.theme_filter.update(cx, |state, cx| {
                 state.set_placeholder(label, window, cx);
                 state.set_accessibility(
-                    gpui_kit::base::input::InputAccessibility::new(None)
+                    gpui_kit::base::input::InputAccessibility::new(Some(gpui_kit::Role::TextInput))
                         .with_label(Some(label.into())),
                 );
             });
@@ -359,6 +364,26 @@ impl SettingsView {
         );
     }
 
+    fn field_error(
+        &mut self,
+        field: Entity<InputState>,
+        scroll: ScrollHandle,
+        text: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.error(text, cx);
+        self.validation
+            .mark(&field, &scroll, window, cx, Self::clear_field_error);
+    }
+
+    fn clear_field_error(&mut self) {
+        if self.validation.is_active() {
+            self.validation = Default::default();
+            self.toast = None;
+        }
+    }
+
     pub(crate) fn error(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         let msg = text.into();
         self.push_toast(ToastTone::Error, msg, Duration::from_secs(6), cx);
@@ -372,6 +397,7 @@ impl SettingsView {
     }
 
     fn push_toast(&mut self, tone: ToastTone, text: String, ttl: Duration, cx: &mut Context<Self>) {
+        self.validation = Default::default();
         self.toast_seq += 1;
         let id = self.toast_seq;
         self.toast = Some(ToastMessage {
@@ -439,6 +465,7 @@ impl SettingsView {
             .map(|(label, value, masked)| {
                 cx.new(|cx| {
                     InputState::new(window, cx)
+                        .input_label(label)
                         .placeholder(label)
                         .default_value(value)
                         .masked(masked)
@@ -470,14 +497,18 @@ impl SettingsView {
             .and_then(|form| form.fields.get(position))
         {
             shell = shell.child(
-                div()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(rgb(p.input.rgb()))
-                    .bg(rgb(p.content.rgb()))
-                    .px(px(10.))
-                    .py(px(7.))
-                    .child(Input::new(input)),
+                self.validation.decorate(
+                    div()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(p.input.rgb()))
+                        .bg(rgb(p.content.rgb()))
+                        .px(px(10.))
+                        .py(px(7.))
+                        .child(Input::new(input)),
+                    input,
+                    &p,
+                ),
             );
         }
         shell
@@ -517,6 +548,7 @@ impl SettingsView {
                 &self.scroll,
                 vec![body],
                 None,
+                Some(self.field_toast(cx)),
             );
         }
         match self.active {
@@ -573,11 +605,11 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 }
 
 fn action(id: impl Into<ElementId>, label: impl Into<SharedString>, p: ThemePalette) -> Button {
-    mumo_button(id, ButtonVariant::Ghost, ButtonSize::Sm, &p).child(label.into())
+    mumo_button(id, ButtonVariant::Ghost, ButtonSize::Sm, &p).text_label(label)
 }
 
 fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, p: ThemePalette) -> Button {
-    mumo_button(id, ButtonVariant::Default, ButtonSize::Sm, &p).child(label.into())
+    mumo_button(id, ButtonVariant::Default, ButtonSize::Sm, &p).text_label(label)
 }
 
 fn setting_row(

@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use std::{io::Cursor, sync::Arc};
 
@@ -129,7 +130,8 @@ impl SettingsView {
                 .default_value(query);
             input.set_selected_range(end..end, cx);
             input.set_accessibility(
-                gpui_kit::base::input::InputAccessibility::new(None).with_label(Some(label.into())),
+                gpui_kit::base::input::InputAccessibility::new(Some(gpui_kit::Role::TextInput))
+                    .with_label(Some(label.into())),
             );
             input
         });
@@ -562,7 +564,7 @@ impl SettingsView {
                                         p,
                                     )
                                     .disabled(marketplace.installing.is_some())
-                                    .child(if marketplace.failed {
+                                    .text_label(if marketplace.failed {
                                         ui_text!("settings.appearance.marketplace.retry")
                                     } else {
                                         ui_text!("settings.appearance.marketplace.more")

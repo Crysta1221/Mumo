@@ -62,18 +62,36 @@ fn draft(key: Option<&str>) -> Draft {
 
 #[test]
 fn connection_preflight_distinguishes_stored_keys_and_temporary_overrides() {
-    assert_eq!(draft(None).validate(false), Err(MissingField::ApiKey));
+    assert_eq!(
+        draft(None).validate(false),
+        Err(ConnectionFieldError::ApiKey)
+    );
     assert!(draft(None).validate(true).is_ok());
-    let input = draft(Some("preview")).test_input(None).unwrap();
+    let input = draft(Some("preview")).test_input(None, false).unwrap();
     assert!(input.provider_id.starts_with("draft-"));
     assert_eq!(input.api_key_override.as_deref(), Some("preview"));
-    let input = draft(None).test_input(Some("stored")).unwrap();
+    let input = draft(None).test_input(Some("stored"), true).unwrap();
     assert_eq!(input.provider_id, "stored");
     assert!(input.api_key_override.is_none());
     let mut missing_url = draft(Some("test"));
     missing_url.transport.base_url.clear();
-    assert_eq!(missing_url.validate(false), Err(MissingField::Url));
-    assert!(missing_url.test_input(None).is_none());
+    assert_eq!(missing_url.validate(false), Err(ConnectionFieldError::Url));
+    assert!(missing_url.test_input(None, false).is_err());
+    let mut missing_url = draft(Some("test"));
+    for invalid in [
+        "https://",
+        "localhost:8000",
+        "ftp://example.com",
+        "https://bad host",
+    ] {
+        missing_url.transport.base_url = invalid.to_owned();
+        assert_eq!(
+            missing_url.validate(false),
+            Err(ConnectionFieldError::InvalidUrl)
+        );
+    }
+    missing_url.transport.base_url = "http://127.0.0.1:11434/v1".to_owned();
+    assert!(missing_url.validate(false).is_ok());
 }
 
 #[test]

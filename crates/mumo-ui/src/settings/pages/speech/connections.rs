@@ -1,5 +1,6 @@
 mod view;
 
+use crate::components::input::InputLabelExt as _;
 use crate::settings::SettingsEvent;
 
 use super::*;
@@ -180,16 +181,19 @@ impl SettingsView {
     ) {
         let name_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .input_label(ui_text!("settings.speech.fields.connection"))
                 .placeholder(ui_text!("settings.speech.fields.connection"))
                 .default_value(conn.name.clone())
         });
         let url_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .input_label(ui_text!("settings.speech.fields.base_url"))
                 .placeholder(ui_text!("settings.speech.fields.url"))
                 .default_value(conn.url.clone().unwrap_or_default())
         });
         let model_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .input_label(ui_text!("settings.speech.fields.model"))
                 .placeholder(ui_text!("settings.speech.fields.model"))
                 .default_value(conn.model.clone().unwrap_or_default())
         });
@@ -329,9 +333,10 @@ impl SettingsView {
             Ok(edit) => edit,
             Err(err) => {
                 if let Some(field) = err.field {
-                    field.focus_handle(cx).focus(window, cx);
+                    self.field_error(field, ed.scroll.clone(), err.message, window, cx);
+                } else {
+                    self.error(err.message, cx);
                 }
-                self.error(err.message, cx);
                 return;
             }
         };

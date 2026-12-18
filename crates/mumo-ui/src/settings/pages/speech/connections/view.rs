@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::button::ButtonLabelExt as _;
 use crate::components::{dialog::confirm_delete_dialog, input::ApiKeyAction};
 use crate::typography::{TextRole, TextRoleExt};
 
@@ -32,7 +33,11 @@ impl SettingsView {
                     ui_text!("settings.speech.fields.connection"),
                     &p,
                 ))
-                .child(input_shell(&p, Input::new(&ed.name_input)))
+                .child(self.validation.decorate(
+                    input_shell(&p, Input::new(&ed.name_input)),
+                    &ed.name_input,
+                    &p,
+                ))
                 .into_any_element(),
         ];
 
@@ -53,7 +58,11 @@ impl SettingsView {
                     .flex_col()
                     .gap(px(6.))
                     .child(field_label(ui_text!("settings.speech.fields.base_url"), &p))
-                    .child(input_shell(&p, Input::new(&ed.url_input)))
+                    .child(self.validation.decorate(
+                        input_shell(&p, Input::new(&ed.url_input)),
+                        &ed.url_input,
+                        &p,
+                    ))
                     .into_any_element(),
             );
         }
@@ -65,7 +74,11 @@ impl SettingsView {
                     .flex_col()
                     .gap(px(6.))
                     .child(field_label(ui_text!("settings.speech.fields.model"), &p))
-                    .child(input_shell(&p, Input::new(&ed.model_input)))
+                    .child(self.validation.decorate(
+                        input_shell(&p, Input::new(&ed.model_input)),
+                        &ed.model_input,
+                        &p,
+                    ))
                     .into_any_element(),
             );
         }
@@ -83,8 +96,11 @@ impl SettingsView {
                     .gap(px(8.))
                     .child(field_label(label, &p))
                     .child(ed.key_input.api_key_row(
-                        ed.key_saved,
-                        ed.original_key.is_some(),
+                        crate::components::input::ApiKeyState {
+                            saved: ed.key_saved,
+                            editing: ed.original_key.is_some(),
+                            invalid: self.validation.matches(ed.key_input.field()),
+                        },
                         busy,
                         &p,
                         cx,
@@ -146,7 +162,7 @@ impl SettingsView {
                         &p,
                     )
                     .disabled(busy)
-                    .child(ui_text!("common.delete"))
+                    .text_label(ui_text!("common.delete"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(st) = &mut this.speech_state
                             && let Some(editor) = &mut st.editor
@@ -166,7 +182,7 @@ impl SettingsView {
                     &p,
                 )
                 .disabled(busy)
-                .child(ui_text!("common.cancel"))
+                .text_label(ui_text!("common.cancel"))
                 .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
             )
             .child(
@@ -177,7 +193,7 @@ impl SettingsView {
                     &p,
                 )
                 .disabled(busy)
-                .child(ui_text!("common.save"))
+                .text_label(ui_text!("common.save"))
                 .on_click(cx.listener(|this, _, window, cx| this.save_speech_editor(window, cx))),
             )
             .into_any_element();
@@ -188,6 +204,7 @@ impl SettingsView {
             &ed.scroll,
             body,
             Some(footer),
+            Some(self.field_toast(cx)),
         );
 
         subpage.into_any_element()

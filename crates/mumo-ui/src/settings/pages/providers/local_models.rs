@@ -358,7 +358,8 @@ impl SettingsView {
             )
             .into_any_element();
 
-        settings_subpage("local-models-subpage", header, &scroll, sections, None).into_any_element()
+        settings_subpage("local-models-subpage", header, &scroll, sections, None, None)
+            .into_any_element()
     }
 
     pub(in crate::settings) fn local_model_confirmation(

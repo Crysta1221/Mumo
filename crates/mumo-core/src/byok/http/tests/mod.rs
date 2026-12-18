@@ -358,25 +358,28 @@ fn retry_requires_a_specific_temperature_rejection() {
 #[tokio::test]
 async fn model_discovery_propagates_auth_mode_to_http_errors() {
     use crate::byok::types::ByokErrorKind;
-    let (url, server) = serve(vec![Response::json(
-        "401 Unauthorized",
-        serde_json::json!({"detail": "session expired"}),
-    )])
-    .await;
-    let client = build_client(Duration::from_secs(5)).unwrap();
-    let err = ProviderClient {
-        client: &client,
-        headers: &HeaderMap::new(),
-        query: &[],
-        auth_mode: AuthMode::OAuth,
+    for (auth_mode, expected) in [
+        (AuthMode::OAuth, ByokErrorKind::OAuthReauthRequired),
+        (AuthMode::Default, ByokErrorKind::ApiKeyRejected),
+        (AuthMode::None, ByokErrorKind::Other),
+    ] {
+        let (url, server) = serve(vec![Response::json(
+            "401 Unauthorized",
+            serde_json::json!({"detail": "session expired"}),
+        )])
+        .await;
+        let client = build_client(Duration::from_secs(5)).unwrap();
+        let err = ProviderClient {
+            client: &client,
+            headers: &HeaderMap::new(),
+            query: &[],
+            auth_mode,
+        }
+        .get_json(&url)
+        .await
+        .unwrap_err();
+        assert_eq!(ByokErrorKind::classify(&err.message), expected);
+        assert!(!err.rejects_temperature);
+        assert_eq!(server.await.unwrap().len(), 1);
     }
-    .get_json(&url)
-    .await
-    .unwrap_err();
-    assert_eq!(
-        ByokErrorKind::classify(&err.message),
-        ByokErrorKind::OAuthReauthRequired
-    );
-    assert!(!err.rejects_temperature);
-    assert_eq!(server.await.unwrap().len(), 1);
 }
