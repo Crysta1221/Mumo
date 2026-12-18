@@ -283,7 +283,14 @@ pub(super) fn quiz_card(
                 .bg(tint)
                 .text_color(color)
                 .text_role(TextRole::UiBody)
-                .child(icon(I::Lightbulb, 16.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .h(px(TextRole::UiBody.line_height()))
+                        .items_center()
+                        .child(icon(I::Lightbulb, 16.)),
+                )
                 .child(div().min_w_0().child(SharedString::from(hint.clone())))
         });
     card = card.child(feedback(format!("{key}-hint-reveal"), hint));
@@ -364,8 +371,12 @@ pub(super) fn quiz_card(
             row = row.child(
                 mumo_button(
                     SharedString::from(format!("{key}-hint")),
-                    ButtonVariant::Ghost,
-                    ButtonSize::Sm,
+                    if choice {
+                        ButtonVariant::Outline
+                    } else {
+                        ButtonVariant::Ghost
+                    },
+                    action_size,
                     palette,
                 )
                 .child(icon(I::Lightbulb, 16.))
@@ -381,12 +392,8 @@ pub(super) fn quiz_card(
             row = row.child(
                 mumo_button(
                     SharedString::from(format!("{key}-submit")),
-                    if can_submit {
-                        ButtonVariant::Default
-                    } else {
-                        ButtonVariant::Secondary
-                    },
-                    ButtonSize::Sm,
+                    ButtonVariant::Default,
+                    action_size,
                     palette,
                 )
                 .disabled(!can_submit)
@@ -396,6 +403,7 @@ pub(super) fn quiz_card(
         }
         card.when(choice || can_hint, |card| card.child(row))
     };
+        let action_size = ButtonSize::Sm;
     div()
         .id(SharedString::from(format!("{key}-quiz")))
         .w_full()
