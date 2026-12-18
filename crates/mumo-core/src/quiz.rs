@@ -102,6 +102,20 @@ impl QuizQuestion {
 }
 
 impl Quiz {
+    /// Repair the nested inline-code example used by older drill prompts.
+    pub fn explanation_markdown(&self) -> std::borrow::Cow<'_, str> {
+        if self.explain.contains("`` `")
+            && let Some(answer) = self.question.answer_text()
+            && !answer.contains('`')
+        {
+            return self
+                .explain
+                .replace(&format!("`` `{answer}` ``"), &format!("`{answer}`"))
+                .into();
+        }
+        self.explain.as_str().into()
+    }
+
     pub fn history_text(&self) -> String {
         let mut lines = vec![format!("[出題] {}", self.prompt)];
         if let QuizQuestion::Choice { choices, .. } = &self.question {

@@ -151,7 +151,7 @@ impl Workspace {
                         attempt,
                         Some(&quiz.question),
                         p,
-                        render_markdown(&quiz.explain, 0),
+                        render_markdown(&quiz.explanation_markdown(), 0),
                     )),
             );
         let chat_user =

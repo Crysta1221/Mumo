@@ -37,3 +37,16 @@ fn round_trip_keeps_the_reply_shape() {
     assert_eq!(quiz.question.answer_text(), Some("two"));
     assert_eq!(serde_json::to_value(quiz).unwrap(), reply);
 }
+
+#[test]
+fn drill_explanation_repairs_only_nested_answer_markup() {
+    let quiz: Quiz = serde_json::from_value(json!({
+        "kind": "fill", "answers": ["face up to"], "prompt": "p",
+        "explain": "`` `face up to` `` and `face` and `` `other` ``"
+    }))
+    .unwrap();
+    assert_eq!(
+        quiz.explanation_markdown(),
+        "`face up to` and `face` and `` `other` ``"
+    );
+}

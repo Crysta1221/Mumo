@@ -27,6 +27,18 @@ use super::translation::status_tint;
 const LETTERS: &str = "ABCDEF";
 const DIGITS: &str = "123456";
 
+fn feedback(id: String, content: Option<Div>) -> Div {
+    let open = content.is_some();
+    // Keep reveal state mounted without reserving a card gap while hidden.
+    div()
+        .when(!open, |row| row.absolute())
+        .child(crate::components::reveal(
+            SharedString::from(id),
+            open,
+            content.unwrap_or_else(div),
+        ))
+}
+
 pub(super) fn quiz_card(
     reply: QuizReply<'_>,
     palette: &ThemePalette,
@@ -256,12 +268,11 @@ pub(super) fn quiz_card(
         None => {}
     }
 
-    if let Some(hint) = quiz
+    let hint = quiz
         .filter(|quiz| quiz.hint_shown)
         .and_then(|quiz| quiz.hint.as_ref())
-    {
-        let (color, tint) = status_tint(palette.status.warn);
-        card = card.child(
+        .map(|hint| {
+            let (color, tint) = status_tint(palette.status.warn);
             div()
                 .flex()
                 .items_start()
@@ -273,9 +284,10 @@ pub(super) fn quiz_card(
                 .text_color(color)
                 .text_role(TextRole::UiBody)
                 .child(icon(I::Lightbulb, 16.))
-                .child(div().min_w_0().child(SharedString::from(hint.clone()))),
-        );
-    }
+                .child(div().min_w_0().child(SharedString::from(hint.clone())))
+        });
+    card = card.child(feedback(format!("{key}-hint-reveal"), hint));
+    let result_id = format!("{key}-result-reveal");
 
     let body = if superseded {
         card.child(
@@ -291,7 +303,7 @@ pub(super) fn quiz_card(
             question,
             palette,
             markdown_at(
-                quiz.map(|quiz| quiz.explain.as_str()).unwrap_or_default(),
+                &quiz.map(Quiz::explanation_markdown).unwrap_or_default(),
                 Some(message.into()),
                 palette,
                 message.scheme,
@@ -335,8 +347,10 @@ pub(super) fn quiz_card(
                 .child(icon(I::ArrowRight, 15.))
                 .on_click(move |_, window, cx| actions(CardAction::QuizNext, window, cx)),
             );
-        card.child(result).child(next_row)
+        card.child(feedback(result_id, Some(result)))
+            .child(next_row)
     } else {
+        card = card.child(feedback(result_id, None));
         let choice = matches!(question, Some(QuizQuestion::Choice { .. }));
         let mut row = div()
             .flex()

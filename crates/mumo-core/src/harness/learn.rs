@@ -29,14 +29,14 @@ pub(super) fn markdown_formatting_rules(
             "- Show every example sentence, including the learner's own sentence you are explaining, as one pair of consecutive fenced code blocks tagged with ISO language codes: the sentence in its own language (normally ```{target_code}), then its translation in ```{ui_code}. Place every opening and closing (```) fence on its own line—never on the same line as prose, sentence text, or another fence (never ``````{ui_code}). The UI turns each pair into one interactive ExampleCard with copy/audio buttons, so give each example its own pair and never put two examples in one. Never show an example sentence as a blockquote, as bold text, or inline with its translation in parentheses. Do NOT use fenced code blocks for anything other than paired language examples."
         )
     } else {
-        "- Do NOT use fenced code blocks (```) anywhere; use inline code `` `term` `` for target-language words and phrases.".to_string()
+        "- Do NOT use fenced code blocks (```) anywhere; use inline code with exactly one backtick on each side, e.g. `term`, for target-language words and phrases.".to_string()
     };
     format!(
         "Markdown formatting rules (strictly match the app's renderer):\n\
          {example_rule}\n\
          - Use GitHub-flavored Markdown tables when comparing nuances, registers, or situational choices.\n\
          - Use a GitHub alert for a short takeaway, emphasis, or caveat: write `> [!NOTE]` (note), `> [!TIP]` (tip), `> [!IMPORTANT]` (key point), `> [!WARNING]` (caution), or `> [!CAUTION]` (strong warning) on its own line, then the text on the following `>` lines. The UI draws the icon and the label, so write no emoji and no title of your own. Do not use `>` for anything else.\n\
-         - Use `**bold**` sparingly for key takeaway phrases (rendered as plain bold) and inline code `` `term` `` for target-language words inside explanatory prose.\n\
+         - Use `**bold**` sparingly for key takeaway phrases (rendered as plain bold) and inline code with exactly one backtick on each side, e.g. `term`, for target-language words inside explanatory prose.\n\
          - Underline a phrase with `<u>…</u>` only when the user explicitly asks for underlining; never underline on your own."
     )
 }
