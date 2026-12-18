@@ -1,4 +1,8 @@
 {
+  "grading": "Checking your answer…",
+  "grade_failed": "Could not check your answer. Please submit it again.",
+  "model_missing": "Select a model for Learn mode.",
+  "incorrect_example": "Incorrect. One possible answer is {answer_text}.",
   "hint_regenerated": "Regenerated with a hint.",
   "ask": "Ask",
   "discussion": "Ask about this question",

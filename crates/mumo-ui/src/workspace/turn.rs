@@ -12,6 +12,7 @@ use mumo_core::{
         types::{LearnKind, ModeId, QuoteInput},
     },
     language::find_language,
+    quiz::QuizFormat,
     storage::{
         ChatMessage, Mode, Reply, SessionFile, SessionIndex, config::ModeOption,
         session_pdfs::PdfLocation,
@@ -56,27 +57,17 @@ struct PreparedTurn {
 
 impl Workspace {
     pub(super) fn send(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.dispatch(text, None, window, cx);
-    }
-
-    pub(super) fn dispatch(
-        &mut self,
-        text: String,
-        drill: Option<LearnKind>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.dispatch_turn(text, drill, drill.is_some(), window, cx);
+        self.dispatch_turn(text, None, false, window, cx);
     }
 
     pub(super) fn send_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dispatch_turn(String::new(), None, true, window, cx);
     }
 
-    fn dispatch_turn(
+    pub(super) fn dispatch_turn(
         &mut self,
         text: String,
-        drill: Option<LearnKind>,
+        next_quiz: Option<QuizFormat>,
         preserve_draft: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -90,13 +81,13 @@ impl Workspace {
         {
             return;
         }
-        let turn_mode = if drill.is_some() {
+        let turn_mode = if next_quiz.is_some() {
             Mode::Learn
         } else {
             self.mode
         };
         // A staged image can outlive the model or mode it was attached under.
-        if drill.is_none()
+        if next_quiz.is_none()
             && let Some(file) = &self.attachment
             && let attachment::AttachmentDispatch::Blocked(reason) = {
                 let setup = self.setup_state(turn_mode);
@@ -126,12 +117,13 @@ impl Workspace {
                 .map_or(&[], |file| file.messages.as_slice()),
             |mode| self.active_model(mode).cloned(),
         );
-        if let Some(kind) = drill {
+        if let Some(format) = next_quiz {
+            input.next_quiz_format = Some(format);
             input.auto_mode = false;
             input.current_mode = ModeId::Learn;
-            input.mode_targets.learn.learn_kind = Some(kind);
+            input.mode_targets.learn.learn_kind = Some(LearnKind::Drill);
         }
-        let (quote, origin_target) = if drill.is_some() {
+        let (quote, origin_target) = if next_quiz.is_some() {
             (None, None)
         } else {
             (self.quote.take(), self.quote_origin_target.take())
@@ -164,7 +156,7 @@ impl Workspace {
         }
         input.quote = quote;
 
-        let file = if drill.is_some() {
+        let file = if next_quiz.is_some() {
             None
         } else {
             self.attachment_request = self.attachment_request.wrapping_add(1);
@@ -202,14 +194,13 @@ impl Workspace {
             user_extra.insert("quote".into(), preview);
         }
         if turn_mode == Mode::Learn {
-            let kind_str = match drill {
-                Some(LearnKind::Drill) => preferences::DRILL,
-                Some(LearnKind::Explain) => preferences::EXPLAIN,
-                Some(LearnKind::Correction) => preferences::CORRECTION,
-                None => self
-                    .settings
+            let kind_str = if let Some(format) = next_quiz {
+                user_extra.insert("nextQuizFormat".into(), json!(format));
+                preferences::DRILL
+            } else {
+                self.settings
                     .mode_settings(Mode::Learn)
-                    .option(ModeOption::LearnKind),
+                    .option(ModeOption::LearnKind)
             };
             user_extra.insert("learnKind".into(), json!(kind_str));
         }
@@ -294,6 +285,9 @@ impl Workspace {
                 self.active_model(mode).cloned()
             });
         input.auto_mode = false;
+        input.next_quiz_format = extra
+            .get("nextQuizFormat")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
         if let Some(kind) = extra.get("learnKind").and_then(Value::as_str) {
             input.mode_targets.learn.learn_kind = Some(match kind {
                 preferences::DRILL => LearnKind::Drill,

@@ -1,4 +1,8 @@
 {
+  "grading": "回答を確認しています…",
+  "grade_failed": "採点できませんでした。もう一度回答を送信してください。",
+  "model_missing": "学習モードで使用するモデルを選択してください。",
+  "incorrect_example": "不正解です。解答例：{answer_text}",
   "hint_regenerated": "ヒント付きで出し直しました。",
   "ask": "質問する",
   "discussion": "この問題について質問",

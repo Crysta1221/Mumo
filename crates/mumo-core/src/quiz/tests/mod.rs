@@ -2,23 +2,24 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn fill_answers_follow_legacy_normalization_and_distance() {
-    let question = QuizQuestion::Fill {
-        answers: vec!["Walk home".into(), "sit".into()],
+fn open_questions_do_not_grade_locally_or_reveal_an_answer() {
+    let quiz: Quiz = serde_json::from_value(json!({"kind":"fill","prompt":"延期する"})).unwrap();
+    assert!(quiz.question.is_valid());
+    assert!(quiz.question.choice_attempt(0).is_none());
+    assert_eq!(quiz.history_text(), "[出題] 延期する");
+    assert_eq!(without_word_count("延期する（２語）"), "延期する");
+    assert_eq!(without_word_count("postpone (two words)"), "postpone");
+}
+
+#[test]
+fn choices_still_grade_locally() {
+    let q = QuizQuestion::Choice {
+        choices: vec!["a".into(), "b".into()],
+        answer: 1,
     };
-    for (text, verdict) in [
-        ("ＷＡＬＫ　　ＨＯＭＥ", QuizVerdict::Correct),
-        ("wal home", QuizVerdict::Near),
-        ("walx home", QuizVerdict::Near),
-        ("walx hom", QuizVerdict::Wrong),
-        ("bit", QuizVerdict::Wrong),
-    ] {
-        assert_eq!(
-            question.judge(&QuizResponse::Text(text.into())),
-            verdict,
-            "{text}"
-        );
-    }
+    assert_eq!(q.choice_attempt(0).unwrap().verdict, QuizVerdict::Wrong);
+    assert_eq!(q.choice_attempt(1).unwrap().verdict, QuizVerdict::Correct);
+    assert!(q.choice_attempt(2).is_none());
 }
 
 #[test]

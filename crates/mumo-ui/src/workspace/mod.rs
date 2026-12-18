@@ -191,6 +191,7 @@ pub struct Workspace {
     diff_shown: HashMap<(String, usize), bool>,
     /// Open back-translation sections and the ones being verified, by message id.
     back_open: HashSet<String>,
+    grading: HashMap<ReplyLocation, String>,
     back_busy: HashSet<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -443,6 +444,7 @@ impl Workspace {
             quiz_chat: None,
             diff_shown: HashMap::new(),
             back_open: HashSet::new(),
+            grading: HashMap::new(),
             back_busy: HashSet::new(),
             _subscriptions: subscriptions,
         };

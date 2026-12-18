@@ -112,6 +112,7 @@ pub struct MessageState<'a> {
 
 /// The workspace state a live quiz card needs to render and answer.
 pub struct QuizState<'a> {
+    pub grading_answer: Option<&'a str>,
     /// The assistant message id, used to keep element ids unique across quiz cards.
     pub key: String,
     pub quiz: Option<&'a Quiz>,

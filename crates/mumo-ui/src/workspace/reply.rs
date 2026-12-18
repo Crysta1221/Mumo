@@ -20,10 +20,10 @@ use mumo_core::{
     document::{DocumentReply, PdfDocument},
     harness::{
         review::byok_verify_back,
-        types::{LearnKind, QuoteInput, VerifyBackInput},
+        types::{QuoteInput, VerifyBackInput},
     },
     language::{AUTO_SOURCE, find_language},
-    quiz::{Quiz, QuizAttempt, QuizQuestion, QuizResponse, judge_quiz},
+    quiz::{Quiz, QuizQuestion},
     storage::{
         ChatMessage, Mode, Reply, ReplyKind, SessionStore,
         reply::{QuizEdit, QuizReply, StoredDocumentPages, TranslationReply},
@@ -174,6 +174,10 @@ impl Workspace {
                         .zip(self.quiz_ui.get(id.as_str()))
                         .map(|(quiz, ui)| QuizState {
                             key: id.clone(),
+                            grading_answer: self
+                                .reply_location(id)
+                                .and_then(|loc| self.grading.get(&loc))
+                                .map(String::as_str),
                             picked: ui.picked,
                             quiz: quiz.decoded(),
                             input: ui.input.as_ref().map(|input| input.field.clone()),
@@ -265,12 +269,21 @@ impl Workspace {
             CardAction::QuizSubmit => self.quiz_submit(message_id, window, cx),
             CardAction::QuizHint => self.quiz_hint(message_id, window, cx),
             CardAction::QuizAsk => self.open_quiz_chat(message_id, window, cx),
-            CardAction::QuizNext => self.dispatch(
-                ui_text!("workspace.reply.next_quiz_question").into(),
-                Some(LearnKind::Drill),
-                window,
-                cx,
-            ),
+            CardAction::QuizNext => {
+                if let Some(quiz) = self
+                    .find_reply(message_id)
+                    .and_then(Reply::quiz)
+                    .and_then(QuizReply::decoded)
+                {
+                    self.dispatch_turn(
+                        ui_text!("workspace.reply.next_quiz_question").into(),
+                        Some(quiz.question.format()),
+                        true,
+                        window,
+                        cx,
+                    );
+                }
+            }
             CardAction::ToggleDiff(card_index, show) => {
                 self.diff_shown
                     .insert((message_id.to_owned(), card_index), show);
@@ -536,37 +549,74 @@ impl Workspace {
         let Some(ui) = self.quiz_ui.get(message_id) else {
             return;
         };
-        let response = match &quiz.question {
-            QuizQuestion::Choice { .. } => {
-                let Some(picked) = ui.picked else {
-                    return;
-                };
-                QuizResponse::Choice(picked as i64)
+        let Some(location) = self.reply_location(message_id) else {
+            return;
+        };
+        if self.grading.contains_key(&location) {
+            return;
+        }
+        if let Some(attempt) = ui
+            .picked
+            .and_then(|picked| quiz.question.choice_attempt(picked))
+        {
+            self.patch_quiz(location, QuizEdit::Attempt(attempt), window, cx);
+            if let Some(ui) = self.quiz_ui.get_mut(message_id) {
+                ui.picked = None;
             }
-            QuizQuestion::Fill { .. } => {
-                let Some(input) = &ui.input else {
-                    return;
-                };
-                let text = input.field.read(cx).value().trim().to_owned();
-                if text.is_empty() {
+            return;
+        }
+        let Some(input) = ui.input.as_ref().filter(|_| quiz_needs_input(quiz)) else {
+            return;
+        };
+        let field = input.field.clone();
+        let text = field.read(cx).value().trim().to_owned();
+        if text.is_empty() || field.read(cx).is_composing() {
+            return;
+        }
+        let Some(model) = self
+            .active_model(Mode::Learn)
+            .filter(|model| model.usable_in(Mode::Learn))
+        else {
+            self.show_chat_error(ui_text!("messages.quiz.model_missing"), cx);
+            return;
+        };
+        let provider = model.target.clone();
+        let quiz = quiz.clone();
+        let target = turn_config::pair(&self.settings, Mode::Learn).1.to_owned();
+        let language = mumo_core::harness::types::ExplanationLanguage::from_locale(
+            crate::i18n::current_locale_id(),
+        );
+        let paths = self.services.paths.clone();
+        self.grading.insert(location.clone(), text.clone());
+        let task = self.services.runtime.spawn(async move {
+            mumo_core::harness::review::byok_grade_fill(
+                &paths, &provider, &quiz, &text, &target, language,
+            )
+            .await
+        });
+        field.update(cx, |input, cx| input.set_disabled(true, cx));
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.grading.remove(&location);
+                field.update(cx, |input, cx| input.set_disabled(false, cx));
+                cx.notify();
+                if this.reply_location(&location.message_id).as_ref() == Some(&location)
+                    && this.pending_quiz(&location.message_id).is_none()
+                {
                     return;
                 }
-                QuizResponse::Text(text)
-            }
-        };
-
-        let verdict = judge_quiz(&quiz.question, &response);
-        if let Some(location) = self.reply_location(message_id) {
-            self.patch_quiz(
-                location,
-                QuizEdit::Attempt(QuizAttempt { response, verdict }),
-                window,
-                cx,
-            );
-        }
-        if let Some(ui) = self.quiz_ui.get_mut(message_id) {
-            ui.picked = None;
-        }
+                match outcome {
+                    Ok(Ok(grade)) => this.patch_quiz(location, QuizEdit::Graded(grade), window, cx),
+                    _ => this.record_chat_error(
+                        Some(location.session_id),
+                        ui_text!("messages.quiz.grade_failed").to_owned(),
+                    ),
+                }
+            });
+        })
+        .detach();
     }
 
     fn quiz_hint(&mut self, message_id: &str, window: &mut Window, cx: &mut Context<Self>) {

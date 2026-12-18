@@ -162,28 +162,46 @@ impl Reply {
         if self.kind() != ReplyKind::Quiz {
             return None;
         }
-        let (field, value) = match edit {
-            QuizEdit::Discussion(turns) => ("discussion", json!(turns)),
-            QuizEdit::ShowHint => ("hintShown", json!(true)),
+        let fields = match edit {
+            QuizEdit::Discussion(turns) => vec![("discussion", json!(turns))],
+            QuizEdit::ShowHint => vec![("hintShown", json!(true))],
             QuizEdit::Attempt(attempt) => {
                 let stored = &self.wire["attempt"];
-                (
+                vec![(
                     "attempt",
                     if stored.is_null() {
                         json!(attempt)
                     } else {
                         stored.clone()
                     },
-                )
+                )]
+            }
+            QuizEdit::Graded(grade) => {
+                if !self.wire["attempt"].is_null()
+                    || self.wire["superseded"] == true
+                    || self.wire["kind"] != "fill"
+                {
+                    return None;
+                }
+                vec![
+                    ("attempt", json!(grade.attempt)),
+                    ("answers", json!([grade.example])),
+                    ("explain", json!(grade.explanation)),
+                ]
             }
         };
-        let saved = StoredQuizEdit { field, value };
+        let saved = StoredQuizEdit(fields);
         self.apply_saved_quiz_edit(&saved);
         Some(saved)
     }
     pub fn apply_saved_quiz_edit(&mut self, saved: &StoredQuizEdit) {
-        if self.kind() == ReplyKind::Quiz && self.wire[saved.field] != saved.value {
-            self.wire_mut()[saved.field] = saved.value.clone();
+        if self.kind() != ReplyKind::Quiz {
+            return;
+        }
+        for (field, value) in &saved.0 {
+            if self.wire[*field] != *value {
+                self.wire_mut()[*field] = value.clone();
+            }
         }
     }
     /// Editor changes are text-only when the stored and edited block shapes match.
@@ -233,11 +251,9 @@ pub enum QuizEdit {
     Discussion(Vec<QuizExchange>),
     ShowHint,
     Attempt(QuizAttempt),
+    Graded(crate::quiz::FillGrade),
 }
-pub struct StoredQuizEdit {
-    field: &'static str,
-    value: Value,
-}
+pub struct StoredQuizEdit(Vec<(&'static str, Value)>);
 
 pub struct StoredDocumentPages(Vec<Value>);
 impl StoredDocumentPages {
@@ -615,5 +631,28 @@ mod tests {
         );
         let kept = reply.document().unwrap().decode_for_editor().unwrap();
         assert_eq!(kept.pages[0].blocks[0].translation, "edited");
+    }
+    #[test]
+    fn graded_fill_saves_feedback_together_once() {
+        use crate::quiz::{FillGrade, QuizAttempt, QuizResponse, QuizVerdict};
+        let mut reply = Reply::from_value(
+            json!({"type":"quiz","kind":"fill","prompt":"Postpone","targetLanguage":"English"}),
+        );
+        assert!(reply.quiz().unwrap().decoded().unwrap().question.is_valid());
+        let edit = QuizEdit::Graded(FillGrade {
+            attempt: QuizAttempt {
+                response: QuizResponse::Text("push back".into()),
+                verdict: QuizVerdict::Correct,
+            },
+            example: "push back".into(),
+            explanation: "Natural.".into(),
+        });
+        assert!(reply.apply_quiz_edit(&edit).is_some());
+        assert!(reply.apply_quiz_edit(&edit).is_none());
+        let quiz = reply.quiz().unwrap().decoded().unwrap();
+        assert_eq!(quiz.attempt.as_ref().unwrap().verdict, QuizVerdict::Correct);
+        assert_eq!(quiz.question.answer_text(), Some("push back"));
+        assert_eq!(quiz.explain, "Natural.");
+        assert_eq!(quiz.extra["targetLanguage"], "English");
     }
 }

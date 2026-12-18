@@ -390,6 +390,7 @@ pub fn run_input(
         attachment: None,
         document_passage_retry: false,
         quiz_discussion_title: false,
+        next_quiz_format: None,
         document_context: None,
         change_language: None,
         change_language_eng: None,

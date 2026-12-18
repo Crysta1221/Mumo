@@ -13,6 +13,7 @@ use crate::{
         },
         types::{HarnessReplyOutput, LearnLevel, ModeExecConfig, RunTurnInput},
     },
+    quiz::QuizFormat,
 };
 
 const QUIZ_SCHEMA: &str = r#"{
@@ -21,12 +22,11 @@ const QUIZ_SCHEMA: &str = r#"{
   "prompt": "string (choice: the question in the target language with the blank written as ____; fill: a definition in {language} or situation)",
   "choices": ["string", "string", "string", "string"],
   "answer": 0,
-  "answers": ["string"],
   "hint": "string (short {language} clue that does not state the answer)",
   "explain": "string ({language} explanation of the answer)",
   "markdown": "string (only for kind 'reply': the {language} reply in Markdown)"
 }
-Use `choices` and `answer` only for kind "choice", `answers` only for "fill", `markdown` only for "reply"; omit the fields a kind does not use."#;
+Use `choices`, `answer` and `explain` only for kind "choice", `markdown` only for "reply"; omit the fields a kind does not use."#;
 
 /// A drill turn: one question as a card, or a Markdown reply when the turn is not a request for a question (the learner
 /// answering in text, or asking for something one question cannot hold, such as writing a full sentence).
@@ -52,13 +52,33 @@ pub(in crate::harness) async fn execute_learn_drill(
             cefr_target(level), input.explanation_language.name()
         ),
         "Write exactly ONE practice question per turn, never a list. Output ONLY a single valid JSON object with no markdown fences and no surrounding prose.".to_string(),
-        "kind \"choice\": a multiple-choice question with four options. Write `prompt` in the target language and mark the blank as ____ (four underscores). Put the options in `choices` without any letter or \"(A)\" label, since the UI adds the letters, and set `answer` to the 0-based index of the single correct option. Suit grammar, part of speech and word choice.".to_string(),
-        "kind \"fill\": a recall question for one word or short phrase. Write `prompt` in the explanation language as a definition or a situation, and list every accepted spelling of the target-language answer in `answers`. Avoid word counts in the prompt and hint unless requested. Verify every clue against the complete answer, counting particles and prepositions as words. Use plain text for the prompt and hint.".to_string(),
-        "`hint` is a short clue that narrows the answer down without stating it. `explain` is a gentle explanation of why the answer is right; for \"choice\", also say why the other options do not fit.".to_string(),
-        "If the user names a topic or a test style, follow it; otherwise calibrate to the learner's level. Do not repeat a question already in <CONVERSATION_HISTORY>. When the user asks for a question, another question, or the next question, always output kind \"choice\" or \"fill\" even if previous questions appear in <CONVERSATION_HISTORY>.".to_string(),
-        "Only when the user message answers a question from <CONVERSATION_HISTORY> in text without asking for a new question, or asks for something one question cannot hold (such as translating a whole sentence), use kind \"reply\": put a concise evaluation or instruction in `markdown`, and offer one follow-up.".to_string(),
+        "Hints should clarify context without revealing a solution. Do not repeat a question from <CONVERSATION_HISTORY>.".to_string(),
         markdown_formatting_rules(false, &cfg.target_lang_code, input.explanation_language.code()),
     ];
+    let format = input.next_quiz_format;
+    if format != Some(QuizFormat::Fill) {
+        system_parts.push("kind \"choice\": a multiple-choice question with four options. Write `prompt` in the target language and mark the blank as ____ (four underscores). Put the options in `choices` without any letter or \"(A)\" label, since the UI adds the letters, and set `answer` to the 0-based index of the single correct option. Suit grammar, part of speech and word choice. Explain why the answer fits and the other options do not.".into());
+    }
+    if format != Some(QuizFormat::Choice) {
+        system_parts.push("kind \"fill\": ask for a natural expression in the target language using a definition or situation. Allow multiple valid responses. Never specify or imply a word count in the topic, prompt or hint, even if requested. Do not select, list or explain answers. Return only kind, topic, prompt and an optional hint. Use plain text.".into());
+    }
+    let schema = match format {
+        Some(QuizFormat::Fill) => {
+            r#"{"kind":"fill","topic":"string","prompt":"definition or situation in {language}, without options or word counts","hint":"optional clue in {language}"}"#
+        }
+        Some(QuizFormat::Choice) => {
+            r#"{"kind":"choice","topic":"string","prompt":"question with ____","choices":["a","b","c","d"],"answer":0,"hint":"clue in {language}","explain":"explanation in {language}"}"#
+        }
+        None => {
+            system_parts.push("Follow the requested topic and test style. For another question, continue the previous format unless the learner requests a change. Use fill for typed answers. Use choice for multiple choice.".into());
+            system_parts.push("Only when the user message answers a question from <CONVERSATION_HISTORY> in text without asking for a new question, or asks for something one question cannot hold (such as translating a whole sentence), use kind \"reply\": put a concise evaluation or instruction in `markdown`, and offer one follow-up.".into());
+            QUIZ_SCHEMA
+        }
+    };
+    if format.is_some() {
+        system_parts.push("Continue the same exercise. The question format is mandatory. Return only the following schema:".into());
+        system_parts.push(input.explanation_language.schema(schema));
+    }
     if !glossary_block.is_empty() {
         system_parts
             .push("Respect <GLOSSARY> terminology hints when writing questions.".to_string());
@@ -79,8 +99,13 @@ pub(in crate::harness) async fn execute_learn_drill(
         &system_parts.join("\n\n"),
         &user_parts.join("\n\n"),
         Some(0.6),
-        &input.explanation_language.schema(QUIZ_SCHEMA),
-        parse_quiz,
+        &input.explanation_language.schema(schema),
+        |value| {
+            if let Some(required) = format && value["kind"] != serde_json::json!(required) {
+                return Err(format!("Rewrite the question to match the required kind {}. Follow the target schema exactly.", serde_json::json!(required)));
+            }
+            parse_quiz(value, &cfg.target_lang)
+        },
     )
     .await
 }
@@ -110,7 +135,7 @@ fn trimmed_strings(val: Option<&Value>) -> Vec<String> {
 }
 
 /// Reads the model's drill turn: a question whose answer is in range, or a Markdown reply.
-fn parse_quiz(val: &Value) -> Result<HarnessReplyOutput, String> {
+fn parse_quiz(val: &Value, target: &str) -> Result<HarnessReplyOutput, String> {
     let obj = val
         .as_object()
         .ok_or_else(|| "Root must be a JSON object.".to_string())?;
@@ -134,13 +159,13 @@ fn parse_quiz(val: &Value) -> Result<HarnessReplyOutput, String> {
 
     let prompt = text_of("prompt")
         .ok_or_else(|| "Missing non-empty string field \"prompt\".".to_string())?;
-    let explain = text_of("explain")
-        .ok_or_else(|| "Missing non-empty string field \"explain\".".to_string())?;
     let topic = text_of("topic");
     let hint = text_of("hint");
 
     match kind.as_str() {
         "choice" => {
+            let explain = text_of("explain")
+                .ok_or_else(|| "Missing non-empty string field \"explain\".".to_string())?;
             let choices: Vec<String> = trimmed_strings(obj.get("choices"))
                 .iter()
                 .map(|c| strip_choice_label(c).to_string())
@@ -162,15 +187,23 @@ fn parse_quiz(val: &Value) -> Result<HarnessReplyOutput, String> {
                 prompt,
                 choices,
                 answer: Some(answer),
-                answers: Vec::new(),
+                target_language: None,
                 hint,
                 explain,
             })
         }
         "fill" => {
-            let answers = trimmed_strings(obj.get("answers"));
-            if answers.is_empty() {
-                return Err("\"answers\" must list at least one non-empty string.".to_string());
+            let clean = |text: String| crate::quiz::without_word_count(&text).to_owned();
+            let prompt = clean(prompt);
+            let topic = topic.map(clean).filter(|s| !s.is_empty());
+            let hint = hint.map(clean).filter(|s| !s.is_empty());
+            if prompt.is_empty()
+                || [Some(&prompt), topic.as_ref(), hint.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|text| crate::quiz::has_word_count(text))
+            {
+                return Err("Write a meaningful question without any word counts in the prompt, topic or hint.".into());
             }
             Ok(HarnessReplyOutput::Quiz {
                 kind,
@@ -178,9 +211,9 @@ fn parse_quiz(val: &Value) -> Result<HarnessReplyOutput, String> {
                 prompt,
                 choices: Vec::new(),
                 answer: None,
-                answers,
+                target_language: Some(target.to_owned()),
                 hint,
-                explain,
+                explain: String::new(),
             })
         }
         _ => Err("\"kind\" must be \"choice\", \"fill\" or \"reply\".".to_string()),

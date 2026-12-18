@@ -101,6 +101,7 @@ fn local_translation_mode_never_routes_to_cloud_when_target_mode_unconfigured() 
         attachment: None,
         document_passage_retry: false,
         quiz_discussion_title: false,
+        next_quiz_format: None,
         document_context: None,
         change_language: None,
         change_language_eng: None,

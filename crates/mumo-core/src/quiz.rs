@@ -1,7 +1,8 @@
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use unicode_normalization::UnicodeNormalization;
+use std::sync::LazyLock;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,6 +12,7 @@ pub struct Quiz {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub explain: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hint_shown: bool,
@@ -27,8 +29,14 @@ pub struct Quiz {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum QuizQuestion {
-    Choice { choices: Vec<String>, answer: usize },
-    Fill { answers: Vec<String> },
+    Choice {
+        choices: Vec<String>,
+        answer: usize,
+    },
+    Fill {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        answers: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -52,45 +60,41 @@ pub struct QuizAttempt {
     pub verdict: QuizVerdict,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QuizFormat {
+    Fill,
+    Choice,
+}
+
 impl QuizQuestion {
-    pub fn is_valid(&self) -> bool {
+    pub fn format(&self) -> QuizFormat {
         match self {
-            Self::Choice { choices, answer } => choices.len() >= 2 && *answer < choices.len(),
-            Self::Fill { answers } => !answers.is_empty(),
+            Self::Fill { .. } => QuizFormat::Fill,
+            Self::Choice { .. } => QuizFormat::Choice,
         }
     }
 
-    pub fn judge(&self, response: &QuizResponse) -> QuizVerdict {
+    pub fn is_valid(&self) -> bool {
         match self {
-            Self::Choice { answer, .. } => {
-                if let QuizResponse::Choice(given) = response
-                    && usize::try_from(*given).ok() == Some(*answer)
-                {
-                    QuizVerdict::Correct
-                } else {
-                    QuizVerdict::Wrong
-                }
-            }
-            Self::Fill { answers } => {
-                let given = match response {
-                    QuizResponse::Choice(index) => normalize(&index.to_string()),
-                    QuizResponse::Text(text) => normalize(text),
-                };
-                let given_letters: Vec<_> = given.encode_utf16().collect();
-                let mut verdict = QuizVerdict::Wrong;
-                for answer in answers {
-                    let accepted = normalize(answer);
-                    if given == accepted {
-                        return QuizVerdict::Correct;
-                    }
-                    let letters: Vec<_> = accepted.encode_utf16().collect();
-                    if letters.len() >= 4 && within_one_edit(&given_letters, &letters) {
-                        verdict = QuizVerdict::Near;
-                    }
-                }
-                verdict
-            }
+            Self::Choice { choices, answer } => choices.len() >= 2 && *answer < choices.len(),
+            Self::Fill { .. } => true,
         }
+    }
+
+    pub fn choice_attempt(&self, picked: usize) -> Option<QuizAttempt> {
+        let Self::Choice { choices, answer } = self else {
+            return None;
+        };
+        choices.get(picked)?;
+        Some(QuizAttempt {
+            response: QuizResponse::Choice(picked as i64),
+            verdict: if picked == *answer {
+                QuizVerdict::Correct
+            } else {
+                QuizVerdict::Wrong
+            },
+        })
     }
 
     pub fn answer_text(&self) -> Option<&str> {
@@ -127,10 +131,11 @@ impl Quiz {
                 format!("{key}. {choice}")
             }));
         }
-        lines.push(format!(
-            "正解: {}",
-            self.question.answer_text().unwrap_or_default()
-        ));
+        if let Some(answer) = self.question.answer_text()
+            && (self.attempt.is_some() || matches!(self.question, QuizQuestion::Choice { .. }))
+        {
+            lines.push(format!("正解: {answer}"));
+        }
         if let Some(attempt) = &self.attempt {
             let given = match (&self.question, &attempt.response) {
                 (QuizQuestion::Choice { choices, .. }, QuizResponse::Choice(index)) => {
@@ -154,37 +159,29 @@ impl Quiz {
     }
 }
 
-pub fn judge_quiz(question: &QuizQuestion, response: &QuizResponse) -> QuizVerdict {
-    question.judge(response)
+/// Remove legacy count badges without changing the stored prompt.
+pub fn without_word_count(text: &str) -> &str {
+    static SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\s*[(（【\[]\s*(?:[0-9０-９一二三四五六七八九十]+|one|two|three|four|five|six)[\s-]*(?:単?語|words?)\s*[)）】\]]\s*[。.]?\s*$").unwrap()
+    });
+    SUFFIX
+        .find(text)
+        .map_or(text, |m| &text[..m.start()])
+        .trim()
 }
 
-fn normalize(text: &str) -> String {
-    text.nfkc()
-        .collect::<String>()
-        .split(|character: char| {
-            character == '\u{feff}' || (character != '\u{85}' && character.is_whitespace())
-        })
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+pub(crate) fn has_word_count(text: &str) -> bool {
+    static COUNT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:[0-9０-９一二三四五六七八九十]+\s*単?語|\b(?:\d+|one|two|three|four|five|six)[\s-]+words?\b)").unwrap()
+    });
+    COUNT.is_match(text)
 }
 
-fn within_one_edit(a: &[u16], b: &[u16]) -> bool {
-    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let difference = long.len() - short.len();
-    if difference > 1 {
-        return false;
-    }
-    let first = short.iter().zip(long).take_while(|(a, b)| a == b).count();
-    if first == short.len() {
-        return true;
-    }
-    if difference == 0 {
-        short[first + 1..] == long[first + 1..]
-    } else {
-        short[first..] == long[first + 1..]
-    }
+#[derive(Debug)]
+pub struct FillGrade {
+    pub attempt: QuizAttempt,
+    pub example: String,
+    pub explanation: String,
 }
 
 #[cfg(test)]

@@ -170,6 +170,8 @@ pub struct RunTurnInput {
     pub document_passage_retry: bool,
     #[serde(skip)]
     pub quiz_discussion_title: bool,
+    #[serde(skip)]
+    pub next_quiz_format: Option<crate::quiz::QuizFormat>,
     #[serde(default)]
     pub document_context: Option<String>,
     #[serde(default)]
@@ -295,8 +297,7 @@ pub enum HarnessReplyOutput {
         feedback: Vec<CorrectionFeedbackOutput>,
         cards: Vec<RawCorrectionCardOutput>,
     },
-    /// One practice question: `choice` carries `choices` and the index of the right one in `answer`, `fill` carries the
-    /// accepted spellings in `answers`. The hint and the explanation come with it, so showing the hint needs no new call.
+    /// Only choice questions have an answer at generation time.
     #[serde(rename_all = "camelCase")]
     Quiz {
         kind: String,
@@ -307,10 +308,11 @@ pub enum HarnessReplyOutput {
         choices: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         answer: Option<usize>,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        answers: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target_language: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         hint: Option<String>,
+        #[serde(skip_serializing_if = "String::is_empty")]
         explain: String,
     },
 }

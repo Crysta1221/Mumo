@@ -14,7 +14,7 @@ fn strips_letter_labels_from_choices() {
 #[test]
 fn choice_needs_an_answer_inside_the_list() {
     let ok = json!({"kind":"choice","prompt":"He works ____.","choices":["(A) hard","B. hardly"],"answer":0,"explain":"副詞です。"});
-    match parse_quiz(&ok).unwrap() {
+    match parse_quiz(&ok, "English").unwrap() {
         HarnessReplyOutput::Quiz {
             choices, answer, ..
         } => {
@@ -25,16 +25,30 @@ fn choice_needs_an_answer_inside_the_list() {
     }
     let out_of_range =
         json!({"kind":"choice","prompt":"p","choices":["a","b"],"answer":2,"explain":"e"});
-    assert!(parse_quiz(&out_of_range).is_err());
+    assert!(parse_quiz(&out_of_range, "English").is_err());
 }
 
 #[test]
-fn fill_needs_a_non_empty_answer_and_reply_becomes_markdown() {
-    assert!(
-        parse_quiz(&json!({"kind":"fill","prompt":"p","answers":["  "],"explain":"e"})).is_err()
+fn open_fill_ignores_suggested_answers_and_word_counts() {
+    let reply=parse_quiz(&json!({"kind":"fill","prompt":"延期する（2語）","hint":"日程の変更","answers":["put off"],"explain":"put off"}),"English").unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap(),
+        json!({"type":"quiz","kind":"fill","prompt":"延期する","hint":"日程の変更","targetLanguage":"English"})
     );
+    assert!(
+        parse_quiz(
+            &json!({"kind":"fill","prompt":"2語で答えてください"}),
+            "English"
+        )
+        .is_err()
+    );
+    assert!(parse_quiz(&json!({"kind":"fill","prompt":"延期する"}), "English").is_ok());
     assert!(matches!(
-        parse_quiz(&json!({"kind":"reply","markdown":"よくできました。"})).unwrap(),
+        parse_quiz(
+            &json!({"kind":"reply","markdown":"よくできました。"}),
+            "English"
+        )
+        .unwrap(),
         HarnessReplyOutput::Answer { .. }
     ));
 }

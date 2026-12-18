@@ -3,7 +3,7 @@ use crate::typography::{TextRole, TextRoleExt};
 
 use super::{CardAction, QuizState};
 use crate::{
-    assets::{PhosphorIcon as I, PhosphorWeight, icon, icon_weighted},
+    assets::{PhosphorIcon as I, PhosphorWeight, icon, icon_weighted, spinning_svg},
     components::{ButtonSize, ButtonVariant, mumo_button, result_card},
 };
 use gpui_kit::{
@@ -39,6 +39,52 @@ fn feedback(id: String, content: Option<Div>) -> Div {
         ))
 }
 
+fn answer_frame(border: Hsla, background: Hsla) -> Div {
+    div()
+        .min_w_0()
+        .px(px(16.))
+        .py(px(11.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(border)
+        .bg(background)
+        .text_role(TextRole::Body)
+}
+
+fn grading_row(answer: &str, palette: &ThemePalette, cx: &App) -> Div {
+    let accent = rgb(palette.primary.rgb());
+    let indicator = if cx.reduce_motion() {
+        icon(I::CircleNotch, 16.).into_any_element()
+    } else {
+        spinning_svg("circle-notch", 16., 900, accent.into()).into_any_element()
+    };
+    answer_frame(
+        crate::motion::rgba_alpha(palette.primary, 0.42),
+        crate::motion::rgba_alpha(palette.primary, 0.08),
+    )
+    .flex()
+    .flex_wrap()
+    .items_center()
+    .justify_between()
+    .gap(px(8.))
+    .child(
+        div()
+            .min_w_0()
+            .text_color(rgb(palette.secondary_foreground.rgb()))
+            .child(answer.to_owned()),
+    )
+    .child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_role(TextRole::Secondary)
+            .text_color(accent)
+            .child(indicator)
+            .child(ui_text!("messages.quiz.grading")),
+    )
+}
+
 pub(super) fn quiz_card(
     reply: QuizReply<'_>,
     palette: &ThemePalette,
@@ -50,7 +96,7 @@ pub(super) fn quiz_card(
     let quiz = state.quiz;
     let attempt = quiz.and_then(|quiz| quiz.attempt.as_ref());
     let superseded = quiz.is_some_and(|quiz| quiz.superseded);
-    let locked = attempt.is_some() || superseded;
+    let locked = attempt.is_some() || superseded || state.grading_answer.is_some();
     let can_hint = !locked && quiz.is_some_and(|quiz| quiz.hint.is_some() && !quiz.hint_shown);
     let question = quiz.map(|quiz| &quiz.question);
     let actions = state.actions.clone();
@@ -214,18 +260,9 @@ pub(super) fn quiz_card(
                     QuizResponse::Text(text) => text.clone(),
                     QuizResponse::Choice(index) => index.to_string(),
                 };
-                card = card.child(
-                    div()
-                        .px(px(16.))
-                        .py(px(11.))
-                        .rounded(px(12.))
-                        .border_1()
-                        .border_color(color)
-                        .bg(tint)
-                        .text_role(TextRole::Body)
-                        .text_color(color)
-                        .child(text),
-                );
+                card = card.child(answer_frame(color, tint).text_color(color).child(text));
+            } else if let Some(answer) = state.grading_answer {
+                card = card.child(grading_row(answer, palette, cx));
             } else if let Some(input) = &state.input {
                 let actions = actions.clone();
                 let disabled = input.read(cx).value().trim().is_empty();
@@ -366,6 +403,7 @@ pub(super) fn quiz_card(
             .justify_between()
             .gap(px(8.))
             .pt(px(3.));
+        let action_size = ButtonSize::Sm;
         if can_hint {
             let actions = actions.clone();
             row = row.child(
@@ -403,7 +441,6 @@ pub(super) fn quiz_card(
         }
         card.when(choice || can_hint, |card| card.child(row))
     };
-        let action_size = ButtonSize::Sm;
     div()
         .id(SharedString::from(format!("{key}-quiz")))
         .w_full()
@@ -474,7 +511,10 @@ fn quiz_prompt(
     palette: &ThemePalette,
     order: u64,
 ) -> Div {
-    let prompt = quiz.map_or("", |quiz| quiz.prompt.as_str());
+    let prompt = quiz.map_or("", |quiz| match quiz.question {
+        QuizQuestion::Fill { .. } => mumo_core::quiz::without_word_count(&quiz.prompt),
+        _ => quiz.prompt.as_str(),
+    });
     let verdict = quiz
         .and_then(|quiz| quiz.attempt.as_ref())
         .map(|attempt| attempt.verdict);
@@ -557,6 +597,9 @@ pub(crate) fn quiz_result(
             prefix = prefix,
             answer_text = answer_text
         ),
+        QuizVerdict::Wrong if matches!(question, Some(QuizQuestion::Fill { .. })) => {
+            ui_fmt!("messages.quiz.incorrect_example", answer_text = answer_text)
+        }
         QuizVerdict::Wrong => ui_fmt!(
             "messages.quiz.incorrect",
             prefix = prefix,

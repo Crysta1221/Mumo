@@ -1,5 +1,9 @@
 use super::*;
-use mumo_core::{paths::AppPaths, quiz::QuizVerdict, storage::SessionFile};
+use mumo_core::{
+    paths::AppPaths,
+    quiz::{QuizAttempt, QuizResponse, QuizVerdict},
+    storage::SessionFile,
+};
 use serde_json::json;
 use uuid::Uuid;
 
