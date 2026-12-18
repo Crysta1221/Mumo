@@ -215,7 +215,35 @@ pub(super) fn quiz_card(
                         .child(text),
                 );
             } else if let Some(input) = &state.input {
-                card = card.child(Input::new(input));
+                let actions = actions.clone();
+                let disabled = input.read(cx).value().trim().is_empty();
+                let row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().child(Input::new(input)))
+                    .when(!locked, |row| {
+                        row.child(
+                            mumo_button(
+                                SharedString::from(format!("{key}-submit")),
+                                ButtonVariant::Default,
+                                ButtonSize::IconSm,
+                                palette,
+                            )
+                            .accessibility_label(ui_text!("messages.quiz.submit"))
+                            .disabled(disabled)
+                            .when(disabled, |button| button.opacity(0.5))
+                            .child(icon(I::ArrowUp, 16.))
+                            .on_click(move |_, window, cx| {
+                                actions(CardAction::QuizSubmit, window, cx)
+                            }),
+                        )
+                    });
+                card = card.child(
+                    crate::components::input::input_shell(palette, row)
+                        .pr(px(5.))
+                        .py(px(5.)),
+                );
             }
         }
         None => {}
@@ -302,16 +330,7 @@ pub(super) fn quiz_card(
             );
         card.child(result).child(next_row)
     } else {
-        let value_empty = state
-            .input
-            .as_ref()
-            .map(|input| input.read(cx).value().trim().is_empty())
-            .unwrap_or(true);
-        let can_submit = match question {
-            Some(QuizQuestion::Choice { .. }) => state.picked.is_some(),
-            Some(QuizQuestion::Fill { .. }) => state.input.is_some() && !value_empty,
-            None => false,
-        };
+        let choice = matches!(question, Some(QuizQuestion::Choice { .. }));
         let mut row = div()
             .flex()
             .flex_wrap()
@@ -335,23 +354,26 @@ pub(super) fn quiz_card(
         } else {
             row = row.child(div());
         }
-        let actions = actions.clone();
-        row = row.child(
-            mumo_button(
-                SharedString::from(format!("{key}-submit")),
-                if can_submit {
-                    ButtonVariant::Default
-                } else {
-                    ButtonVariant::Secondary
-                },
-                ButtonSize::Sm,
-                palette,
-            )
-            .disabled(!can_submit)
-            .text_label(ui_text!("messages.quiz.submit"))
-            .on_click(move |_, window, cx| actions(CardAction::QuizSubmit, window, cx)),
-        );
-        card.child(row)
+        if choice {
+            let can_submit = state.picked.is_some();
+            let actions = actions.clone();
+            row = row.child(
+                mumo_button(
+                    SharedString::from(format!("{key}-submit")),
+                    if can_submit {
+                        ButtonVariant::Default
+                    } else {
+                        ButtonVariant::Secondary
+                    },
+                    ButtonSize::Sm,
+                    palette,
+                )
+                .disabled(!can_submit)
+                .text_label(ui_text!("messages.quiz.submit"))
+                .on_click(move |_, window, cx| actions(CardAction::QuizSubmit, window, cx)),
+            );
+        }
+        card.when(choice || can_hint, |card| card.child(row))
     };
     div()
         .id(SharedString::from(format!("{key}-quiz")))
