@@ -2,7 +2,7 @@ use gpui_kit::{
     Bounds, Div, InteractiveElement, ParentElement, Pixels, StatefulInteractiveElement, Styled,
     Window, WindowControlArea, div, point, px, rgb, size,
 };
-use mumo_core::theme::{ThemePalette, contrast_ratio};
+use mumo_core::theme::{Color, ThemePalette};
 
 const HEIGHT: Pixels = px(36.);
 
@@ -71,13 +71,6 @@ fn caption_button(
     palette: &ThemePalette,
 ) -> gpui_kit::Stateful<Div> {
     let hover = crate::motion::hover_bg(palette);
-    let close = palette.destructive;
-    let glyph_color =
-        if contrast_ratio(close, palette.foreground) > contrast_ratio(close, palette.content) {
-            palette.foreground
-        } else {
-            palette.content
-        };
     let is_close = matches!(area, WindowControlArea::Close);
     div()
         .id(id)
@@ -93,12 +86,20 @@ fn caption_button(
         .hover(move |style| {
             if is_close {
                 style
-                    .bg(rgb(close.rgb()))
-                    .text_color(rgb(glyph_color.rgb()))
+                    .bg(rgb(Color::WINDOWS_CLOSE_HOVER.rgb()))
+                    .text_color(rgb(Color::WHITE.rgb()))
             } else {
                 style.bg(hover)
             }
         })
-        .active(move |style| style.opacity(0.9))
+        .active(move |style| {
+            if is_close {
+                style
+                    .bg(rgb(Color::WINDOWS_CLOSE_PRESSED.rgb()))
+                    .text_color(rgb(Color::WHITE.rgb()))
+            } else {
+                style.opacity(0.9)
+            }
+        })
         .child(glyph.to_string())
 }

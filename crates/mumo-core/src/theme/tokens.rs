@@ -29,6 +29,8 @@ pub struct Color(u32);
 impl Color {
     pub const BLACK: Self = Self(0x000000);
     pub const WHITE: Self = Self(0xffffff);
+    pub const WINDOWS_CLOSE_HOVER: Self = Self(0xe81123);
+    pub const WINDOWS_CLOSE_PRESSED: Self = Self(0xc50f1f);
 
     pub const fn new(rgb: u32) -> Self {
         Self(rgb & 0xffffff)
