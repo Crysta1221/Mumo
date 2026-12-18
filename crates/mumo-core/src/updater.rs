@@ -361,13 +361,8 @@ pub fn launch_staged_installer(path: &Path) -> Result<(), String> {
     // Wait for the current process to exit before launching Burn so the setup
     // bootstrapper does not abort with exit code 1618 (running app locked).
     let script = concat!(
-        "Wait-Process -Id ([int]$env:MUMO_UPDATE_PID) -Timeout 15 -ErrorAction SilentlyContinue; ",
-        "$installed = (Get-ItemProperty -Path 'HKCU:\\Software\\Mumo\\Setup' -Name 'InstallFolder' -ErrorAction SilentlyContinue).InstallFolder; ",
-        "if ($installed) { ",
-        "  Start-Process -FilePath $env:MUMO_UPDATE_SETUP -ArgumentList '/updateonly','/R','/norestart' ",
-        "} else { ",
-        "  Start-Process -FilePath $env:MUMO_UPDATE_SETUP -ArgumentList '/R','/norestart' ",
-        "}"
+        "Wait-Process -Id ([int]$env:MUMO_UPDATE_PID) -ErrorAction SilentlyContinue; ",
+        "Start-Process -FilePath $env:MUMO_UPDATE_SETUP -ArgumentList '/updateonly','/R','/norestart'"
     );
 
     Command::new("powershell.exe")

@@ -28,6 +28,7 @@
     <EmbeddedResource Include="..\locales\ja\installer.json" LogicalName="ja.installer.json" />
     <EmbeddedResource Include="..\locales\en\installer.json" LogicalName="en.installer.json" />
     <EmbeddedResource Include="..\..\LICENSE" LogicalName="Mumo.LICENSE" />
+    <EmbeddedResource Include="..\..\PRIVACY.md" LogicalName="Mumo.PRIVACY.md" />
     <Reference Include="System.Runtime.Serialization" />
   </ItemGroup>
 </Project>

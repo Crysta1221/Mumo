@@ -8,8 +8,11 @@ settings, credentials and history alone.
 
 The setup window uses [Japanese](locales/ja/installer.json) for Japanese Windows
 display languages and [English](locales/en/installer.json) otherwise. MSI metadata
-stays Japanese across builds. Interactive `/updateonly` failures offer Retry.
+stays Japanese across builds. Interactive `/updateonly` shows Retry for transient
+failures and Close for other errors or a required Windows restart.
 Use `/quiet` for unattended updates that must exit immediately on failure.
+
+Setup embeds the [Japanese privacy policy](../PRIVACY.md) for offline reading.
 
 ## Build
 

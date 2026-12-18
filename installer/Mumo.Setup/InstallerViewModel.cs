@@ -35,7 +35,6 @@ public sealed class InstallerViewModel : INotifyPropertyChanged
     private bool retry;
     private readonly HashSet<string> planned = new(StringComparer.OrdinalIgnoreCase);
     private bool custom;
-    private bool termsAccepted;
     private string folder;
     private LaunchAction action;
     private string? lastError;
@@ -61,24 +60,14 @@ public sealed class InstallerViewModel : INotifyPropertyChanged
     public string PrimaryActionText => Text[retry ? "retry" : complete ? "close" : Removing ? "uninstall" :
         updating ? "update" : repair ? "repair" : "install"];
     private bool FreshInstall => !Automatic && !Removing && !updating && !repair;
-    public bool CanRunPrimaryAction => complete || (ready && !busy && (!FreshInstall || TermsAccepted));
-    public bool TermsAccepted
-    {
-        get => termsAccepted;
-        set
-        {
-            if (termsAccepted == value) return;
-            termsAccepted = value;
-            PropertyChanged?.Invoke(this, new(nameof(TermsAccepted)));
-            PropertyChanged?.Invoke(this, new(nameof(CanRunPrimaryAction)));
-        }
-    }
+    public bool CanRunPrimaryAction => complete || (ready && !busy);
     public bool CanClose => !busy;
     public Visibility InstallOptionsVisibility =>
         ready && !busy && !complete && FreshInstall ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility ReadyContentVisibility => !busy && !complete ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility BusyContentVisibility => busy ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility CompleteContentVisibility => complete ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ReadyContentVisibility => !options.Update && !busy && !complete ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility BusyContentVisibility => busy || (options.Update && !complete) ? Visibility.Visible : Visibility.Collapsed;
+    private bool ShowUpdateResult => options.Update && !options.Quiet && ExitCode != 0;
+    public Visibility CompleteContentVisibility => complete && (!options.Update || ShowUpdateResult) ? Visibility.Visible : Visibility.Collapsed;
     public bool CustomSettingsVisible
     {
         get => custom;
@@ -282,11 +271,12 @@ public sealed class InstallerViewModel : INotifyPropertyChanged
         ExitCode = ((uint)code >> 16) == 0x8007 ? code & 0xffff : code;
         busy = false;
         complete = true;
-        retry = options.Update && !options.Quiet && ExitCode is not (0 or 3010);
-        StatusText = message;
+        // Retry file locks, concurrent installations and temporary disk or source failures.
+        retry = ShowUpdateResult && ExitCode is 32 or 33 or 112 or 1618 or 1612;
+        StatusText = ExitCode == 3010 ? Text["restart"] : message;
         if (ExitCode != 0) bootstrapper.Engine.Log(LogLevel.Standard, $"Setup result {ExitCode}: {message}");
         Notify();
-        if (Automatic && !retry) CloseRequested?.Invoke(this, EventArgs.Empty);
+        if (Automatic && !ShowUpdateResult) CloseRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void Notify() => PropertyChanged?.Invoke(this, new(string.Empty));

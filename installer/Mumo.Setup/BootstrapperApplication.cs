@@ -72,15 +72,31 @@ public sealed class MumoBootstrapper : BootstrapperApplication
 
         if (model.ExitCode == 0 && options.Launch && model.CanLaunch)
         {
-            var folder = model.InstallFolder;
-            Process.Start(new ProcessStartInfo
+            return LaunchApp(model.InstallFolder, options);
+        }
+        return model.ExitCode;
+    }
+
+    private int LaunchApp(string folder, SetupOptions options)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo
             {
                 FileName = Path.Combine(folder, "mumo.exe"),
                 Arguments = options.Arguments,
                 WorkingDirectory = folder,
                 UseShellExecute = false
-            });
+            }) ?? throw new InvalidOperationException("Mumo did not start.");
+            return 0;
         }
-        return model.ExitCode;
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception
+            or InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Engine.Log(LogLevel.Error, error.ToString());
+            if (!options.Quiet)
+                MessageBox.Show(Ui.Text["launch_failed"], Ui.Text["title"], MessageBoxButton.OK, MessageBoxImage.Warning);
+            return 1603;
+        }
     }
 }

@@ -120,70 +120,6 @@
             </Setter>
         </Style>
 
-        <Style x:Key="TermsCheckBoxStyle" TargetType="CheckBox">
-            <Setter Property="Foreground" Value="#E6F0FA" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="CheckBox">
-                        <Grid Background="Transparent" MinHeight="32">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="18" />
-                                <ColumnDefinition Width="8" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-
-                            <Border
-                                x:Name="CheckBoxBorder"
-                                Width="18"
-                                Height="18"
-                                Background="#8C071629"
-                                BorderBrush="#91A8C0"
-                                BorderThickness="1"
-                                CornerRadius="4">
-                                <Path
-                                    x:Name="CheckMark"
-                                    Width="11"
-                                    Height="8"
-                                    Data="M 1,4 L 4.5,7 L 10,1"
-                                    SnapsToDevicePixels="True"
-                                    Stroke="#06172A"
-                                    StrokeEndLineCap="Round"
-                                    StrokeLineJoin="Round"
-                                    StrokeStartLineCap="Round"
-                                    StrokeThickness="2"
-                                    Stretch="Fill"
-                                    Visibility="Collapsed" />
-                            </Border>
-
-                            <ContentPresenter
-                                Grid.Column="2"
-                                VerticalAlignment="Center"
-                                RecognizesAccessKey="True" />
-                        </Grid>
-
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#D9E9FF" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#D9E9FF" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="CheckBoxBorder" Property="Background" Value="#A1BBE9" />
-                                <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#A1BBE9" />
-                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.48" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="InstallPathTextBoxStyle" TargetType="TextBox">
             <Setter Property="Height" Value="34" />
             <Setter Property="FontFamily" Value="Segoe UI" />
@@ -441,18 +377,12 @@
                     </Grid>
 
                     <Grid Grid.Row="2" Margin="16,0" Visibility="{Binding InstallOptionsVisibility}">
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                            <CheckBox
-                                VerticalAlignment="Center"
-                                Content="{Binding Text[accept_terms]}"
-                                IsChecked="{Binding TermsAccepted, Mode=TwoWay}"
-                                Style="{StaticResource TermsCheckBoxStyle}" />
-                            <Button
-                                Margin="8,0,0,0"
-                                Click="License_Click"
-                                Content="{Binding Text[license]}"
-                                Style="{StaticResource LinkButtonStyle}" />
-                        </StackPanel>
+                        <Button
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            Click="Privacy_Click"
+                            Content="{Binding Text[privacy]}"
+                            Style="{StaticResource LinkButtonStyle}" />
 
                         <Button
                             HorizontalAlignment="Right"
