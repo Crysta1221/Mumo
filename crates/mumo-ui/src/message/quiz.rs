@@ -239,10 +239,17 @@ pub(super) fn quiz_card(
                             }),
                         )
                     });
+                let focus = input.read(cx).focus_handle(cx);
                 card = card.child(
                     crate::components::input::input_shell(palette, row)
                         .pr(px(5.))
-                        .py(px(5.)),
+                        .py(px(5.))
+                        .id(SharedString::from(format!("{key}-answer")))
+                        .on_click(move |_, window, cx| {
+                            // Keep the card's click handler from taking focus back.
+                            cx.stop_propagation();
+                            window.focus(&focus, cx);
+                        }),
                 );
             }
         }
