@@ -116,10 +116,7 @@ impl SettingsView {
                     this.providers.has_key.insert(id.clone(), false);
                     this.invalidate_provider_speech(&id, cx);
                     cx.emit(SettingsEvent::Changed(SettingsChange::Providers));
-                    this.status(
-                        ui_text!("settings.providers.deletion.key_removed"),
-                        cx,
-                    );
+                    this.status(ui_text!("settings.providers.deletion.key_removed"), cx);
                 }
                 cx.notify();
             });
@@ -198,10 +195,7 @@ impl SettingsView {
                     }
                     this.providers.invalidate_catalog();
                     this.request_settings_catalog(cx);
-                    this.error(
-                        ui_fmt!("settings.providers.deletion.failed", err = err),
-                        cx,
-                    );
+                    this.error(ui_fmt!("settings.providers.deletion.failed", err = err), cx);
                     return;
                 }
                 this.providers.invalidate_catalog();
@@ -212,10 +206,7 @@ impl SettingsView {
                     this.providers.editor = None;
                 }
                 this.status(
-                    ui_fmt!(
-                        "settings.providers.deletion.completed",
-                        name = name
-                    ),
+                    ui_fmt!("settings.providers.deletion.completed", name = name),
                     cx,
                 );
             });
@@ -253,10 +244,7 @@ impl SettingsView {
                 cx.notify();
             }
             Err(err) => self.error(
-                ui_fmt!(
-                    "settings.providers.validation.save_error",
-                    err = err
-                ),
+                ui_fmt!("settings.providers.validation.save_error", err = err),
                 cx,
             ),
         }

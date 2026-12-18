@@ -378,7 +378,8 @@ impl OnboardingView {
 
     pub(super) fn go_to_step(&mut self, next: Step, window: &mut Window, cx: &mut Context<Self>) {
         // A refreshed catalog can invalidate the translation pin during review edits.
-        let next = if next == Step::Ready && !self.final_complete() && !self.translation_selected() {
+        let next = if next == Step::Ready && !self.final_complete() && !self.translation_selected()
+        {
             Step::Models
         } else {
             next

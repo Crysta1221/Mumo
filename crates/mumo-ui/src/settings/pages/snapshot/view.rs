@@ -217,9 +217,7 @@ impl SettingsView {
                                     .text_role(TextRole::Label)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(p.muted_foreground.rgb()))
-                                    .child(ui_text!(
-                                        "settings.snapshot.controls.add_language"
-                                    )),
+                                    .child(ui_text!("settings.snapshot.controls.add_language")),
                             )
                             .children(status.packs.iter().enumerate().map(|(index, pack)| {
                                 self.ocr_row(

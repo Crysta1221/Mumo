@@ -236,10 +236,7 @@ impl GitHubReleasesBackend {
             .error_for_status()
             .map_err(|_| DOWNLOAD_ERROR.to_string())?;
 
-        let total = response
-            .content_length()
-            .or(asset.size)
-            .unwrap_or(0);
+        let total = response.content_length().or(asset.size).unwrap_or(0);
         let _ = progress.send(DownloadProgress { received: 0, total });
 
         let mut file = fs::File::create(&part_path).map_err(|_| DOWNLOAD_ERROR.to_string())?;
@@ -366,7 +363,14 @@ pub fn launch_staged_installer(path: &Path) -> Result<(), String> {
     );
 
     Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+        ])
         .env("MUMO_UPDATE_PID", std::process::id().to_string())
         .env("MUMO_UPDATE_SETUP", path)
         .stdin(Stdio::null())

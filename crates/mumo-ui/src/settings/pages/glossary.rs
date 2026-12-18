@@ -51,12 +51,8 @@ impl SettingsView {
             .collect();
         let heading = parts::section_heading()
             .child(parts::row_copy(
-                ui_fmt!("settings.glossary.saved_term_count",
-                    terms.len()
-                ),
-                Some(ui_text!(
-                    "settings.glossary.use_glossary_hint"
-                )),
+                ui_fmt!("settings.glossary.saved_term_count", terms.len()),
+                Some(ui_text!("settings.glossary.use_glossary_hint")),
                 &p,
             ))
             .child(
@@ -100,10 +96,7 @@ impl SettingsView {
         let card = parts::group_surface(&p)
             .when(has_filter, |body| body.child(self.glossary_filter()))
             .when(terms.is_empty(), |body| {
-                body.child(parts::empty_note(
-                    ui_text!("settings.glossary.empty"),
-                    &p,
-                ))
+                body.child(parts::empty_note(ui_text!("settings.glossary.empty"), &p))
             })
             .when(!terms.is_empty() && shown.is_empty(), |body| {
                 body.child(setting_row(

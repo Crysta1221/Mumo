@@ -89,4 +89,3 @@ impl Drop for DibSurface {
         }
     }
 }
-

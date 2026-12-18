@@ -91,7 +91,9 @@ impl SpeechCatalog {
             {
                 Some(speech_error_message(error))
             }
-            Err(_) => Some(ui_text!("settings.speech.language_voices.model_fetch_error").to_owned()),
+            Err(_) => {
+                Some(ui_text!("settings.speech.language_voices.model_fetch_error").to_owned())
+            }
         };
         true
     }

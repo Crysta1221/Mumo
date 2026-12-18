@@ -182,7 +182,8 @@ impl RenderOnce for SegmentedControl {
 
         let rail_state = state.clone();
         let mut root = div()
-            .id(self.id.clone()).min_w_0()
+            .id(self.id.clone())
+            .min_w_0()
             .relative()
             .flex()
             .items_center()

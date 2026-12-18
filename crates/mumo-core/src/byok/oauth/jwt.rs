@@ -7,9 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::byok::http::build_client;
 
-use super::{
-    CLOCK_SKEW_SECS, HTTP_TIMEOUT, ISSUER, JWKS_CACHE_TTL_SECS, JWKS_URI, now_epoch_secs,
-};
+use super::{CLOCK_SKEW_SECS, HTTP_TIMEOUT, ISSUER, JWKS_CACHE_TTL_SECS, JWKS_URI, now_epoch_secs};
 
 // ---------------------------------------------------------------------------
 // JWKS & ID Token Cryptographic Verification (RS256)
@@ -131,8 +129,8 @@ fn verify_rs256_signature(
     if n_trimmed.is_empty() || e_trimmed.is_empty() {
         return Err("ID トークンの公開鍵パラメーターが不正です。".to_string());
     }
-    let bit_length = (n_trimmed.len() * 8)
-        .saturating_sub(n_trimmed[0].leading_zeros() as usize) as u32;
+    let bit_length =
+        (n_trimmed.len() * 8).saturating_sub(n_trimmed[0].leading_zeros() as usize) as u32;
     // BCRYPT_RSAKEY_BLOB layout: 6 native-endian u32 fields (Magic, BitLength, cbPublicExp,
     // cbModulus, cbPrime1, cbPrime2) followed by public exponent and modulus bytes.
     let header_fields: [u32; 6] = [

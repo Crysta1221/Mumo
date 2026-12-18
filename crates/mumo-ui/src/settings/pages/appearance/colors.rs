@@ -16,10 +16,7 @@ const GROUPS: &[ColorGroup] = &[
                 ThemeToken::Content,
                 ui_key!("settings.appearance.colors.content"),
             ),
-            (
-                ThemeToken::Card,
-                ui_key!("settings.appearance.colors.card"),
-            ),
+            (ThemeToken::Card, ui_key!("settings.appearance.colors.card")),
             (
                 ThemeToken::CardForeground,
                 ui_key!("settings.appearance.colors.card_text"),
@@ -267,8 +264,7 @@ impl ThemeColorInputs {
                     },
                 );
                 settings_group(
-                    section_heading()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(heading)),
+                    section_heading().child(div().font_weight(FontWeight::SEMIBOLD).child(heading)),
                     group_surface(palette).children(rows),
                 )
                 .into_any_element()

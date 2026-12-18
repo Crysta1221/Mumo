@@ -113,10 +113,7 @@ impl DocumentView {
                     .child(if cancelling {
                         ui_text!("pdf.export.cancelling").into()
                     } else {
-                        ui_fmt!("pdf.export.page_progress",
-                            done = done,
-                            total = total
-                        )
+                        ui_fmt!("pdf.export.page_progress", done = done, total = total)
                     }),
             )
             .child(mumo_progress(

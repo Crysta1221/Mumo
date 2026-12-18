@@ -140,23 +140,21 @@ pub async fn start_chatgpt_oauth(provider_id: &str) -> Result<OAuthStatus, Strin
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| "認可コードが返されませんでした。".to_string())?;
 
-    let issued_client_id = if let Some(existing_rec) = existing
-        .as_ref()
-        .filter(|r| !r.client_id.trim().is_empty())
-    {
-        if let Some(cb_client) = params.get("client_id").filter(|s| !s.trim().is_empty())
-            && cb_client != &existing_rec.client_id
-        {
-            return Err("コールバックのクライアントIDが既存の登録と一致しません。".to_string());
-        }
-        existing_rec.client_id.clone()
-    } else {
-        params
-            .get("client_id")
-            .filter(|s| !s.trim().is_empty() && s.as_str() != DYNAMIC_CLIENT_ID)
-            .cloned()
-            .ok_or_else(|| "クライアントIDの発行が完了しませんでした。".to_string())?
-    };
+    let issued_client_id =
+        if let Some(existing_rec) = existing.as_ref().filter(|r| !r.client_id.trim().is_empty()) {
+            if let Some(cb_client) = params.get("client_id").filter(|s| !s.trim().is_empty())
+                && cb_client != &existing_rec.client_id
+            {
+                return Err("コールバックのクライアントIDが既存の登録と一致しません。".to_string());
+            }
+            existing_rec.client_id.clone()
+        } else {
+            params
+                .get("client_id")
+                .filter(|s| !s.trim().is_empty() && s.as_str() != DYNAMIC_CLIENT_ID)
+                .cloned()
+                .ok_or_else(|| "クライアントIDの発行が完了しませんでした。".to_string())?
+        };
 
     let client = build_client(HTTP_TIMEOUT)?;
     let form = encode_query(&[
@@ -176,7 +174,9 @@ pub async fn start_chatgpt_oauth(provider_id: &str) -> Result<OAuthStatus, Strin
         .body(form)
         .send()
         .await
-        .map_err(|_| "トークン交換に失敗しました。ネットワーク接続を確認してください。".to_string())?;
+        .map_err(|_| {
+            "トークン交換に失敗しました。ネットワーク接続を確認してください。".to_string()
+        })?;
 
     let status = resp.status();
     let body_text = resp
@@ -193,7 +193,10 @@ pub async fn start_chatgpt_oauth(provider_id: &str) -> Result<OAuthStatus, Strin
                 )
             }
             (false, None) => {
-                format!("トークン交換に失敗しました (HTTP {} / {code})。", status.as_u16())
+                format!(
+                    "トークン交換に失敗しました (HTTP {} / {code})。",
+                    status.as_u16()
+                )
             }
             (true, Some(d)) => {
                 format!("トークン交換に失敗しました (HTTP {}): {d}", status.as_u16())
@@ -357,7 +360,10 @@ pub async fn resolve_oauth_access_token(provider_id: &str) -> Result<String, Str
                 )
             }
             (true, Some(d)) => {
-                format!("トークンの更新に失敗しました (HTTP {}): {d}", status.as_u16())
+                format!(
+                    "トークンの更新に失敗しました (HTTP {}): {d}",
+                    status.as_u16()
+                )
             }
             (true, None) => format!("トークンの更新に失敗しました (HTTP {})。", status.as_u16()),
         });

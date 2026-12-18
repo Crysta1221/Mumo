@@ -63,10 +63,7 @@ impl SettingsView {
                 "provider-model-del-confirm",
                 true,
                 ui_text!("settings.providers.confirmations.model_delete"),
-                ui_fmt!(
-                    "settings.providers.confirmations.add_delete",
-                    mid = mid
-                ),
+                ui_fmt!("settings.providers.confirmations.add_delete", mid = mid),
                 ui_text!("common.delete"),
                 busy,
                 &p,

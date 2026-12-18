@@ -1,12 +1,12 @@
 use crate::components::provider_options::{GATEWAY_KINDS, ProviderOptions, ProviderValues};
-#[cfg(test)]
-use crate::providers::{OTHER_PRESETS, PRIMARY_PRESETS};
 use crate::providers::{
-    Draft, ConnectionFieldError, ProviderPreset, SetupMode, api_key_guide,
-    format_byok_error, key_placeholder, mark_chatgpt_welcome, option_values, presets,
-    refresh_models, register_provider_id, render_api_key_guide, render_chatgpt_sign_in_button,
+    ConnectionFieldError, Draft, ProviderPreset, SetupMode, api_key_guide, format_byok_error,
+    key_placeholder, mark_chatgpt_welcome, option_values, presets, refresh_models,
+    register_provider_id, render_api_key_guide, render_chatgpt_sign_in_button,
     render_chatgpt_usage_banner, render_chatgpt_welcome, save_edit, sign_in,
 };
+#[cfg(test)]
+use crate::providers::{OTHER_PRESETS, PRIMARY_PRESETS};
 mod catalog;
 mod confirmation;
 mod editor;

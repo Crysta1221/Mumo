@@ -25,9 +25,7 @@ const PREPARED_PAGE_COUNT: usize = 3;
 
 fn render_jobs() -> usize {
     static JOBS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *JOBS.get_or_init(|| {
-        std::thread::available_parallelism().map_or(3, |n| n.get().clamp(2, 6))
-    })
+    *JOBS.get_or_init(|| std::thread::available_parallelism().map_or(3, |n| n.get().clamp(2, 6)))
 }
 
 #[derive(Default)]

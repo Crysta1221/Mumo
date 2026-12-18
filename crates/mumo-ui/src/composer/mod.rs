@@ -1,7 +1,9 @@
 mod chat_input;
 mod view;
 
-pub(crate) use chat_input::{chat_draft, chat_editor, composer_card, send_button, send_shortcut, submit_key};
+pub(crate) use chat_input::{
+    chat_draft, chat_editor, composer_card, send_button, send_shortcut, submit_key,
+};
 
 pub(crate) const MAX_WIDTH: f32 = 768.;
 pub(crate) const GUTTER: f32 = 16.;
@@ -19,12 +21,10 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle, SharedString,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Subscription, Window,
-    base::{
-        input::{InputEvent, TextareaState},
-    },
+    base::input::{InputEvent, TextareaState},
     canvas, div,
     prelude::FluentBuilder as _,
     px, rgb,
@@ -228,9 +228,8 @@ impl EventEmitter<ComposerEvent> for Composer {}
 
 impl Composer {
     pub fn new(display: ComposerDisplay, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let draft = cx.new(|cx| {
-            chat_draft(prompt_for(&display), display.submit_on_enter, window, cx)
-        });
+        let draft =
+            cx.new(|cx| chat_draft(prompt_for(&display), display.submit_on_enter, window, cx));
         let pickers = PickerKind::ALL.map(|kind| {
             let searchable = matches!(
                 kind,

@@ -1,11 +1,11 @@
-use crate::components::button::ButtonLabelExt as _;
 use super::super::art::{OnboardingArt, render_art};
 use super::{Job, OnboardingView, Role, Stage, Status, Step, set_snapshot};
+use crate::components::button::ButtonLabelExt as _;
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{
-        ButtonSize, ButtonVariant, button::row_button,
-        grouped_card::GroupedCardRow, mumo_button, mumo_progress, mumo_switch,
+        ButtonSize, ButtonVariant, button::row_button, grouped_card::GroupedCardRow, mumo_button,
+        mumo_progress, mumo_switch,
     },
     settings::{
         RoleUi,
@@ -214,7 +214,8 @@ impl OnboardingView {
         let name = PRESETS
             .iter()
             .find(|preset| preset.id == theme)
-            .map(crate::preferences::theme_label).unwrap_or_else(|| crate::preferences::theme_label(&PRESETS[0]));
+            .map(crate::preferences::theme_label)
+            .unwrap_or_else(|| crate::preferences::theme_label(&PRESETS[0]));
         let models = self.role_models();
         let selected = |role| {
             let pin = super::role_pin(&self.draft, role)?;

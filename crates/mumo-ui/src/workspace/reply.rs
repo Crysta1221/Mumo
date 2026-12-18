@@ -1,9 +1,9 @@
 pub(super) mod quiz_chat;
 
-use crate::components::input::InputLabelExt as _;
 use super::{
     QuizInput, QuizUi, ReplyLocation, Workspace, conversation::collect_style_marks, now_millis,
 };
+use crate::components::input::InputLabelExt as _;
 use crate::{
     document::{DocumentEvent, DocumentView, HistorySave},
     message::{CardAction, CardActionHandler, MessageState, QuizState},
@@ -136,8 +136,15 @@ impl Workspace {
                     Some(ChatMessage::Assistant { reply, .. }) => reply.as_ref(),
                     _ => None,
                 };
-                crate::message::user_message(message, next_reply, selection_order, &palette, window, cx)
-                    .into_any_element()
+                crate::message::user_message(
+                    message,
+                    next_reply,
+                    selection_order,
+                    &palette,
+                    window,
+                    cx,
+                )
+                .into_any_element()
             }
             ChatMessage::Assistant {
                 id,
@@ -842,7 +849,9 @@ async fn save_reply<T: Send + 'static>(
 
 fn make_quiz_input(id: &str, window: &mut Window, cx: &mut Context<Workspace>) -> QuizInput {
     let state = cx.new(|cx| {
-        InputState::new(window, cx).input_label(ui_text!("workspace.reply.quiz_answer_placeholder")).placeholder(ui_text!("workspace.reply.quiz_answer_placeholder"))
+        InputState::new(window, cx)
+            .input_label(ui_text!("workspace.reply.quiz_answer_placeholder"))
+            .placeholder(ui_text!("workspace.reply.quiz_answer_placeholder"))
     });
     let message_id = id.to_owned();
     let events = cx.subscribe_in(

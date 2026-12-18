@@ -86,7 +86,8 @@ mod windows {
         check_platform().is_ok()
     }
 
-    pub(in crate::byok::managed_local) fn runtime_archive_spec() -> Option<(&'static str, u64, &'static str)> {
+    pub(in crate::byok::managed_local) fn runtime_archive_spec()
+    -> Option<(&'static str, u64, &'static str)> {
         if cfg!(target_arch = "aarch64") {
             Some((
                 "arm64",

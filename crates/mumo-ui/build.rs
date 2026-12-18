@@ -81,7 +81,10 @@ fn build_ui_text(out: &Path) {
         }
         let id = entry.file_name().to_str().unwrap().to_owned();
         assert!(
-            !id.is_empty() && id.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'-'),
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-'),
             "locale directory name must be a valid language tag: {id}"
         );
         if id != "ja" {
@@ -137,11 +140,19 @@ fn build_ui_text(out: &Path) {
         "#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub struct LocaleMeta {{\n    pub id: &'static str,\n    pub name: &'static str,\n}}\n"
     )
     .unwrap();
-    writeln!(generated, "pub const DEFAULT_LOCALE_INDEX: usize = {default_index};").unwrap();
+    writeln!(
+        generated,
+        "pub const DEFAULT_LOCALE_INDEX: usize = {default_index};"
+    )
+    .unwrap();
     writeln!(generated, "pub const KEY_COUNT: usize = {};", keys.len()).unwrap();
     generated.push_str("pub const LOCALES: &[LocaleMeta] = &[\n");
     for (id, name, _) in &locale_entries {
-        writeln!(generated, "    LocaleMeta {{ id: {id:?}, name: {name:?} }},").unwrap();
+        writeln!(
+            generated,
+            "    LocaleMeta {{ id: {id:?}, name: {name:?} }},"
+        )
+        .unwrap();
     }
     generated.push_str("];\n\n");
 

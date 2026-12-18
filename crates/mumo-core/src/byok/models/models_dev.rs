@@ -201,8 +201,7 @@ impl Catalog {
 
 /// Publish the last good snapshot before waiting for revalidation, even when stale.
 pub fn load_models_dev_cache(paths: &AppPaths) -> bool {
-    load(&paths.models_dev_cache())
-        .is_some_and(|saved| CURRENT.publish(saved.providers))
+    load(&paths.models_dev_cache()).is_some_and(|saved| CURRENT.publish(saved.providers))
 }
 
 /// Run at startup off the UI thread. True means that existing model rows need reclassification.

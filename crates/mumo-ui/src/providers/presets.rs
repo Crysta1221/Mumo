@@ -62,12 +62,9 @@ impl ProviderPreset {
         if Self::by_id(preset_id).is_some_and(|preset| preset.is_gateway) {
             return Ok(format!("{preset_id}-{}", &Uuid::new_v4().to_string()[..8]));
         }
-        let ids = store.list_ids().map_err(|err| {
-            ui_fmt!(
-                "settings.providers.validation.save_error",
-                err = err
-            )
-        })?;
+        let ids = store
+            .list_ids()
+            .map_err(|err| ui_fmt!("settings.providers.validation.save_error", err = err))?;
         if ids.iter().any(|id| {
             id == preset_id
                 || store

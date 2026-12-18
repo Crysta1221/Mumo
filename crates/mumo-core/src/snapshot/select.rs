@@ -18,13 +18,12 @@ mod imp {
     };
     use windows::Win32::Graphics::Gdi::{
         BLACK_BRUSH, BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, ClientToScreen,
-        CreateFontW, CreateSolidBrush, DEFAULT_CHARSET,
-        DEFAULT_PITCH, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint,
-        FW_SEMIBOLD, FillRect, GetDC, GetMonitorInfoW, GetStockObject,
-        GetTextExtentPoint32W, HFONT, IntersectRect, InvalidateRect,
-        MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
-        OUT_DEFAULT_PRECIS, PAINTSTRUCT, PtInRect, ReleaseDC, ScreenToClient,
-        SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+        CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_SINGLELINE,
+        DT_VCENTER, DeleteObject, DrawTextW, EndPaint, FW_SEMIBOLD, FillRect, GetDC,
+        GetMonitorInfoW, GetStockObject, GetTextExtentPoint32W, HFONT, IntersectRect,
+        InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, OUT_DEFAULT_PRECIS,
+        PAINTSTRUCT, PtInRect, ReleaseDC, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
+        TRANSPARENT,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -32,17 +31,16 @@ mod imp {
         GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, VK_LBUTTON, VK_RBUTTON,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetSystemMetrics,
-        GetWindow, GetWindowLongW, HTTRANSPARENT, IDC_ARROW, IDC_CROSS,
-        IsWindowVisible, IsZoomed, KillTimer, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT, GWL_EXSTYLE, GetClassNameW,
+        GetCursorPos, GetSystemMetrics, GetWindow, GetWindowLongW, HTTRANSPARENT, IDC_ARROW,
+        IDC_CROSS, IsWindowVisible, IsZoomed, KillTimer, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
         RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN,
         SM_YVIRTUALSCREEN, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
         SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity,
-        SetWindowPos, ShowWindow,
-        WDA_EXCLUDEFROMCAPTURE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_ERASEBKGND,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT,
-        WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WM_CANCELMODE, WM_CAPTURECHANGED,
+        WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+        WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
     use windows::core::{PCWSTR, w};
 
@@ -521,7 +519,13 @@ mod imp {
             });
             if changed || force {
                 let frame = visible.map_or_else(Frame::default, |(_, rect, _)| {
-                    let local = offset_rect(rect, POINT { x: -origin.x, y: -origin.y });
+                    let local = offset_rect(
+                        rect,
+                        POINT {
+                            x: -origin.x,
+                            y: -origin.y,
+                        },
+                    );
                     Frame::new(local, dpi_at_region(&rect), false)
                 });
                 draw_preview(frame);

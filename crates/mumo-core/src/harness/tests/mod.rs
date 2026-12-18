@@ -737,7 +737,11 @@ async fn first_quiz_question_generates_title_in_the_same_answer_without_streamin
     assert!(matches!(events.try_recv(), Ok(TurnEvent::Delta { text }) if text == answer));
     assert!(events.try_recv().is_err());
     let calls = server.await.unwrap();
-    assert_eq!(calls.len(), 2, "scope check and answer; no title-only request");
+    assert_eq!(
+        calls.len(),
+        2,
+        "scope check and answer; no title-only request"
+    );
     let request = String::from_utf8_lossy(&calls[1].body);
     assert!(request.contains("TITLE:"));
     assert!(request.contains("She has lived here since 2020."));

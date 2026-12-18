@@ -68,7 +68,9 @@ impl OAuthStatus {
 
 impl OAuthCredentialRecord {
     pub fn has_usage_scope(&self) -> bool {
-        self.scopes.iter().any(|scope| scope == REQUIRED_USAGE_SCOPE)
+        self.scopes
+            .iter()
+            .any(|scope| scope == REQUIRED_USAGE_SCOPE)
     }
 
     fn has_refresh_token(&self) -> bool {

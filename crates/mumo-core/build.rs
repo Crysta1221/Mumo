@@ -26,10 +26,16 @@ fn emit_build_number() {
     }
     if !watched_any {
         // Watch the workspace `.git/HEAD` so recreating `.git` invalidates this build script.
-        if let Some(root) = std::env::var_os("CARGO_MANIFEST_DIR")
-            .and_then(|dir| std::path::Path::new(&dir).parent()?.parent().map(std::path::Path::to_path_buf))
-        {
-            println!("cargo:rerun-if-changed={}", root.join(".git").join("HEAD").display());
+        if let Some(root) = std::env::var_os("CARGO_MANIFEST_DIR").and_then(|dir| {
+            std::path::Path::new(&dir)
+                .parent()?
+                .parent()
+                .map(std::path::Path::to_path_buf)
+        }) {
+            println!(
+                "cargo:rerun-if-changed={}",
+                root.join(".git").join("HEAD").display()
+            );
         }
     }
     let revision = std::env::var("GITHUB_SHA")

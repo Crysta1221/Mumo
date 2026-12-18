@@ -144,8 +144,7 @@ pub fn rasterize_svg(bytes: &[u8], width: u32, height: u32) -> Option<Arc<Render
     if width == 0 || height == 0 {
         return None;
     }
-    let tree =
-        resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
     let tree_size = tree.size();
     if tree_size.width() <= 0.0 || tree_size.height() <= 0.0 {
         return None;

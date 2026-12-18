@@ -56,7 +56,10 @@ fn language_step_sits_between_welcome_and_appearance() {
     use super::Step;
 
     assert_eq!(Step::from_index(Step::Welcome.index() + 1), Step::Language);
-    assert_eq!(Step::from_index(Step::Language.index() + 1), Step::Appearance);
+    assert_eq!(
+        Step::from_index(Step::Language.index() + 1),
+        Step::Appearance
+    );
     for (index, step) in Step::ALL.into_iter().enumerate() {
         assert_eq!(step.index(), index);
         assert_eq!(Step::from_index(index), step);

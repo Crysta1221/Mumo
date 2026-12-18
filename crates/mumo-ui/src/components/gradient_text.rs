@@ -71,7 +71,11 @@ impl RenderOnce for GradientText {
             let dist = (norm - center).abs();
             let highlight = (1.0 - dist / 0.35).clamp(0.0, 1.0);
             let smooth = highlight * highlight * (3.0 - 2.0 * highlight);
-            let color = mix_color_oklch(self.palette.muted_foreground, self.palette.foreground, smooth);
+            let color = mix_color_oklch(
+                self.palette.muted_foreground,
+                self.palette.foreground,
+                smooth,
+            );
             styles.push((
                 byte_start..byte_start + ch.len_utf8(),
                 HighlightStyle {

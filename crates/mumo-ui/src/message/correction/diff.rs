@@ -44,7 +44,10 @@ fn tokenize(text: &str) -> Vec<&str> {
                 let joiner = matches!(characters[index], '\'' | '\u{2019}' | '-');
                 if is_word_char(characters[index]) {
                     index += 1;
-                } else if joiner && index + 1 < characters.len() && is_word_char(characters[index + 1]) {
+                } else if joiner
+                    && index + 1 < characters.len()
+                    && is_word_char(characters[index + 1])
+                {
                     index += 2;
                 } else {
                     break;
@@ -70,7 +73,10 @@ pub fn compute_word_diff(source_text: &str, target_text: &str) -> Vec<Segment> {
         return if target_text.is_empty() {
             Vec::new()
         } else {
-            vec![Segment { kind: SegmentKind::Equal, text: target_text.to_owned() }]
+            vec![Segment {
+                kind: SegmentKind::Equal,
+                text: target_text.to_owned(),
+            }]
         };
     }
 
@@ -98,7 +104,10 @@ pub fn compute_word_diff(source_text: &str, target_text: &str) -> Vec<Segment> {
         if let Some(last) = segments.last_mut().filter(|last| last.kind == kind) {
             last.text.push_str(token);
         } else {
-            segments.push(Segment { kind, text: token.to_owned() });
+            segments.push(Segment {
+                kind,
+                text: token.to_owned(),
+            });
         }
     };
 
@@ -176,7 +185,10 @@ fn push_del(token: &str, segments: &mut Vec<Segment>) {
     if token.trim().is_empty() {
         return;
     }
-    segments.push(Segment { kind: SegmentKind::Del, text: token.to_owned() });
+    segments.push(Segment {
+        kind: SegmentKind::Del,
+        text: token.to_owned(),
+    });
 }
 
 #[cfg(test)]

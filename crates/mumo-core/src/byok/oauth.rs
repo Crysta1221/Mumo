@@ -15,7 +15,8 @@ const DYNAMIC_CLIENT_ID: &str = "dynamic_agent_client";
 const AGENT_NAME_HINT: &str = "Mumo";
 const CALLBACK_PATH: &str = "/auth/callback";
 const REQUIRED_USAGE_SCOPE: &str = "chatgpt.tokens.use.direct";
-const SCOPES: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+const SCOPES: &str =
+    "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const REFRESH_LEEWAY_SECS: u64 = 60;
