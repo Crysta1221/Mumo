@@ -70,7 +70,7 @@ fn reveal(scroll: &ScrollHandle, top: Pixels, bottom: Pixels) {
     let mut offset = scroll.offset();
     let delta = reveal_delta(top, bottom, viewport.top(), viewport.bottom());
     if delta != px(0.) {
-        offset.y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+        offset.y = (offset.y + delta).clamp(px(0.) - scroll.max_offset().y, px(0.));
         scroll.set_offset(offset);
     }
 }
