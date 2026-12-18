@@ -229,8 +229,12 @@ impl RenderOnce for SegmentedControl {
             let item_id: ElementId = crate::components::indexed_id(&self.id, index);
 
             root = root.child(
-                div()
-                    .id(item_id).min_w_0()
+                gpui_kit::base::Button::new(item_id)
+                    .accessibility_label(label.clone())
+                    .aria_toggled(active.into())
+                    .disabled(disabled)
+                    .focus_visible(|style| style.underline())
+                    .min_w_0()
                     .relative()
                     .flex()
                     .items_center()

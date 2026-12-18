@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 use super::{CardAction, MessageState, copy_button, speak_button};
@@ -174,7 +175,7 @@ pub(super) fn translation_card(
     .text_color(rgb(back_foreground.rgb()))
     .hover(move |style| style.bg(back_hover).text_color(rgb(back_foreground.rgb())))
     .child(icon(I::ArrowsLeftRight, 16.))
-    .child(ui_text!("messages.translation.result.back_translation"))
+    .text_label(ui_text!("messages.translation.result.back_translation"))
     .on_click(move |_, window, cx| actions_back(CardAction::ToggleBack, window, cx));
 
     let notes = reply.notes();
@@ -269,7 +270,7 @@ pub(super) fn quote_adjust_button(
     let actions = state.actions.clone();
     mumo_button(id, ButtonVariant::Ghost, ButtonSize::Sm, palette)
         .child(icon(I::PencilSimpleLine, 16.))
-        .child(label)
+        .text_label(label)
         .on_click(move |_, window, cx| actions(CardAction::QuoteAdjust(quote.clone()), window, cx))
         .into_any_element()
 }
@@ -284,7 +285,7 @@ pub(super) fn quote_ask_button(
     let actions = state.actions.clone();
     mumo_button(id, ButtonVariant::Ghost, ButtonSize::Sm, palette)
         .child(icon(I::ChatCircleDots, 16.))
-        .child(label)
+        .text_label(label)
         .on_click(move |_, window, cx| actions(CardAction::QuoteAsk(quote.clone()), window, cx))
         .into_any_element()
 }
@@ -588,7 +589,7 @@ fn back_section(
                         palette,
                     )
                     .child(icon(I::ArrowClockwise, 15.))
-                    .child(ui_text!("common.retry"))
+                    .text_label(ui_text!("common.retry"))
                     .on_click(move |_, window, cx| actions(CardAction::RetryBack, window, cx)),
                 ),
             );

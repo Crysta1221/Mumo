@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, IntoElement, ParentElement, Styled, Window,
     base::input::Input, div, prelude::FluentBuilder as _, px, rgb,
@@ -69,6 +70,9 @@ impl LocalModelsState {
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> AnyElement {
+        if self.page == LocalPage::HuggingFace {
+            return self.repository_form(p, cx).into_any_element();
+        }
         if self.page != LocalPage::Library {
             return self.catalog(p, window, cx);
         }
@@ -135,7 +139,7 @@ impl LocalModelsState {
                     p,
                 )
                 .disabled(busy)
-                .child(ui_text!("settings.providers.local_models.hugging_face"))
+                .text_label(ui_text!("settings.providers.local_models.hugging_face"))
                 .child(icon(I::CaretRight, 14.))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.navigate_local(LocalPage::HuggingFace, window, cx)
@@ -274,47 +278,53 @@ impl LocalModelsState {
 
                 card.into_any_element()
             }
-            LocalPage::HuggingFace => {
-                let add_body = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .p(px(16.))
-                    .child(field_label(
-                        ui_text!("settings.providers.local_models.repository_id"),
-                        &p,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    input_shell(&p, Input::new(&self.repo_input))
-                                        .when(busy, |d| d.opacity(0.55)),
-                                ),
-                            )
-                            .child(
-                                mumo_button(
-                                    "local-inspect",
-                                    ButtonVariant::Secondary,
-                                    ButtonSize::Default,
-                                    &p,
-                                )
-                                .disabled(busy)
-                                .child(if self.inspecting {
-                                    ui_text!("settings.providers.local_models.checking")
-                                } else {
-                                    ui_text!("settings.providers.local_models.find")
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| this.inspect_input(cx))),
-                            ),
-                    );
-
-                group_surface(&p).child(add_body).into_any_element()
-            }
+            LocalPage::HuggingFace => group_surface(&p)
+                .child(self.repository_form(&p, cx).p(px(16.)))
+                .into_any_element(),
         }
+    }
+
+    fn repository_form<T: LocalModelHost>(
+        &self,
+        p: &ThemePalette,
+        cx: &mut Context<T>,
+    ) -> gpui_kit::Div {
+        let busy = self.dialog_open();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(field_label(
+                ui_text!("settings.providers.local_models.repository_id"),
+                p,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            input_shell(p, Input::new(&self.repo_input))
+                                .when(busy, |d| d.opacity(0.55)),
+                        ),
+                    )
+                    .child(
+                        mumo_button(
+                            "local-inspect",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Default,
+                            p,
+                        )
+                        .disabled(busy)
+                        .text_label(if self.inspecting {
+                            ui_text!("settings.providers.local_models.checking")
+                        } else {
+                            ui_text!("settings.providers.local_models.find")
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.inspect_input(cx))),
+                    ),
+            )
     }
 }
 

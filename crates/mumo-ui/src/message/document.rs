@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 use std::{
@@ -247,6 +248,7 @@ pub(super) fn document_card(
         |source| thumbnail(id, reply, source, palette, window, cx),
     );
     let open = Button::new(SharedString::from(format!("open-doc-{id}")))
+        .accessibility_label(name.clone())
         .flex()
         .items_center()
         .gap(px(16.))
@@ -372,7 +374,7 @@ pub(super) fn document_error_card(
                         ButtonSize::Sm,
                         palette,
                     )
-                    .child(button_label)
+                    .text_label(button_label)
                     .on_click(move |_, window, cx| {
                         action_handler(CardAction::RetryMessage, window, cx)
                     }),

@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     assets::{PhosphorIcon as I, icon},
@@ -6,12 +7,32 @@ use crate::{
 };
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, IntoElement, ParentElement, Styled, Window,
-    base::input::{Input, InputState},
+    base::input::{Input, InputAccessibility, InputState},
     div,
     prelude::FluentBuilder as _,
     px, rgb,
 };
 use mumo_core::theme::ThemePalette;
+
+pub(crate) trait InputLabelExt: Sized {
+    fn input_label(self, label: impl Into<gpui_kit::SharedString>) -> Self;
+}
+
+impl<M: gpui_kit::base::input::InputModeKind> InputLabelExt
+    for gpui_kit::base::input::InputBaseState<M>
+{
+    fn input_label(mut self, label: impl Into<gpui_kit::SharedString>) -> Self {
+        self.set_accessibility(
+            InputAccessibility::new(Some(if M::MULTI_LINE {
+                gpui_kit::Role::MultilineTextInput
+            } else {
+                gpui_kit::Role::TextInput
+            }))
+            .with_label(Some(label.into())),
+        );
+        self
+    }
+}
 
 pub fn input_shell(palette: &ThemePalette, child: impl IntoElement) -> Div {
     div()
@@ -34,6 +55,12 @@ pub(crate) enum ApiKeyAction {
     Delete,
 }
 
+pub(crate) struct ApiKeyState {
+    pub(crate) saved: bool,
+    pub(crate) editing: bool,
+    pub(crate) invalid: bool,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct SecretInput(Entity<InputState>);
 
@@ -44,9 +71,15 @@ impl SecretInput {
         cx: &mut Context<V>,
     ) -> Self {
         Self(cx.new(|cx| {
-            InputState::new(window, cx)
+            let mut input = InputState::new(window, cx)
                 .placeholder(placeholder)
-                .masked(true)
+                .masked(true);
+            input.set_accessibility(
+                InputAccessibility::new(Some(gpui_kit::Role::PasswordInput))
+                    .with_label(Some(ui_text!("settings.providers.form.api_key").into()))
+                    .with_value_exposed(false),
+            );
+            input
         }))
     }
 
@@ -63,13 +96,17 @@ impl SecretInput {
 
     pub(crate) fn api_key_row<V: 'static>(
         &self,
-        saved: bool,
-        editing: bool,
+        state: ApiKeyState,
         busy: bool,
         p: &ThemePalette,
         cx: &Context<V>,
         action: fn(&mut V, ApiKeyAction, &mut Window, &mut Context<V>),
     ) -> Div {
+        let ApiKeyState {
+            saved,
+            editing,
+            invalid,
+        } = state;
         let stored = saved && !editing;
         let field = if stored {
             input_shell(
@@ -81,7 +118,7 @@ impl SecretInput {
             )
             .opacity(0.65)
         } else {
-            self.render("provider-key-reveal", busy, p, cx)
+            self.render("provider-key-reveal", busy, invalid, p, cx)
         };
         div()
             .flex()
@@ -97,7 +134,7 @@ impl SecretInput {
                         p,
                     )
                     .disabled(busy)
-                    .child(ui_text!("common.cancel"))
+                    .text_label(ui_text!("common.cancel"))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         action(view, ApiKeyAction::Cancel, window, cx);
                     })),
@@ -124,9 +161,7 @@ impl SecretInput {
                         ButtonSize::Icon,
                         p,
                     )
-                    .accessibility_label(ui_text!(
-                        "settings.providers.form.save_key_delete"
-                    ))
+                    .accessibility_label(ui_text!("settings.providers.form.save_key_delete"))
                     .child(icon(I::Trash, 16.))
                     .disabled(busy)
                     .on_click(cx.listener(move |view, _, window, cx| {
@@ -140,6 +175,7 @@ impl SecretInput {
         &self,
         id: &'static str,
         busy: bool,
+        invalid: bool,
         p: &ThemePalette,
         cx: &Context<V>,
     ) -> Div {
@@ -172,6 +208,7 @@ impl SecretInput {
                     })),
                 ),
         )
+        .when(invalid, |d| d.border_color(rgb(p.destructive.rgb())))
         .when(busy, |d| d.opacity(0.55))
     }
 }

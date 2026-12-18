@@ -37,6 +37,69 @@ pub enum ButtonSize {
     IconLg,
 }
 
+/// Shared names and actions for native buttons.
+pub(crate) trait ButtonLabelExt {
+    fn text_label(self, label: impl Into<SharedString>) -> Self;
+    fn popover_trigger(self, open: bool, focus: gpui_kit::FocusHandle) -> Self;
+    fn disclosure(
+        self,
+        open: bool,
+        disabled: bool,
+        toggle: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> Self;
+}
+
+impl ButtonLabelExt for Button {
+    fn popover_trigger(self, open: bool, focus: gpui_kit::FocusHandle) -> Self {
+        // Use the same action as Enter and Space on the parent popover.
+        self.track_focus(&focus).aria_expanded(open).on_a11y_action(
+            disclosure_action(open),
+            move |_, window, cx| {
+                focus.focus(window, cx);
+                focus.dispatch_action(
+                    &gpui_kit::base::actions::Confirm { secondary: false },
+                    window,
+                    cx,
+                );
+            },
+        )
+    }
+
+    fn text_label(self, label: impl Into<SharedString>) -> Self {
+        let label = label.into();
+        self.accessibility_label(label.clone()).child(label)
+    }
+
+    fn disclosure(
+        self,
+        open: bool,
+        disabled: bool,
+        toggle: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let button = self.aria_expanded(open).disabled(disabled);
+        if disabled {
+            return button;
+        }
+        let toggle = std::rc::Rc::new(toggle);
+        let accessible = toggle.clone();
+        button
+            .on_a11y_action(disclosure_action(open), move |_, window, cx| {
+                accessible(&(), window, cx);
+            })
+            .on_click(move |_, window, cx| toggle(&(), window, cx))
+    }
+}
+
+fn disclosure_action(open: bool) -> gpui_kit::AccessibleAction {
+    if open {
+        gpui_kit::AccessibleAction::Collapse
+    } else {
+        gpui_kit::AccessibleAction::Expand
+    }
+}
+
+const TEXT_BUTTON_PADDING_X: f32 = 16.;
+
 pub(crate) const DEFAULT_BUTTON_HEIGHT: f32 = 36.;
 
 /// Build a `base-maia` styled accessible `gpui_kit::base::Button` (`rounded-full`).
@@ -46,33 +109,43 @@ pub fn mumo_button(
     size: ButtonSize,
     palette: &ThemePalette,
 ) -> Button {
+    let ring = rgb(palette.ring.rgb()).into();
     let mut btn = Button::new(id)
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
         .rounded_full()
+        .focus_visible(move |style| {
+            style.shadow(vec![gpui_kit::BoxShadow {
+                color: ring,
+                offset: Default::default(),
+                blur_radius: px(0.),
+                spread_radius: px(2.),
+                inset: false,
+            }])
+        })
         .font_weight(FontWeight::MEDIUM);
 
     btn = match size {
         ButtonSize::Default => btn
             .h(px(DEFAULT_BUTTON_HEIGHT))
-            .px(px(12.))
+            .px(px(TEXT_BUTTON_PADDING_X))
             .gap(px(6.))
             .text_role(TextRole::Control),
         ButtonSize::Xs => btn
             .h(px(24.))
-            .px(px(10.))
+            .px(px(TEXT_BUTTON_PADDING_X))
             .gap(px(4.))
             .text_role(TextRole::ControlCompact),
         ButtonSize::Sm => btn
             .h(px(32.))
-            .px(px(12.))
+            .px(px(TEXT_BUTTON_PADDING_X))
             .gap(px(4.))
             .text_role(TextRole::Control),
         ButtonSize::Lg => btn
             .h(px(40.))
-            .px(px(16.))
+            .px(px(TEXT_BUTTON_PADDING_X))
             .gap(px(6.))
             .text_role(TextRole::Control),
         ButtonSize::Icon => btn.w(px(36.)).h(px(36.)).text_size(px(16.)),

@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,13 @@ use mumo_core::theme::{ColorScheme, ThemePalette};
 use crate::motion::{EASE_OUT, EASE_SETTLE, PresenceState, PresenceTiming, mix, rgba_alpha};
 
 use super::{ButtonSize, ButtonVariant, mumo_button};
+
+/// Keep the backdrop painted while excluding its entire subtree from assistive navigation.
+pub(crate) fn hide_modal_background<T: StatefulInteractiveElement>(element: T) -> T {
+    element
+        .role(gpui_kit::Role::Group)
+        .a11y_synthetic_children(|tree| tree.parent_node().set_hidden())
+}
 
 pub(crate) const SETTINGS_CORNER_RADIUS: f32 = 26.0;
 pub(crate) const EXIT_DURATION: Duration = Duration::from_millis(160);
@@ -205,6 +213,17 @@ impl RenderOnce for MumoDialog {
 
         div()
             .id(self.id)
+            .role(gpui_kit::Role::Dialog)
+            .when(self.size == DialogSize::Settings, |dialog| {
+                dialog.aria_label(ui_text!("common.settings"))
+            })
+            .a11y_synthetic_children(move |tree| {
+                if self.open {
+                    tree.parent_node().set_modal();
+                } else {
+                    tree.parent_node().set_hidden();
+                }
+            })
             .absolute()
             .top_0()
             .left_0()
@@ -288,7 +307,7 @@ pub(crate) fn confirm_delete_dialog(
                         palette,
                     )
                     .disabled(busy)
-                    .child(ui_text!("common.cancel"))
+                    .text_label(ui_text!("common.cancel"))
                     .on_click(move |_, window, cx| cancel_rc(&(), window, cx)),
                 )
                 .child(
@@ -299,7 +318,7 @@ pub(crate) fn confirm_delete_dialog(
                         palette,
                     )
                     .disabled(busy)
-                    .child(confirm_label.into())
+                    .text_label(confirm_label)
                     .on_click(move |_, window, cx| confirm_rc(&(), window, cx)),
                 ),
         );

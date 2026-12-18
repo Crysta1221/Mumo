@@ -1,6 +1,7 @@
 mod view;
 
 use crate::components::SmoothScrollExt;
+use crate::components::input::InputLabelExt as _;
 use std::{cell::Cell, rc::Rc};
 
 use super::{MumoPopover, popover::popover_bounds};
@@ -127,7 +128,12 @@ impl ListPopoverList {
     ) -> Self {
         let title = title.into();
         let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(ui_fmt!("components.select.search_placeholder", title = title))
+            InputState::new(window, cx)
+                .input_label(title.clone())
+                .placeholder(ui_fmt!(
+                    "components.select.search_placeholder",
+                    title = title
+                ))
         });
         let list_focus = cx.focus_handle();
         let sub = cx.subscribe_in(
@@ -136,7 +142,8 @@ impl ListPopoverList {
             |this, state, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     let query = state.read(cx).value();
-                    this.visible = VisibleItems::new_with_keys(&this.items, &this.search_keys, &query);
+                    this.visible =
+                        VisibleItems::new_with_keys(&this.items, &this.search_keys, &query);
                     this.highlighted = 0;
                     this.key_nav_active = !this.visible.rows.is_empty();
                     this.scroll.set_offset(point(px(0.), px(0.)));
@@ -184,7 +191,15 @@ impl ListPopoverList {
         cx: &mut gpui_kit::Context<Self>,
     ) {
         self.search.update(cx, |input, cx| {
-            input.set_placeholder(ui_fmt!("components.select.search_placeholder", title = title), window, cx);
+            input.set_accessibility(
+                gpui_kit::base::input::InputAccessibility::new(Some(gpui_kit::Role::TextInput))
+                    .with_label(Some(title.to_owned().into())),
+            );
+            input.set_placeholder(
+                ui_fmt!("components.select.search_placeholder", title = title),
+                window,
+                cx,
+            );
         });
     }
 
@@ -384,9 +399,8 @@ fn build_search_keys(items: &[PopoverItem]) -> Vec<String> {
     items
         .iter()
         .map(|item| {
-            let mut key = String::with_capacity(
-                item.label.len() + item.id.len() + item.keywords.len() + 2,
-            );
+            let mut key =
+                String::with_capacity(item.label.len() + item.id.len() + item.keywords.len() + 2);
             key.push_str(&item.label);
             key.push('\0');
             key.push_str(&item.id);
@@ -498,7 +512,7 @@ pub fn render_leading(
     }
 }
 
-type ListTrigger = Box<dyn FnOnce(bool, &Window, &App) -> AnyElement>;
+type ListTrigger = Box<dyn FnOnce(bool, FocusHandle) -> AnyElement>;
 
 #[derive(IntoElement)]
 struct ListPopover {
@@ -552,6 +566,14 @@ impl RenderOnce for ListPopover {
             );
             (anchor, Some(height))
         });
+        let focus = window
+            .use_keyed_state(
+                super::keyed_id("list-popover-focus", &self.id),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
         let full_width = self.list.read(cx).match_trigger_width;
         let trigger_width = measured.get().map(|bounds| f32::from(bounds.size.width));
         let list_for_open = self.list.clone();
@@ -560,11 +582,11 @@ impl RenderOnce for ListPopover {
             .when(full_width, |popover| popover.w_full())
             .anchor(anchor)
             .offset(POPOVER_GAP)
-            .trigger_with(move |open, window, cx| {
+            .trigger_with(move |open, _, _| {
                 div()
                     .relative()
                     .when(full_width, |trigger| trigger.w_full())
-                    .child((self.trigger)(open, window, cx))
+                    .child((self.trigger)(open, focus))
                     .child(
                         canvas(
                             move |bounds, window, _| {
@@ -620,7 +642,7 @@ pub fn list_popover(
     id: impl Into<ElementId>,
     list: &Entity<ListPopoverList>,
     anchor: Anchor,
-    trigger: impl FnOnce(bool, &Window, &App) -> AnyElement + 'static,
+    trigger: impl FnOnce(bool, FocusHandle) -> AnyElement + 'static,
 ) -> impl IntoElement {
     ListPopover {
         id: id.into(),

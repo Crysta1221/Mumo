@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 use crate::preferences;
@@ -960,7 +961,7 @@ fn error_reply_card(
                             palette,
                         )
                         .child(icon(I::ArrowClockwise, 15.))
-                        .child(ui_text!("common.retry"))
+                        .text_label(ui_text!("common.retry"))
                         .on_click(move |_, window, cx| {
                             retry_action(CardAction::RetryMessage, window, cx)
                         }),
@@ -974,7 +975,7 @@ fn error_reply_card(
                                 palette,
                             )
                             .child(icon(I::Plug, 15.))
-                            .child(ui_text!("messages.response_error.provider_settings"))
+                            .text_label(ui_text!("messages.response_error.provider_settings"))
                             .on_click(move |_, window, cx| {
                                 providers_action(CardAction::OpenProviders, window, cx)
                             }),

@@ -1,5 +1,6 @@
 //! Derived composer display, pickers, and quick-start actions.
 
+use crate::components::button::ButtonLabelExt as _;
 use std::collections::HashMap;
 
 use gpui_kit::{
@@ -111,7 +112,7 @@ impl Workspace {
                 .px(px(12.))
                 .font_weight(FontWeight::NORMAL)
                 .child(icon(glyph, 14.))
-                .child(text)
+                .text_label(text)
         };
         if self.mode == Mode::Translate {
             let paste_btn = pill(
@@ -431,7 +432,7 @@ pub(in crate::workspace) fn make_display(
         active.is_some_and(|model| model.target.auth_mode == AuthMode::OAuth);
     let model_label = active.map_or_else(
         || match &setup_state {
-            ComposerSetupState::NoProvider => ui_text!("composer.setup.add_provider").to_owned(),
+            ComposerSetupState::NoProvider => ui_text!("composer.model_picker.none").to_owned(),
             ComposerSetupState::ModelUnselected => {
                 ui_text!("composer.setup.choose_model").to_owned()
             }

@@ -1,3 +1,4 @@
+use super::button::ButtonLabelExt as _;
 use super::{
     ButtonSize, ButtonVariant, ListPopoverList, ListPopoverSelected, PopoverItem, list_popover,
     mumo_button, with_tooltip,
@@ -96,6 +97,7 @@ impl ModelPicker<'_> {
                 ButtonSize::Default,
                 &p,
             )
+            .accessibility_label(label.clone())
             .disabled(true)
             .when_else(stack_controls, |b| b.w_full(), |b| b.w(px(256.)))
             .gap(px(8.))
@@ -114,7 +116,7 @@ impl ModelPicker<'_> {
                 ("role-picker", role as usize),
                 picker,
                 Anchor::TopRight,
-                move |open, _, _| {
+                move |open, focus| {
                     let tooltip = label.clone();
                     let button = mumo_button(
                         ("role-trigger", role as usize),
@@ -126,6 +128,7 @@ impl ModelPicker<'_> {
                     .gap(px(8.))
                     .justify_start()
                     .font_weight(FontWeight::NORMAL)
+                    .popover_trigger(open, focus)
                     .when(open, |b| b.bg(hovered))
                     .accessibility_label(accessible.clone())
                     .child(match &logo {

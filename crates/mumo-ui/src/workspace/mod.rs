@@ -178,6 +178,7 @@ pub struct Workspace {
     reading_attachment: bool,
     toast: Option<ToastMessage>,
     toast_seq: u64,
+    update_notice: Option<String>,
     dialog: Option<dialog::Dialog>,
     closing_dialog: Option<(dialog::Dialog, Instant)>,
     open_document: Option<(ReplyLocation, Entity<DocumentView>, Subscription)>,
@@ -325,6 +326,9 @@ impl Workspace {
                         crate::settings::SettingsEvent::ThemePreviewChanged => {
                             this.refresh_palette(window, cx);
                         }
+                        crate::settings::SettingsEvent::UpdateNotice(version) => {
+                            this.update_notice.clone_from(version);
+                        }
                         crate::settings::SettingsEvent::Closed => {
                             // Reload models/auth readiness on return from Settings (completed OR cancelled),
                             // preserving the user's draft text and restoring composer focus without auto-sending.
@@ -429,6 +433,7 @@ impl Workspace {
             reading_attachment: false,
             toast: None,
             toast_seq: 0,
+            update_notice: None,
             dialog: None,
             closing_dialog: None,
             open_document: None,

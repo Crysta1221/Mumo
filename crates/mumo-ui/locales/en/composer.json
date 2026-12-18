@@ -44,6 +44,7 @@
   "languages.auto_swap_unavailable": "Cannot swap while {src_label} is set to Automatic",
   "languages.swap": "Swap languages",
   "model_picker.manage": "Manage models",
+  "model_picker.none": "No model",
   "model_picker.empty": "No models available",
   "style_picker.manage": "Manage styles",
   "model_picker.translation_only": "{} (Translation only)",

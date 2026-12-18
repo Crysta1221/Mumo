@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 use super::{Choice, Composer, PickerKind, SWAP_ROTATE_DURATION};
@@ -79,7 +80,7 @@ impl Composer {
             ("composer-picker", i),
             &picker_entity,
             anchor,
-            move |open, _, _| {
+            move |open, focus| {
                 let mut btn = render_picker_button(PickerButtonProps {
                     kind,
                     label: &label_for_trigger,
@@ -91,7 +92,8 @@ impl Composer {
                     scheme,
                     model_ready,
                     palette: &palette,
-                });
+                })
+                .popover_trigger(open, focus);
                 if track_pair {
                     let weak = weak_self.clone();
                     btn = btn.child(

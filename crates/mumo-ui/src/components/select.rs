@@ -1,3 +1,4 @@
+use super::button::ButtonLabelExt as _;
 use crate::components::MumoPopover;
 use crate::components::SmoothScrollExt;
 use crate::typography::{TextRole, TextRoleExt};
@@ -180,9 +181,18 @@ impl RenderOnce for MumoSelect {
             .accessibility_label
             .unwrap_or_else(|| shown_text.clone());
 
+        let focus = window
+            .use_keyed_state(trigger_id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
         let build_trigger = move |open: bool| {
             let mut trig = Button::new(trigger_id.clone())
                 .accessibility_label(accessibility_label.clone())
+                .when(!disabled, |button| {
+                    button.popover_trigger(open, focus.clone())
+                })
+                .focus_visible(move |style| style.border_color(rgb(palette.ring.rgb())))
+                .aria_value(shown_text.clone())
                 .disabled(disabled)
                 .flex()
                 .items_center()
@@ -269,6 +279,8 @@ impl RenderOnce for MumoSelect {
 
                     list = list.child(
                         Button::new(crate::components::indexed_id(&opt_base_id, index))
+                            .accessibility_label(label.clone())
+                            .aria_toggled(is_selected.into())
                             .disabled(opt_disabled)
                             .relative()
                             .flex()
@@ -298,13 +310,7 @@ impl RenderOnce for MumoSelect {
                                         }
                                     })
                             })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(label),
-                            )
+                            .child(div().flex_1().min_w_0().truncate().child(label))
                             .when(is_selected, |d| {
                                 d.child(
                                     div()

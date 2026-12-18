@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement,
@@ -124,7 +125,7 @@ fn render_repository_picker<T: LocalModelHost>(
                     &p,
                 )
                 .child(icon(I::ArrowSquareOut, 13.))
-                .child(ui_text!("settings.providers.local_models.terms_link"))
+                .text_label(ui_text!("settings.providers.local_models.terms_link"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Err(err) = open::that(&url) {
                         this.local_error(
@@ -189,7 +190,7 @@ fn render_repository_picker<T: LocalModelHost>(
                             ButtonSize::Xs,
                             &p,
                         )
-                        .child(ui_text!("settings.providers.local_models.change"))
+                        .text_label(ui_text!("settings.providers.local_models.change"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(state) = this.local_state()
                                 && !state.is_busy()
@@ -289,12 +290,14 @@ fn render_repository_picker<T: LocalModelHost>(
                     |button| {
                         button
                             .min_w(px(72.))
-                            .child(ui_text!("onboarding.models.confirm_variant"))
+                            .text_label(ui_text!("onboarding.models.confirm_variant"))
                     },
                     |button| {
                         button
                             .child(icon(I::DownloadSimple, 15.))
-                            .child(ui_text!("settings.providers.local_models.download_and_add"))
+                            .text_label(ui_text!(
+                                "settings.providers.local_models.download_and_add"
+                            ))
                     },
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.confirm_local_variant(cx))),
@@ -442,7 +445,7 @@ fn render_download_progress(
                         ButtonSize::Sm,
                         &p,
                     )
-                    .child(ui_text!("common.cancel"))
+                    .text_label(ui_text!("common.cancel"))
                     .on_click(on_cancel),
                 ),
         )

@@ -1,6 +1,7 @@
 mod state;
 pub(crate) use state::DownloadPhase;
 
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, icon, icon_weighted},
@@ -72,7 +73,7 @@ pub(crate) fn render_dialog<V: 'static>(
         });
     let dismiss_button = |label, variant| {
         mumo_button("snapshot-download-dismiss", variant, ButtonSize::Default, p)
-            .child(label)
+            .text_label(label)
             .on_click(cx.listener(move |host, _, _, cx| close(host, cx)))
     };
     let start_button = |label, glyph| {
@@ -83,7 +84,7 @@ pub(crate) fn render_dialog<V: 'static>(
             p,
         )
         .child(icon(glyph, 16.))
-        .child(label)
+        .text_label(label)
         .on_click(cx.listener(move |host, _, _, cx| start(host, cx)))
     };
     let footer = || div().flex().items_center().justify_end().gap(px(8.));
@@ -97,7 +98,7 @@ pub(crate) fn render_dialog<V: 'static>(
                 p,
             )
             .text_color(rgb(p.primary.rgb()))
-            .child(ui_text!("settings.snapshot.dialog.license"))
+            .text_label(ui_text!("settings.snapshot.dialog.license"))
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.spawn(async move |weak, cx| {
                     let result = cx
@@ -148,7 +149,7 @@ pub(crate) fn render_dialog<V: 'static>(
                     p,
                 )
                 .disabled(*cancelling)
-                .child(ui_text!("common.cancel"))
+                .text_label(ui_text!("common.cancel"))
                 .on_click(cx.listener(move |host, _, _, cx| cancel(host, cx))),
             ),
         ),

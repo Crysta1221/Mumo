@@ -3,6 +3,7 @@ mod export;
 mod images;
 mod pages;
 
+use crate::components::button::ButtonLabelExt as _;
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{
@@ -326,7 +327,7 @@ impl Render for DocumentView {
             .child(
                 mumo_button("back", ButtonVariant::Ghost, ButtonSize::Sm, &p)
                     .child(icon(I::ArrowLeft, 16.))
-                    .child(ui_text!("common.back"))
+                    .text_label(ui_text!("common.back"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DocumentEvent::Close))),
             )
             .child(
@@ -364,7 +365,7 @@ impl Render for DocumentView {
                             ButtonSize::Sm,
                             &p,
                         )
-                        .child(ui_text!("pdf.history_retry"))
+                        .text_label(ui_text!("pdf.history_retry"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.emit(DocumentEvent::Changed(this.reply.clone()));
                         })),
@@ -375,7 +376,7 @@ impl Render for DocumentView {
             .child(
                 mumo_button("export", ButtonVariant::Default, ButtonSize::Sm, &p)
                     .child(icon(I::DownloadSimple, 16.))
-                    .child(match self.save_progress {
+                    .text_label(match self.save_progress {
                         Some((done, total)) => {
                             ui_fmt!("pdf.export.progress", done = done, total = total)
                         }

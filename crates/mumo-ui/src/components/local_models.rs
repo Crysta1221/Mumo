@@ -5,6 +5,7 @@ mod jobs;
 pub(crate) use catalog::RECOMMENDED_LOCAL_MODELS;
 pub(crate) use jobs::LocalModelHost;
 
+use crate::components::input::InputLabelExt as _;
 use std::sync::Arc;
 
 use gpui_kit::{
@@ -126,9 +127,11 @@ impl LocalModelsState {
         cx: &mut Context<T>,
     ) -> Self {
         let repo_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(ui_text!(
-                "settings.providers.local_models.repository_placeholder"
-            ))
+            InputState::new(window, cx)
+                .input_label(ui_text!("settings.providers.local_models.repository_id"))
+                .placeholder(ui_text!(
+                    "settings.providers.local_models.repository_placeholder"
+                ))
         });
         cx.subscribe_in(
             &repo_input,

@@ -1,4 +1,6 @@
 {
+  "update_available": "v{version} にアップデートできます",
+  "update_details": "詳細",
   "sidebar": "サイドバーを開閉",
   "snapshot": "スナップショット  {hotkey}",
   "snapshot_preflight.missing_ocr": "文字認識（OCR）モデルが未インストールです。スナップショット設定からダウンロードしてください。",

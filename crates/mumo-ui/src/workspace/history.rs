@@ -1,5 +1,7 @@
 mod session;
 
+use crate::components::button::ButtonLabelExt as _;
+use crate::components::input::InputLabelExt as _;
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 
 use crate::components::MumoPopover;
@@ -292,7 +294,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .input_label(ui_text!("workspace.history.actions.name"))
+                .default_value(title)
+        });
         let events = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
             if !this
                 .history_rename
@@ -449,7 +455,7 @@ impl Workspace {
                         .gap(px(10.))
                         .disabled(updating)
                         .child(icon(I::PencilSimple, 16.))
-                        .child(ui_text!("workspace.history.actions.name"))
+                        .text_label(ui_text!("workspace.history.actions.name"))
                         .on_click(move |_, window, cx| {
                             let _ = rename_popover
                                 .update(cx, |popover, cx| popover.dismiss(window, cx));
@@ -477,7 +483,7 @@ impl Workspace {
                         .disabled(updating)
                         .text_color(rgb(palette.destructive.rgb()))
                         .child(icon(I::Trash, 16.))
-                        .child(ui_text!("common.delete"))
+                        .text_label(ui_text!("common.delete"))
                         .on_click(move |_, window, cx| {
                             let _ = popover.update(cx, |popover, cx| popover.dismiss(window, cx));
                             let _ = delete_workspace.update(cx, |this, cx| {
@@ -504,6 +510,8 @@ impl Workspace {
             .h(px(36.))
             .child(
                 Button::new(SharedString::from(format!("history-{id}")))
+                    .accessibility_label(session.title.clone())
+                    .aria_selected(active)
                     .track_focus(focus)
                     .min_w_0()
                     .w_full()

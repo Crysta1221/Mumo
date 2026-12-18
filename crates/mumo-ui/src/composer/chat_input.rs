@@ -1,3 +1,4 @@
+use crate::components::input::InputLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 use super::TEXT_INSET;
@@ -30,8 +31,10 @@ pub(crate) fn chat_draft(
     window: &mut Window,
     cx: &mut Context<TextareaState>,
 ) -> TextareaState {
+    let placeholder = placeholder.into();
     TextareaState::new(window, cx)
-        .placeholder(placeholder.into())
+        .input_label(placeholder.clone())
+        .placeholder(placeholder)
         .submit_on_enter(submit_on_enter)
         .auto_grow(1, 14)
 }

@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use std::path::Path;
 
 use gpui_kit::{
@@ -139,7 +140,7 @@ impl DocumentView {
                         palette,
                     )
                     .disabled(cancelling)
-                    .child(ui_text!("common.cancel"))
+                    .text_label(ui_text!("common.cancel"))
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_export(cx))),
                 ),
             );

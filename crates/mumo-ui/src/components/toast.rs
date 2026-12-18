@@ -37,14 +37,16 @@ struct ToastAnim {
 
 type ToastDismissHandler = Box<dyn Fn(&(), &mut Window, &mut App)>;
 
-/// A bottom-centered notification anchored to its containing surface.
+/// A floating notification, optionally reserving space above a form.
 #[derive(IntoElement)]
 pub struct MumoToast {
     id: ElementId,
     toast: Option<ToastMessage>,
     palette: ThemePalette,
+    action: Option<Button>,
     on_dismiss: Option<ToastDismissHandler>,
     bottom: Option<f32>,
+    in_flow: bool,
 }
 
 pub fn mumo_toast(
@@ -56,14 +58,26 @@ pub fn mumo_toast(
         id: id.into(),
         toast,
         palette: *palette,
+        action: None,
         on_dismiss: None,
         bottom: None,
+        in_flow: false,
     }
 }
 
 impl MumoToast {
+    pub(crate) fn in_flow(mut self) -> Self {
+        self.in_flow = true;
+        self
+    }
+
     pub fn bottom_offset(mut self, offset: f32) -> Self {
         self.bottom = Some(offset);
+        self
+    }
+
+    pub fn action(mut self, button: Button) -> Self {
+        self.action = Some(button);
         self
     }
 
@@ -137,7 +151,7 @@ impl RenderOnce for MumoToast {
             .id(self.id)
             .when(open, |body| body.occlude())
             .relative()
-            .top(relative(1. - factor))
+            .when(!self.in_flow, |body| body.top(relative(1. - factor)))
             .min_w_0()
             .when_else(narrow, |body| body.w_full(), |body| body.max_w(px(356.)))
             .flex()
@@ -155,7 +169,11 @@ impl RenderOnce for MumoToast {
             .bg(rgb(self.palette.popover.rgb()))
             .border_1()
             .border_color(border_color)
-            .shadow_lg()
+            .when_else(
+                self.in_flow,
+                |body| body.shadow_sm(),
+                |body| body.shadow_lg(),
+            )
             .opacity(factor)
             .child(
                 div()
@@ -167,6 +185,12 @@ impl RenderOnce for MumoToast {
             .child(
                 div()
                     .id(("toast-message", toast.id as usize))
+                    .role(if is_error {
+                        gpui_kit::Role::Alert
+                    } else {
+                        gpui_kit::Role::Status
+                    })
+                    .aria_label(SharedString::from(toast.text.clone()))
                     .max_h(window.viewport_size().height * 0.30)
                     .overflow_y_scroll()
                     .when(narrow, |text| text.flex_1())
@@ -185,6 +209,9 @@ impl RenderOnce for MumoToast {
                     })
                     .child(div().flex_shrink_0().child(SharedString::from(toast.text))),
             )
+            .when_some(self.action, |body, button| {
+                body.child(button.disabled(!open))
+            })
             .when_some(dismiss, |box_el, cb| {
                 box_el.child(
                     Button::new("toast-dismiss")
@@ -209,10 +236,16 @@ impl RenderOnce for MumoToast {
                 )
             });
         div()
-            .absolute()
-            .bottom(px(self.bottom.unwrap_or(if narrow { 16. } else { 24. })))
-            .left(px(16.))
-            .right(px(16.))
+            .when_else(
+                self.in_flow,
+                |el| el.w_full().flex_shrink_0().px(px(16.)).py(px(6.)),
+                |el| {
+                    el.absolute()
+                        .bottom(px(self.bottom.unwrap_or(if narrow { 16. } else { 24. })))
+                        .left(px(16.))
+                        .right(px(16.))
+                },
+            )
             .flex()
             .justify_center()
             .child(body)

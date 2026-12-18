@@ -264,11 +264,16 @@ impl Composer {
             subscriptions.push(cx.subscribe_in(
                 picker,
                 window,
-                move |_, _, event: &ListPopoverSelected, _, cx| match event {
+                move |this, _, event: &ListPopoverSelected, _, cx| match event {
                     ListPopoverSelected::Item(id) => {
                         cx.emit(ComposerEvent::Choose(kind, id.clone()))
                     }
                     ListPopoverSelected::Footer => match kind {
+                        PickerKind::Model
+                            if this.display.setup_state == ComposerSetupState::NoProvider =>
+                        {
+                            cx.emit(ComposerEvent::AddProvider)
+                        }
                         PickerKind::Model => cx.emit(ComposerEvent::Providers),
                         PickerKind::Style => cx.emit(ComposerEvent::Styles),
                         _ => {}
@@ -334,6 +339,12 @@ impl Composer {
             let prompt = prompt_for(&display);
             let submit_on_enter = display.submit_on_enter;
             self.draft.update(cx, |draft, cx| {
+                draft.set_accessibility(
+                    gpui_kit::base::input::InputAccessibility::new(Some(
+                        gpui_kit::Role::MultilineTextInput,
+                    ))
+                    .with_label(Some(prompt.into())),
+                );
                 draft.set_placeholder(prompt, window, cx);
                 draft.set_submit_on_enter(submit_on_enter, cx);
             });
@@ -350,6 +361,7 @@ impl Composer {
             self.last_quote_preview = q.clone();
         }
         let pickers_changed = locale_changed
+            || display.setup_state != self.display.setup_state
             || display.choices != self.display.choices
             || display.labels != self.display.labels
             || display.selected_ids != self.display.selected_ids
@@ -393,6 +405,15 @@ impl Composer {
                     .map(|c| c.id.clone())
             });
             let (footer, footer_icon, hide_empty_search, fixed_height, empty_label) = match kind {
+                PickerKind::Model if self.display.setup_state == ComposerSetupState::NoProvider => {
+                    (
+                        Some(ui_text!("composer.setup.add_provider").to_owned()),
+                        Some(I::Plug),
+                        true,
+                        None,
+                        ui_text!("composer.model_picker.empty"),
+                    )
+                }
                 PickerKind::Model => (
                     Some(ui_text!("composer.model_picker.manage").to_owned()),
                     Some(I::Gear),

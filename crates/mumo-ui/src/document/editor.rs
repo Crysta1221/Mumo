@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
@@ -58,7 +59,7 @@ impl PassageEditor {
         let input = cx.new(|cx| {
             let mut field = TextareaState::new(window, cx).auto_grow(1, 12);
             field.set_accessibility(
-                InputAccessibility::new(None)
+                InputAccessibility::new(Some(gpui_kit::Role::MultilineTextInput))
                     .with_label(Some(ui_text!("common.translation").into()))
                     .with_accessibility_id(Some("pdf-translation-input".into())),
             );
@@ -473,7 +474,7 @@ impl DocumentView {
         )
         .disabled(disabled)
         .child(icon(I::ArrowsClockwise, 14.))
-        .child(ui_text!("pdf.editor.retranslate"))
+        .text_label(ui_text!("pdf.editor.retranslate"))
         .on_click(cx.listener(|this, _, window, cx| {
             this.request_passage(PassageRequest::Retranslate, window, cx)
         }));
@@ -502,7 +503,7 @@ impl DocumentView {
                             )
                             .disabled(disabled)
                             .child(icon(I::Shuffle, 14.))
-                            .child(ui_text!("pdf.editor.alternative_translation"))
+                            .text_label(ui_text!("pdf.editor.alternative_translation"))
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     this.request_passage(PassageRequest::Alternative, window, cx)
@@ -519,7 +520,7 @@ impl DocumentView {
                                 &p,
                             )
                             .disabled(disabled)
-                            .child(ui_text!("pdf.editor.use_translation"))
+                            .text_label(ui_text!("pdf.editor.use_translation"))
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     if let Some(text) = this.editor.suggestion.take() {

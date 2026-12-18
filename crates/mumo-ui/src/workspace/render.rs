@@ -7,6 +7,7 @@ use super::{
     reply::MessageRenderContext,
 };
 use crate::components::SmoothScrollExt;
+use crate::components::button::ButtonLabelExt as _;
 use crate::{
     assets::{PhosphorIcon as I, icon},
     components::{
@@ -581,7 +582,7 @@ impl Workspace {
                                             ButtonSize::Sm,
                                             &palette,
                                         )
-                                        .child(ui_text!("composer.setup.return_to_translate"))
+                                        .text_label(ui_text!("composer.setup.return_to_translate"))
                                         .on_click(
                                             cx.listener(|this, _, window, cx| {
                                                 this.switch_mode(Mode::Translate, window, cx);
@@ -595,7 +596,7 @@ impl Workspace {
                                             ButtonSize::Sm,
                                             &palette,
                                         )
-                                        .child(ui_text!("composer.setup.add_compatible_model"))
+                                        .text_label(ui_text!("composer.setup.add_compatible_model"))
                                         .on_click(
                                             cx.listener(|this, _, window, cx| {
                                                 this.open_add_provider(window, cx);
@@ -616,7 +617,17 @@ impl Workspace {
         let palette = self.palette;
         let has_chat = self.session.is_some() || self.chat_errors.contains_key(&self.chat_id());
         let chat_scroll = self.chat_scroll.clone();
-        let toast = self.toast.clone();
+        let show_update = self.toast.is_none() && self.update_notice.is_some();
+        let toast = self.toast.clone().or_else(|| {
+            self.update_notice
+                .as_ref()
+                .map(|version| super::ToastMessage {
+                    id: 0,
+                    tone: super::ToastTone::Info,
+                    text: ui_fmt!("workspace.window.update_available", version = version),
+                    title: None,
+                })
+        });
 
         let quiz_chat = self.render_quiz_chat(frame.sidebar, window, cx);
         let main_opacity = quiz_chat.as_ref().map_or(1., |(_, opacity)| *opacity);
@@ -747,12 +758,35 @@ impl Workspace {
             .child(contents)
             .children(quiz_chat.map(|(panel, _)| panel))
             .child(
-                mumo_toast("workspace-toast", toast, &palette).on_dismiss(cx.listener(
-                    |this, _, _, cx| {
-                        this.toast = None;
+                mumo_toast("workspace-toast", toast, &palette)
+                    .when(show_update, |toast| {
+                        let label = ui_text!("workspace.window.update_details");
+                        toast.action(
+                            mumo_button(
+                                "update-details",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Xs,
+                                &palette,
+                            )
+                            .accessibility_label(label)
+                            .child(label)
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.open_settings(
+                                        crate::settings::SettingsSection::About,
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )),
+                        )
+                    })
+                    .on_dismiss(cx.listener(|this, _, _, cx| {
+                        if this.toast.take().is_none() {
+                            this.update_notice = None;
+                        }
                         cx.notify();
-                    },
-                )),
+                    })),
             )
             .into_any_element()
     }
@@ -886,16 +920,15 @@ impl Workspace {
                 .child(onboarding.clone());
         }
 
+        let settings_open = self
+            .settings_view
+            .as_ref()
+            .is_some_and(|settings| settings.read(cx).is_open());
+        let modal_open = settings_open || self.dialog.is_some() || self.open_document.is_some();
         let drop_blocked = self.quiz_chat.is_some()
             || self.loading.is_some()
             || self.reading_attachment
-            || self.onboarding_view.is_some()
-            || self
-                .settings_view
-                .as_ref()
-                .is_some_and(|settings| settings.read(cx).is_open())
-            || self.dialog.is_some()
-            || self.open_document.is_some()
+            || modal_open
             || (frame.sidebar.responsive && self.sidebar_sheet_open);
         let support = if drop_blocked {
             AttachmentSupport::NONE
@@ -937,10 +970,20 @@ impl Workspace {
             .on_drop::<ExternalPaths>(cx.listener(|this, paths, window, cx| {
                 this.attach_from_paths(paths, window, cx);
             }))
-            .children(sidebar_wide)
-            .child(active_conversation)
-            .children(sidebar_narrow)
-            .children(drop_overlay)
+            .child(
+                div()
+                    .id("workspace-content")
+                    .when(modal_open, crate::components::dialog::hide_modal_background)
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .children(sidebar_wide)
+                    .child(active_conversation)
+                    .children(sidebar_narrow)
+                    .children(drop_overlay),
+            )
             .when_some(doc_modal, |root, modal| root.child(modal))
             .when_some(
                 self.dialog

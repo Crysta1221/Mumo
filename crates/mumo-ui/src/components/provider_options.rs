@@ -79,15 +79,23 @@ pub(crate) struct ProviderValues {
 }
 
 fn input<V: 'static>(
+    label: &'static str,
     placeholder: &'static str,
+    expose_value: bool,
     value: String,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> Entity<InputState> {
     cx.new(|cx| {
-        InputState::new(window, cx)
+        let mut state = InputState::new(window, cx)
             .placeholder(placeholder)
-            .default_value(value)
+            .default_value(value);
+        state.set_accessibility(
+            gpui_kit::base::input::InputAccessibility::new(Some(gpui_kit::Role::TextInput))
+                .with_label(Some(label.into()))
+                .with_value_exposed(expose_value),
+        );
+        state
     })
 }
 
@@ -105,9 +113,11 @@ impl PairInputRow {
             ui_text!("settings.providers.fields.header_name")
         };
         Self {
-            name: input(placeholder, name, window, cx),
+            name: input(placeholder, placeholder, true, name, window, cx),
             value: input(
                 ui_text!("settings.providers.fields.header_or_query_value"),
+                ui_text!("settings.providers.fields.header_or_query_value"),
+                false,
                 value,
                 window,
                 cx,
@@ -135,13 +145,17 @@ impl ProviderOptions {
             custom_headers: rows(values.custom_headers, false),
             query_params: rows(values.query_params, true),
             auth_header_name: input(
+                ui_text!("settings.providers.fields.header_name"),
                 "X-API-Key",
+                true,
                 values.auth_header_name.unwrap_or_default(),
                 window,
                 cx,
             ),
             auth_header_prefix: input(
+                ui_text!("settings.providers.fields.auth_prefix"),
                 ui_text!("settings.providers.fields.prefix_placeholder"),
+                true,
                 values.auth_header_prefix.unwrap_or_default(),
                 window,
                 cx,

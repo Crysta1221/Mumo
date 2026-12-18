@@ -75,6 +75,7 @@ Reuse shared primitives from `crates/mumo-ui/src/components/` rather than buildi
 - **Buttons (`mumo_button`, `mumo_icon_button`)**:
   - Variants: `Default` (primary), `Outline`, `Secondary`, `Ghost`, `Destructive`, `Link`.
   - Sizes: `Xs` (`24px`), `Sm` (`32px`), `Default` (`36px`), `Lg` (`40px`); square icon buttons `IconXs` (`24px`), `IconSm` (`32px`), `Icon` (`36px`), `IconLg` (`40px`).
+  - Text buttons use `16px` horizontal padding per side. Keep square icon controls and width-constrained toolbar controls at their specified dimensions.
   - Disabled state: `0.38` opacity and default cursor.
 - **Switches (`mumo_switch`)**: `36×20px` pill track, `16px` circular thumb, `200ms` `EASE_SETTLE` slide.
 - **Inputs (`parts::input_shell` + `gpui_kit::base::input::InputState`)**:

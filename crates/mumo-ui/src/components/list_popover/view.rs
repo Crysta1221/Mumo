@@ -28,6 +28,7 @@ impl Render for ListPopoverList {
         let has_overflow = self.visible.height > max_list_h;
         let mut rows = div()
             .id(SharedString::from(format!("list-popover-scroll-{scope:?}")))
+            .role(gpui_kit::Role::ListBox)
             .max_h(px(max_list_h))
             .when(self.fixed_list_height.is_some(), |list| {
                 list.h(px(max_list_h))
@@ -103,6 +104,9 @@ impl Render for ListPopoverList {
                                             "popover-item-{scope:?}-{index}-{}",
                                             item.id
                                         )))
+                                        .role(gpui_kit::Role::ListBoxOption)
+                                        .aria_label(SharedString::from(item.label.clone()))
+                                        .aria_selected(is_selected)
                                         .relative()
                                         .flex()
                                         .flex_shrink_0()
@@ -317,6 +321,8 @@ impl Render for ListPopoverList {
                                 .when_some(footer_icon, |row, glyph| {
                                     row.child(div().flex_shrink_0().child(icon(glyph, 16.)))
                                 })
+                                .role(gpui_kit::Role::Button)
+                                .aria_label(SharedString::from(footer.clone()))
                                 .child(SharedString::from(footer))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.trigger_footer(window, cx);

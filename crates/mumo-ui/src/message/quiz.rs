@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 use super::{CardAction, QuizState};
@@ -121,6 +122,8 @@ pub(super) fn quiz_card(
                     ),
                 };
                 let mut button = Button::new(SharedString::from(format!("{key}-choice-{index}")))
+                    .accessibility_label(label.clone())
+                    .aria_selected(state == "picked")
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -326,7 +329,7 @@ pub(super) fn quiz_card(
                     palette,
                 )
                 .child(icon(I::Lightbulb, 16.))
-                .child(ui_text!("messages.quiz.hint"))
+                .text_label(ui_text!("messages.quiz.hint"))
                 .on_click(move |_, window, cx| actions(CardAction::QuizHint, window, cx)),
             );
         } else {
@@ -345,7 +348,7 @@ pub(super) fn quiz_card(
                 palette,
             )
             .disabled(!can_submit)
-            .child(ui_text!("messages.quiz.submit"))
+            .text_label(ui_text!("messages.quiz.submit"))
             .on_click(move |_, window, cx| actions(CardAction::QuizSubmit, window, cx)),
         );
         card.child(row)

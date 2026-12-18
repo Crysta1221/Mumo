@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::components::dialog::confirm_delete_dialog;
 
 mod mode;
@@ -56,7 +57,7 @@ impl Dialog {
                 let label = ui_text!("search.query");
                 let mut input = InputState::new(window, cx).placeholder(label);
                 input.set_accessibility(
-                    InputAccessibility::new(None)
+                    InputAccessibility::new(Some(gpui_kit::Role::TextInput))
                         .with_label(Some(label.into()))
                         .with_accessibility_id(Some("search-query".into())),
                 );
@@ -179,7 +180,7 @@ impl Dialog {
                                 ButtonSize::Default,
                                 palette,
                             )
-                            .child(ui_text!("common.done"))
+                            .text_label(ui_text!("common.done"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
                             ),

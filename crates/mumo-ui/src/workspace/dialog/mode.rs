@@ -160,7 +160,9 @@ fn render_approach_cards(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -
         .child(
             RadioGroup::new("mode-approach")
                 .axis(Axis::Horizontal)
-                .flex()
+                .grid()
+                .grid_cols(2)
+                .w_full()
                 .gap(px(10.))
                 .children(
                     [
@@ -196,7 +198,7 @@ fn render_approach_cards(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -
                             .accessibility_label(preferences::label(val))
                             .flex()
                             .flex_col()
-                            .flex_1()
+                            .min_w_0()
                             .gap(px(6.))
                             .p(px(12.))
                             .rounded(px(16.))
@@ -263,6 +265,8 @@ fn render_approach_cards(state: &ModeDialogState<'_>, cx: &Context<Workspace>) -
                                 div()
                                     .text_role(TextRole::Helper)
                                     .text_color(rgb(palette.muted_foreground.rgb()))
+                                    .w_full()
+                                    .whitespace_normal()
                                     .child(desc),
                             )
                     }),

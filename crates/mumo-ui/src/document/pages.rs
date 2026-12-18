@@ -1,4 +1,5 @@
 use super::{DocumentView, images::Key};
+use crate::components::button::ButtonLabelExt as _;
 use crate::{
     assets::{PhosphorIcon as I, icon, spinning_svg},
     components::{ButtonSize, ButtonVariant, SmoothScrollExt, WheelScroll, mumo_button},
@@ -473,7 +474,7 @@ impl DocumentView {
                             ButtonSize::Sm,
                             &self.palette,
                         )
-                        .child(ui_text!("common.retry"))
+                        .text_label(ui_text!("common.retry"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.images.retry(key);
                             cx.notify();

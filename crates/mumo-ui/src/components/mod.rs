@@ -5,6 +5,7 @@ pub mod gradient_text;
 pub(crate) mod grouped_card;
 pub mod highlight;
 pub(crate) mod input;
+pub(crate) mod validation;
 pub(crate) use input::SecretInput;
 pub mod list_popover;
 pub(crate) mod local_models;

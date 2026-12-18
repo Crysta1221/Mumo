@@ -1,4 +1,6 @@
 {
+  "update_available": "An update to v{version} is available",
+  "update_details": "Details",
   "sidebar": "Toggle sidebar",
   "snapshot": "Snapshot  {hotkey}",
   "snapshot_preflight.missing_ocr": "The OCR base model is not installed. Download it from Snapshot settings.",

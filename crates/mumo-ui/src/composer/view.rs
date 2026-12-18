@@ -1,3 +1,4 @@
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 use super::*;
@@ -148,21 +149,6 @@ impl Render for Composer {
         };
 
         let model_control: AnyElement = match &self.display.setup_state {
-            ComposerSetupState::NoProvider => mumo_button(
-                "composer-setup-add-provider",
-                ButtonVariant::Default,
-                ButtonSize::Sm,
-                palette,
-            )
-            .h(px(36.))
-            .px(px(14.))
-            .child(icon(I::Plug, 15.))
-            .child(ui_text!("composer.setup.add_provider"))
-            .on_click(cx.listener(|_, _, _, cx| {
-                cx.emit(ComposerEvent::AddProvider);
-                cx.stop_propagation();
-            }))
-            .into_any_element(),
             ComposerSetupState::ModelUnselected => {
                 if self.display.choices[PickerKind::Model as usize].is_empty() {
                     mumo_button(
@@ -172,9 +158,8 @@ impl Render for Composer {
                         palette,
                     )
                     .h(px(36.))
-                    .px(px(14.))
                     .child(icon(I::SlidersHorizontal, 15.))
-                    .child(ui_text!("composer.setup.choose_model"))
+                    .text_label(ui_text!("composer.setup.choose_model"))
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(ComposerEvent::Models);
                         cx.stop_propagation();
@@ -194,9 +179,8 @@ impl Render for Composer {
                         palette,
                     )
                     .h(px(36.))
-                    .px(px(14.))
                     .child(icon(I::ArrowClockwise, 15.))
-                    .child(ui_text!("composer.setup.reauth"))
+                    .text_label(ui_text!("composer.setup.reauth"))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(ComposerEvent::Reauth(pid.clone()));
                         cx.stop_propagation();
@@ -214,15 +198,16 @@ impl Render for Composer {
                 palette,
             )
             .h(px(36.))
-            .px(px(14.))
             .child(icon(I::Plug, 15.))
-            .child(ui_text!("composer.setup.add_compatible_model"))
+            .text_label(ui_text!("composer.setup.add_compatible_model"))
             .on_click(cx.listener(|_, _, _, cx| {
                 cx.emit(ComposerEvent::AddProvider);
                 cx.stop_propagation();
             }))
             .into_any_element(),
-            ComposerSetupState::Ready => self.picker(PickerKind::Model, cx),
+            ComposerSetupState::NoProvider | ComposerSetupState::Ready => {
+                self.picker(PickerKind::Model, cx)
+            }
         };
 
         let usage_btn = self.display.active_is_chatgpt_oauth.then(|| {

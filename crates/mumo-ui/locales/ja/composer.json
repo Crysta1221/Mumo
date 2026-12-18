@@ -44,6 +44,7 @@
   "languages.auto_swap_unavailable": "{src_label}が「自動判定」のときは入れ替えできません",
   "languages.swap": "入れ替え",
   "model_picker.manage": "モデルを管理",
+  "model_picker.none": "モデルなし",
   "model_picker.empty": "モデルがありません",
   "style_picker.manage": "文体を管理",
   "model_picker.translation_only": "{}（翻訳専用）",
