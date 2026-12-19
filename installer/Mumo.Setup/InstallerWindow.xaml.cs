@@ -48,29 +48,7 @@ public partial class InstallerWindow : Window
 
     private void Privacy_Click(object sender, RoutedEventArgs e)
     {
-        using var stream = typeof(InstallerWindow).Assembly.GetManifestResourceStream("Mumo.PRIVACY.md");
-        using var reader = new System.IO.StreamReader(stream);
-        var policy = new System.Windows.Controls.TextBox
-        {
-            Text = reader.ReadToEnd().Replace("## ", "").Replace("# ", ""),
-            IsReadOnly = true,
-            TextWrapping = TextWrapping.Wrap,
-            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
-            Padding = new Thickness(16),
-            BorderThickness = new Thickness(0),
-            FontSize = 14
-        };
-        var dialog = new Window
-        {
-            Owner = this,
-            Title = Ui.Text["privacy"],
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = ActualWidth,
-            Height = Math.Min(560, SystemParameters.WorkArea.Height),
-            ShowInTaskbar = false,
-            Content = policy
-        };
-        dialog.ShowDialog();
+        new PrivacyWindow(this).ShowDialog();
     }
 
     private void CustomSettingsButton_Click(object sender, RoutedEventArgs e)

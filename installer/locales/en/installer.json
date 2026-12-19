@@ -3,6 +3,7 @@
   "setup": "Setup",
   "description": "A desktop app for translation, conversation, and language learning",
   "privacy": "Privacy Policy",
+  "ok": "OK",
   "custom": "Change installation folder",
   "folder": "Installation folder",
   "select": "Choose where to install Mumo",
