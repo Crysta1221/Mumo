@@ -1,29 +1,29 @@
-# Rust modules and tests
+# Rust のモジュールとテスト
 
-Choose the owning crate from the [workspace map](../../README.md#ディレクトリ構成). Apply these conventions to new modules and when reorganizing existing features.
+[ワークスペースのディレクトリ構成](../../README.md#ディレクトリ構成)を確認し、対象の機能を担当するクレートを選びます。新しいモジュールを追加するときや、既存の機能を再編するときは、以下の規約に従ってください。
 
-| Module contents | Implementation | Unit tests |
+| モジュールの構成 | 実装 | 単体テスト |
 | --- | --- | --- |
-| No children or tests | `feature.rs` | — |
-| Child modules | `feature/mod.rs` | — |
-| One test file | `feature/mod.rs` | `feature/tests.rs` |
-| Multiple test files | `feature/mod.rs` | `feature/tests/mod.rs` and topic files |
+| 子モジュールもテストもない | `feature.rs` | — |
+| 子モジュールがある | `feature/mod.rs` | — |
+| テストファイルが 1 つ | `feature/mod.rs` | `feature/tests.rs` |
+| テストファイルが複数 | `feature/mod.rs` | `feature/tests/mod.rs` とトピック別のファイル |
 
-## Adding a child module
+## 子モジュールの追加
 
-When adding the first child to `i18n.rs`, move the implementation to `i18n/mod.rs`. Keep the parent declaration `mod i18n;` and its visibility unchanged. Reserve `main.rs` for binary entry points and `lib.rs` for library roots. Check relative paths in `include_str!`, `include_bytes!` and documentation links after a move.
+`i18n.rs` に初めて子モジュールを追加するときは、実装を `i18n/mod.rs` に移します。親モジュール側の宣言 `mod i18n;` とその可視性は変更しません。`main.rs` はバイナリのエントリーポイントに、`lib.rs` はライブラリのルートにのみ使用します。移動後は、`include_str!`、`include_bytes!`、ドキュメント内のリンクで使っている相対パスを確認してください。
 
-## Unit tests
+## 単体テスト
 
-Declare the test module in the implementation.
+実装ファイルでテストモジュールを宣言します。
 
 ```rust
 #[cfg(test)]
 mod tests;
 ```
 
-Start with `tests.rs`. When cases cover distinct topics, move it to `tests/mod.rs`, keep shared fixtures there and declare each topic with a line such as `mod presets;`. See the [provider suite](../../crates/mumo-ui/src/settings/pages/providers/tests/mod.rs) and its [preset tests](../../crates/mumo-ui/src/settings/pages/providers/tests/presets.rs).
+まずは `tests.rs` にテストを書きます。テストケースが複数のトピックに分かれるようになる場合は、`tests.rs` を `tests/mod.rs` に移します。共通のテストフィクスチャはそこに残し、`mod presets;` のようにトピックごとのモジュールを 1 行ずつ宣言します。実例として、[プロバイダーのテストスイート](../../crates/mumo-ui/src/settings/pages/providers/tests/mod.rs)と、その中の[プリセットのテスト](../../crates/mumo-ui/src/settings/pages/providers/tests/presets.rs)を参照してください。
 
-## Integration tests
+## 統合テスト
 
-Place tests that exercise the public API across features in the crate-level `tests/` directory, alongside `src/`. Run the [pre-PR checks](../../CONTRIBUTING.md#プルリクエストを送る前に) from the workspace root.
+複数の機能にまたがって公開 API を検証するテストは、クレート直下の `src/` と同じ階層にある `tests/` ディレクトリに配置します。[プルリクエスト前のチェック](../../CONTRIBUTING.md#プルリクエストを送る前に)は、ワークスペースのルートで実行してください。
