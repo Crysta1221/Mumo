@@ -147,26 +147,63 @@ impl SettingsView {
     ) -> Div {
         let p = self.palette;
         let id = term["id"].as_str().unwrap_or_default().to_owned();
-        let source = term["source"].as_str().unwrap_or_default().to_owned();
-        let target = term["target"].as_str().unwrap_or_default().to_owned();
+        let source = term["source"].as_str().unwrap_or_default();
+        let target = term["target"].as_str().unwrap_or_default();
         let note = term["note"].as_str().unwrap_or_default().to_owned();
         let edit = term.clone();
-        let label = format!("{source} → {target}");
+        let terms = div()
+            .text_role(TextRole::InteractiveItem)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(p.foreground.rgb()))
+            .line_clamp(2)
+            .text_ellipsis()
+            .child(format!("{source} → {target}"));
         parts::group_row(&p, divider)
-            .child(parts::row_copy(label, Some(&note), &p))
             .child(
-                action(("glossary-edit", index), ui_text!("common.edit"), p).on_click(cx.listener(
-                    move |this, _, window, cx| this.edit_glossary(Some(&edit), window, cx),
-                )),
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .gap(px(2.))
+                    .child(terms)
+                    .when(!note.is_empty(), |labels| {
+                        labels.child(
+                            div()
+                                .text_role(TextRole::Helper)
+                                .text_color(rgb(p.muted_foreground.rgb()))
+                                .line_clamp(2)
+                                .text_ellipsis()
+                                .child(note),
+                        )
+                    }),
             )
-            .child(
+            .child(with_tooltip(
+                mumo_icon_button(
+                    ("glossary-edit", index),
+                    I::PencilSimple,
+                    ui_text!("common.edit"),
+                    ButtonSize::IconSm,
+                    &p,
+                )
+                .text_color(rgb(p.muted_foreground.rgb()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.edit_glossary(Some(&edit), window, cx)
+                })),
+                ("glossary-edit-tip", index),
+                ui_text!("common.edit"),
+                &p,
+            ))
+            .child(with_tooltip(
                 mumo_button(
                     ("glossary-delete", index),
                     ButtonVariant::Destructive,
-                    ButtonSize::Sm,
+                    ButtonSize::IconSm,
                     &p,
                 )
-                .text_label(ui_text!("common.delete"))
+                .accessibility_label(ui_text!("common.delete"))
+                .child(icon(I::Trash, 16.))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let id = id.clone();
                     this.confirm(
@@ -185,7 +222,10 @@ impl SettingsView {
                         cx,
                     );
                 })),
-            )
+                ("glossary-delete-tip", index),
+                ui_text!("common.delete"),
+                &p,
+            ))
     }
 
     fn edit_glossary(
