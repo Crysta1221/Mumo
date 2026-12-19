@@ -2,22 +2,21 @@
 pub mod i18n;
 
 pub mod assets;
+mod chat;
 pub mod components;
-mod composer;
 pub mod document;
-mod message;
 pub mod motion;
 mod onboarding;
 mod preferences;
 mod providers;
 mod settings;
 pub mod speech_controller;
-mod turn_config;
 pub mod typography;
 mod window;
 mod workspace;
 
 pub use assets::MumoAssets;
+use chat::{composer, message, turn_config};
 pub use message::correction::diff;
 pub use window::{background_layer, theme_sync};
 pub use workspace::{Workspace, WorkspaceServices};

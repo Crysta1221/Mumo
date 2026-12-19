@@ -114,17 +114,6 @@ pub(crate) fn send_button(
         )
 }
 
-#[cfg(test)]
-#[test]
-fn only_submit_keys_send_a_draft() {
-    for enter_to_send in [false, true] {
-        assert_eq!(submit_key(enter_to_send, false, false), enter_to_send);
-        assert!(submit_key(enter_to_send, true, false));
-        assert!(!submit_key(enter_to_send, false, true));
-        assert!(!submit_key(enter_to_send, true, true));
-    }
-}
-
 pub(crate) fn send_shortcut(
     button: Button,
     label: &'static str,
@@ -139,3 +128,6 @@ pub(crate) fn send_shortcut(
     with_tooltip_shortcut(div().id(wrapper).child(button), id, label, keys, palette)
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests;
