@@ -34,32 +34,14 @@ pub(super) fn strip_think_blocks(raw: &str) -> String {
     text.trim().to_string()
 }
 
-fn unwrap_code_fence(text: &str) -> String {
-    let trimmed = text.trim();
-    if let Some(first_fence) = trimmed.find("```") {
-        let after_open = &trimmed[first_fence + 3..];
-        let after_lang = after_open
-            .find('\n')
-            .map(|idx| &after_open[idx + 1..])
-            .unwrap_or(after_open);
-        if let Some(close_fence) = after_lang.find("```") {
-            let inner = after_lang[..close_fence].trim();
-            if inner.contains('{') {
-                return inner.to_string();
-            }
-        }
-    }
-    trimmed.to_string()
-}
-
 pub(super) fn extract_json_candidate(raw: &str) -> String {
     let clean = strip_think_blocks(raw);
-    let unwrapped = unwrap_code_fence(&clean);
-    let Some(start) = unwrapped.find('{') else {
-        return unwrapped;
+    // Scan the object directly. Markdown fences can occur inside JSON strings.
+    let Some(start) = clean.find('{') else {
+        return clean;
     };
 
-    let bytes = unwrapped.as_bytes();
+    let bytes = clean.as_bytes();
     let mut in_string: Option<u8> = None;
     let mut escaped = false;
     let mut depth: usize = 0;
@@ -86,12 +68,12 @@ pub(super) fn extract_json_candidate(raw: &str) -> String {
         } else if b == b'}' {
             depth = depth.saturating_sub(1);
             if depth == 0 {
-                return unwrapped[start..=idx].to_string();
+                return clean[start..=idx].to_string();
             }
         }
     }
 
-    unwrapped[start..].to_string()
+    clean[start..].to_string()
 }
 
 fn next_non_ws(chars: &[char], from: usize) -> Option<char> {
