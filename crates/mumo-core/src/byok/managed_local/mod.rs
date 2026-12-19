@@ -4,7 +4,7 @@ mod hub;
 mod job;
 mod runtime;
 
-use crate::download::{CANCELLED, Cancellation};
+use crate::net::download::{CANCELLED, Cancellation};
 use std::{
     collections::HashMap,
     io::Write,
