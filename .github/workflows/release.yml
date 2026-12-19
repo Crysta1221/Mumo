@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to publish (leave blank for a build only)
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -13,9 +18,22 @@ jobs:
   build-windows:
     name: Build Windows x64 Installer
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG && format('refs/tags/{0}', env.RELEASE_TAG) || github.sha }}
+
+      - name: Verify tag matches workspace version
+        if: env.RELEASE_TAG != ''
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if ($env:RELEASE_TAG -cne "v$version") {
+            throw "Tag '$env:RELEASE_TAG' does not match Cargo.toml workspace version 'v$version'."
+          }
 
       - name: Activate Rust toolchain from rust-toolchain.toml
         run: rustc --version --verbose
@@ -36,20 +54,12 @@ jobs:
           wix extension add -g WixToolset.Bal.wixext/4.0.6
           wix extension add -g WixToolset.Netfx.wixext/4.0.6
 
-      - name: Verify tag matches workspace version
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        run: |
-          $tag = "${{ github.ref_name }}"
-          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          $expected = "v$version"
-          if ($tag -ne $expected) {
-            throw "Tag '$tag' does not match Cargo.toml workspace version '$expected'."
-          }
-
       - name: Build Mumo and Windows installer
         shell: pwsh
-        run: cargo xtask package
+        run: |
+          # Manual releases can check out a different revision from the workflow.
+          $env:GITHUB_SHA = git rev-parse HEAD
+          cargo xtask package
 
       - name: Verify installer outputs
         shell: pwsh
@@ -71,10 +81,10 @@ jobs:
 
       - name: Extract release notes from CHANGELOG.md
         id: changelog
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE_TAG != ''
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = $env:RELEASE_TAG
           $version = $tag.TrimStart('v')
           $escaped = [regex]::Escape($version)
           $headingPattern = "^##\s+\[?v?$escaped\]?(?:\s|$)"
@@ -110,9 +120,10 @@ jobs:
           "has_notes=$($hasNotes.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE_TAG != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           body_path: ${{ steps.changelog.outputs.has_notes == 'true' && 'release-notes.md' || '' }}
           generate_release_notes: ${{ steps.changelog.outputs.has_notes != 'true' }}
           files: |
