@@ -378,13 +378,6 @@ fn should_follow(previous: gpui_kit::Pixels, offset: gpui_kit::Pixels) -> bool {
     previous + offset <= px(80.)
 }
 
-#[test]
-fn transcript_follows_only_when_near_the_previous_bottom() {
-    assert!(should_follow(px(400.), px(-320.)));
-    assert!(!should_follow(px(400.), px(-319.)));
-    assert!(should_follow(px(0.), px(0.)));
-}
-
 fn chat_layers(expanded: f32, presence: f32) -> (f32, f32) {
     // Only fade out the parent when the subchat takes over the entire pane.
     let main_opacity = 1. - (2. * expanded).min(1.) * presence;
@@ -392,34 +385,9 @@ fn chat_layers(expanded: f32, presence: f32) -> (f32, f32) {
     (main_opacity, panel_fill)
 }
 
-#[cfg(test)]
-#[test]
-fn compact_chat_stays_opaque_without_hiding_the_parent() {
-    for presence in [0., 0.25, 0.5, 1.] {
-        assert_eq!(chat_layers(0., presence), (1., 1.));
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn expanded_chat_takes_over_the_pane_and_restores_the_parent_on_close() {
-    assert_eq!(chat_layers(0.25, 1.), (0.5, 1.));
-    assert_eq!(chat_layers(0.5, 1.), (0., 1.));
-    assert_eq!(chat_layers(0.75, 1.), (0., 0.5));
-    assert_eq!(chat_layers(1., 1.), (0., 0.));
-    assert_eq!(chat_layers(1., 0.), (1., 0.));
-}
-
 fn panel_size_changed(previous: &mut Option<(f32, f32)>, size: (f32, f32)) -> bool {
     previous.replace(size) != Some(size)
 }
 
 #[cfg(test)]
-#[test]
-fn follows_resize_through_the_final_frame_but_not_when_idle() {
-    let mut previous = None;
-    for size in [(500., 392.), (600., 480.), (800., 640.), (500., 392.)] {
-        assert!(panel_size_changed(&mut previous, size));
-        assert!(!panel_size_changed(&mut previous, size));
-    }
-}
+mod tests;
