@@ -45,7 +45,10 @@ cargo xtask package
 | `crates/mumo-ui/` | GPUI 画面（ワークスペース、設定、オンボーディング、PDF、共通部品） |
 | `crates/mumo-ui/locales/` | UI 翻訳カタログ（各言語フォルダの `locale.json` で表示名を定義） |
 | `crates/mumo-core/` | 設定・履歴保存、AI プロバイダー、ハーネス、PDF/OCR、音声、テーマ、アップデーター |
+| `crates/xtask/` | 開発時のファイル監視、ビルド、インストーラーの作成 |
 | `installer/` | Windows 向け WiX 4 / WPF インストーラー（詳細は [`installer/README.md`](installer/README.md)） |
+
+Rust のファイル構成は[モジュールとテストの配置](docs/development/testing.md)を参照してください。
 
 デザイン規約・トークンは [`docs/DESIGN.md`](docs/DESIGN.md) にあります。
 

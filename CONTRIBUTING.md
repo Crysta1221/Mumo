@@ -17,7 +17,7 @@
 - [画面の翻訳を追加・修正する](docs/development/localization.md)
 - [読み上げエンジンを追加する](docs/development/speech-engines.md)
 - [AI プロバイダーを追加する](docs/development/ai-providers.md)
-- [テストの配置](docs/development/testing.md)
+- [モジュールとテストの配置](docs/development/testing.md)
 
 ## 画面を変更する
 

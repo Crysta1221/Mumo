@@ -1,14 +1,29 @@
-# テストの配置
+# Rust modules and tests
 
-実行するコマンドは [PR 前の共通チェック](../../CONTRIBUTING.md#プルリクエストを送る前に)を参照してください。
+Choose the owning crate from the [workspace map](../../README.md#ディレクトリ構成). Apply these conventions to new modules and when reorganizing existing features.
 
-単体テストは対象のモジュールの下にある `tests/` に配置します。例えばプロバイダーのプリセットを追加するときは、[tests/presets.rs](../../crates/mumo-ui/src/settings/pages/providers/tests/presets.rs) にテストを追加します。テストファイルを増やした場合は、同じディレクトリの [mod.rs](../../crates/mumo-ui/src/settings/pages/providers/tests/mod.rs) で宣言してください。例えば `presets.rs` なら `mod presets;` と書きます。
+| Module contents | Implementation | Unit tests |
+| --- | --- | --- |
+| No children or tests | `feature.rs` | — |
+| Child modules | `feature/mod.rs` | — |
+| One test file | `feature/mod.rs` | `feature/tests.rs` |
+| Multiple test files | `feature/mod.rs` | `feature/tests/mod.rs` and topic files |
 
-実装が `providers/mod.rs` の場合、テストは `providers/tests/mod.rs` です。実装が `providers/models.rs` なら `providers/models/tests/mod.rs` に配置します。どちらも実装側に次の宣言を残します。
+## Adding a child module
+
+When adding the first child to `i18n.rs`, move the implementation to `i18n/mod.rs`. Keep the parent declaration `mod i18n;` and its visibility unchanged. Reserve `main.rs` for binary entry points and `lib.rs` for library roots. Check relative paths in `include_str!`, `include_bytes!` and documentation links after a move.
+
+## Unit tests
+
+Declare the test module in the implementation.
 
 ```rust
 #[cfg(test)]
 mod tests;
 ```
 
-公開 API を使って複数の機能をまとめて検証する結合テストは、各 crate の直下にある `tests/` に配置してください。
+Start with `tests.rs`. When cases cover distinct topics, move it to `tests/mod.rs`, keep shared fixtures there and declare each topic with a line such as `mod presets;`. See the [provider suite](../../crates/mumo-ui/src/settings/pages/providers/tests/mod.rs) and its [preset tests](../../crates/mumo-ui/src/settings/pages/providers/tests/presets.rs).
+
+## Integration tests
+
+Place tests that exercise the public API across features in the crate-level `tests/` directory, alongside `src/`. Run the [pre-PR checks](../../CONTRIBUTING.md#プルリクエストを送る前に) from the workspace root.
