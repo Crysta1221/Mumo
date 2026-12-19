@@ -29,7 +29,7 @@ impl OnboardingArt {
                 static IMAGE: OnceLock<Option<Arc<RenderImage>>> = OnceLock::new();
                 let image = IMAGE.get_or_init(|| {
                     let bytes =
-                        include_bytes!(concat!("../../../../assets/onboarding/", $name, ".svg"));
+                        include_bytes!(concat!("../../../../../assets/onboarding/", $name, ".svg"));
                     rasterize_svg(bytes, $w * 2, $h * 2)
                 });
                 (image.clone(), $w as f32, $h as f32)
@@ -66,25 +66,5 @@ pub(super) fn render_art_in_slot(kind: OnboardingArt, height: f32) -> Div {
         .children(image.map(|image| img(image).w(px(w * scale)).h(px(h * scale)).flex_shrink_0()))
 }
 
-#[test]
-fn illustrations_are_cached() {
-    use OnboardingArt::*;
-    for art in [
-        Welcome,
-        Language,
-        Appearance,
-        Provider,
-        Models,
-        Snapshot,
-        Confirm,
-        Complete,
-        Setup,
-        RequiredFailure,
-        OptionalFailure,
-        AuthFailure,
-        EmptyModels,
-    ] {
-        let image = art.image().0.unwrap();
-        assert!(Arc::ptr_eq(&image, &art.image().0.unwrap()));
-    }
-}
+#[cfg(test)]
+mod tests;

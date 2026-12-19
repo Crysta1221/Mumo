@@ -48,3 +48,11 @@ fn locale_switching_and_fallback() {
     assert!(!set_locale("nonexistent-locale"));
     assert_eq!(current_locale_id(), "ja");
 }
+
+#[test]
+fn provider_locale_key_resolves_in_a_const_and_has_a_string_label() {
+    const KEY: usize = ui_key!("settings.providers.auth_mode.protocol_default");
+    assert_eq!(KEYS[KEY], "settings.providers.auth_mode.protocol_default");
+    let label: fn() -> &'static str = || ui_text!("settings.providers.auth_mode.protocol_default");
+    assert!(!label().is_empty());
+}

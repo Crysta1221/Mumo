@@ -5,10 +5,10 @@ use ttf_parser::{Face, OutlineBuilder};
 pub(super) fn load(path: &str) -> Option<Vec<u8>> {
     let (weight, glyph) = path.strip_suffix(".svg")?.split_once('/')?;
     let font: &[u8] = match weight {
-        "regular" => include_bytes!("../../../../assets/fonts/Phosphor.ttf"),
-        "fill" => include_bytes!("../../../../assets/fonts/Phosphor-Fill.ttf"),
-        "bold" => include_bytes!("../../../../assets/fonts/Phosphor-Bold.ttf"),
-        "light" => include_bytes!("../../../../assets/fonts/Phosphor-Light.ttf"),
+        "regular" => include_bytes!("../../../../../assets/fonts/Phosphor.ttf"),
+        "fill" => include_bytes!("../../../../../assets/fonts/Phosphor-Fill.ttf"),
+        "bold" => include_bytes!("../../../../../assets/fonts/Phosphor-Bold.ttf"),
+        "light" => include_bytes!("../../../../../assets/fonts/Phosphor-Light.ttf"),
         _ => return None,
     };
     let face = Face::parse(font, 0).ok()?;

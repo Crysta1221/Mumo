@@ -1,7 +1,7 @@
 #[test]
 fn renders_every_catalog_icon_in_each_bundled_weight() {
     let catalog: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../../assets/data/phosphor-selection.json"
+        "../../../../../assets/data/phosphor-selection.json"
     ))
     .unwrap();
     let options = resvg::usvg::Options::default();
