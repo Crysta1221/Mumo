@@ -1,8 +1,7 @@
+#[cfg(not(windows))]
 pub(crate) mod single_instance;
 
 #[cfg(windows)]
-pub(crate) mod capture_hud_window;
+mod windows;
 #[cfg(windows)]
-pub(crate) mod hwnd_bridge;
-#[cfg(windows)]
-pub(crate) mod tray;
+pub(crate) use windows::{capture_hud_window, single_instance, tray};

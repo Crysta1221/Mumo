@@ -426,12 +426,4 @@ fn popup_horizontal_bounds(ideal: i32, width: i32, left: i32, right: i32) -> (i3
 }
 
 #[cfg(test)]
-mod popup_tests {
-    use super::*;
-
-    #[test]
-    fn popup_keeps_its_width_at_monitor_edges() {
-        assert_eq!(popup_horizontal_bounds(-100, 380, -1920, 0), (-380, 380));
-        assert_eq!(popup_horizontal_bounds(-20, 380, 0, 320), (0, 320));
-    }
-}
+mod tests;
