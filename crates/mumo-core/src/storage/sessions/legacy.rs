@@ -80,6 +80,12 @@ fn valid_attachment(attachment: &Value, session_id: &str, message_id: &str) -> b
         return false;
     }
     let kind = attachment["mimeType"].as_str();
+    if kind == Some("text/plain") {
+        return attachment["large"].is_boolean()
+            && attachment["size"]
+                .as_u64()
+                .is_some_and(|n| (1..=1024 * 1024).contains(&n));
+    }
     if kind == Some("application/pdf") && attachment.get("storage").is_some() {
         let storage = &attachment["storage"];
         return is_hyphenated_id(session_id)

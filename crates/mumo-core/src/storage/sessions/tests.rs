@@ -384,3 +384,26 @@ fn failed_index_replace_recovers_latest_metadata_after_reopen() {
     assert_eq!(repaired.entries[0].title, "After");
     assert!(!store.load_index().unwrap().repaired);
 }
+
+#[test]
+fn reloads_text_document_without_an_external_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = SessionStore::new(&AppPaths::new(directory.path(), directory.path()));
+    let source = "日本語\n".repeat(81);
+    let file = json!({"name":"sample.md","mimeType":"text/plain","large":true,"size":source.len()});
+    atomic::write_json(&store.path(FIRST).unwrap(),&json!({
+      "id":FIRST,"title":"sample.md","createdAt":17,
+      "messages":[{"id":MESSAGE,"role":"user","mode":"translate","text":source,"attachment":file}]
+    })).unwrap();
+    let session = store.load(FIRST).unwrap();
+    let ChatMessage::User {
+        attachment: Some(metadata),
+        text,
+        ..
+    } = &session.messages[0]
+    else {
+        panic!("missing text document")
+    };
+    assert_eq!(metadata, &file);
+    assert_eq!(text, &source);
+}
