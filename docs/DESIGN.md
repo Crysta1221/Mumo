@@ -88,7 +88,7 @@ Reuse shared primitives from `crates/mumo-ui/src/components/` rather than buildi
 
 ## 6. Motion & Reduced Motion
 
-All animations live in `crates/mumo-ui/src/motion.rs` and must honor `cx.reduce_motion()`.
+All animations live in `crates/mumo-ui/src/motion/mod.rs` and must honor `cx.reduce_motion()`.
 
 - **Standard Curves**:
   - `EASE_SETTLE` `(0.2, 0.9, 0.3, 1.0)` — default UI settles, switches, stepper dots, palette transitions, onboarding choreography.

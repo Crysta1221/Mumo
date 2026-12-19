@@ -14,9 +14,9 @@ preset("VOICEVOX Nemo", Some("http://127.0.0.1:50121"), None),
 
 ### 新しい通信方式を追加する場合
 
-1. [tts/remote](../../crates/mumo-core/src/tts/remote/) に方式ごとのアダプターファイルを作ります。[Aniwaffle](../../crates/mumo-core/src/tts/remote/aniwaffle.rs) のように、ファイル内の `SPEC` に認証、プリセット、対応言語、モデル・ボイス一覧と合成処理をまとめて定義します。URL を編集させない API は、アダプターで公式の接続先を固定します。
-2. [remote/mod.rs](../../crates/mumo-core/src/tts/remote/mod.rs) にモジュールを宣言し、[engine.rs](../../crates/mumo-core/src/tts/engine.rs) の `engines!` に `方式名 ["保存用の安定した ID"] => remote::ファイル名::SPEC,` を 1 行追加します。画面や一覧・合成ごとの振り分けを追加する必要はありません。既存の保存用 ID は変更しないでください。
-3. [共通の HTTP 処理](../../crates/mumo-core/src/tts/remote/http.rs) を使い、タイムアウト、リダイレクトの禁止、ループバック以外の HTTPS、レスポンスサイズの上限を設定します。音声は WAV のバイト列と再生速度を返し、速度変更は一度だけ行ってください。
+1. [tts/remote](../../crates/mumo-core/src/tts/remote/) に方式ごとのアダプターファイルを作ります。[Aniwaffle](../../crates/mumo-core/src/tts/remote/aniwaffle/mod.rs) のように、ファイル内の `SPEC` に認証、プリセット、対応言語、モデル・ボイス一覧と合成処理をまとめて定義します。URL を編集させない API は、アダプターで公式の接続先を固定します。
+2. [remote/mod.rs](../../crates/mumo-core/src/tts/remote/mod.rs) にモジュールを宣言し、[engine/mod.rs](../../crates/mumo-core/src/tts/engine/mod.rs) の `engines!` に `方式名 ["保存用の安定した ID"] => remote::ファイル名::SPEC,` を 1 行追加します。画面や一覧・合成ごとの振り分けを追加する必要はありません。既存の保存用 ID は変更しないでください。
+3. [共通の HTTP 処理](../../crates/mumo-core/src/tts/remote/http/mod.rs) を使い、タイムアウト、リダイレクトの禁止、ループバック以外の HTTPS、レスポンスサイズの上限を設定します。音声は WAV のバイト列と再生速度を返し、速度変更は一度だけ行ってください。
 4. API キーは [OS の資格情報ストア](../../crates/mumo-core/src/tts/keys.rs) に保存し、設定ファイル、ログ、テストデータには含めないでください。専用 API のキーは公式の接続先だけに送り、接続先を変更したときに保存済みキーを引き継がないでください。
 
 Mumo の読み上げエンジンは Rust で実装してアプリに組み込みます。実行時に外部プラグインを読み込む仕組みではありません。
@@ -27,11 +27,11 @@ Mumo の読み上げエンジンは Rust で実装してアプリに組み込み
 
 - 公式の音声モデル一覧 API がある場合は `SPEC.models` に `Catalog::Remote` を指定し、取得した `TtsModel { id, name }` を返します。固定リストで代用せず、取得に失敗しても設定済みのモデル ID は変更しません。API を呼ばない既知の一覧は `Catalog::BuiltIn`、一覧がない方式は `Catalog::None` を使います。モデル ID の必須・任意は一覧の有無とは別に `ModelChoice` で指定します。
 - 汎用の互換 API ではモデル ID の手入力を残します。未指定で既定モデルが使えるサービスでは、未指定の意味を変えないでください。
-- [読み上げ設定](../../crates/mumo-ui/src/settings/pages/speech/page.rs) では言語ごとの `ttsRoutes` にモデルとボイスを保存します。同じ接続でモデルを変えても使用できるボイスは維持し、接続を変えた場合は以前のボイスを引き継ぎません。
+- [読み上げ設定](../../crates/mumo-ui/src/settings/pages/speech/page/mod.rs) では言語ごとの `ttsRoutes` にモデルとボイスを保存します。同じ接続でモデルを変えても使用できるボイスは維持し、接続を変えた場合は以前のボイスを引き継ぎません。
 
 ### 読み上げの動作確認
 
-[ダミー API を使ったテスト](../../crates/mumo-core/src/tts/remote/aniwaffle/tests/mod.rs) を参考に、偽のキーで、リクエスト先と内容、異常なレスポンス、認証エラーを確認してください。保存後に接続を開き直し、一覧取得、モデルやボイスの選択、テスト用の接続先での再生まで確認します。試せなかった項目は PR に書いてください。
+[ダミー API を使ったテスト](../../crates/mumo-core/src/tts/remote/aniwaffle/tests.rs) を参考に、偽のキーで、リクエスト先と内容、異常なレスポンス、認証エラーを確認してください。保存後に接続を開き直し、一覧取得、モデルやボイスの選択、テスト用の接続先での再生まで確認します。試せなかった項目は PR に書いてください。
 
 ```sh
 cargo test --locked --offline -p mumo-core --lib tts::
