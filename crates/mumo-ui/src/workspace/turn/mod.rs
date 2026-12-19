@@ -72,6 +72,41 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if next_quiz.is_none()
+            && self.attachment.as_ref().is_some_and(|file| file.sensitive)
+            && let Some(model) = self.active_model(self.mode).cloned()
+        {
+            if self.dialog.is_some() {
+                return;
+            }
+            let pending = super::dialog::PendingAttachment {
+                file: self.attachment.take(),
+                text,
+                preserve_draft,
+                model,
+                mode: self.mode,
+                session: self.session_request,
+                request: self.attachment_request,
+            };
+            self.refresh_composer(window, cx);
+            self.open_dialog(
+                super::dialog::Page::ConfirmAttachment(Box::new(pending)),
+                window,
+                cx,
+            );
+            return;
+        }
+        self.dispatch_approved_turn(text, next_quiz, preserve_draft, window, cx);
+    }
+
+    pub(super) fn dispatch_approved_turn(
+        &mut self,
+        text: String,
+        next_quiz: Option<QuizFormat>,
+        preserve_draft: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.reading_attachment
             || self.loading.is_some()
             || self

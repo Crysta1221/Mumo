@@ -17,6 +17,7 @@ use mumo_core::{
 use serde_json::{Value, json};
 use std::path::Path;
 
+mod screen;
 mod text;
 pub(in super::super) use text::run_text;
 
@@ -69,6 +70,7 @@ const MAX_IMAGE: u64 = 10 * 1024 * 1024;
 const MAX_PDF: u64 = 100 * 1024 * 1024;
 
 pub struct Attachment {
+    pub sensitive: bool,
     pub name: String,
     mime: &'static str,
     bytes: Vec<u8>,
@@ -166,15 +168,28 @@ pub(super) fn clipboard_text(text: String) -> Result<Attachment, String> {
 }
 
 fn prepare(name: String, mime: &'static str, mut bytes: Vec<u8>) -> Result<Attachment, String> {
+    let mut sensitive = screen::sensitive_name(Path::new(&name));
     let mut pdf = None;
     match mime {
-        "text/plain" => text::validate(&mut bytes)?,
+        "text/plain" => sensitive |= text::validate(&mut bytes)?,
         "application/pdf" => {
             if !bytes.starts_with(b"%PDF-") {
                 return Err(unsupported());
             }
             let document =
                 PdfDocument::open(std::mem::take(&mut bytes)).map_err(|_| unsupported())?;
+            for page in document.pages() {
+                let text = page
+                    .blocks
+                    .iter()
+                    .map(|block| block.source.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if screen::sensitive_text(&text) {
+                    sensitive = true;
+                    break;
+                }
+            }
             if !document
                 .pages()
                 .iter()
@@ -198,6 +213,7 @@ fn prepare(name: String, mime: &'static str, mut bytes: Vec<u8>) -> Result<Attac
         }
     }
     Ok(Attachment {
+        sensitive,
         name,
         mime,
         bytes,
@@ -283,6 +299,7 @@ impl Attachment {
             mime: "application/pdf",
             bytes,
             pdf: None,
+            sensitive: false,
         })
     }
 

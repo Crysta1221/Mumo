@@ -32,6 +32,11 @@
   "blocked.unsupported_image": "画像に対応したモデルを選んでください。",
   "blocked.unsupported_pdf": "PDF・テキストは翻訳モードでモデル設定後に添付できます。",
   "blocked.learn_mode": "学習モードではファイルを添付できません。",
+  "confirm.title": "機密情報が含まれている可能性があります",
+  "confirm.send": "添付ファイルにはパスワードや API キーなどが含まれている可能性があります。ファイルの内容は外部に送信されるほか、履歴にも保存されます。本当に送信しますか？",
+  "confirm.local": "添付ファイルにはパスワードや API キーなどが含まれている可能性があります。ファイルの内容はこの端末で処理され、履歴にも保存されます。続けますか？",
+  "confirm.submit": "送信する",
+  "confirm.continue": "続ける",
   "empty_clipboard": "貼り付けられる内容がありません。",
   "single_file": "ファイルは1つずつ添付してください。",
   "all_files": "すべてのファイル"

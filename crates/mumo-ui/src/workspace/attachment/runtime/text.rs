@@ -4,7 +4,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 const LIMIT: usize = 3000;
 
-pub(super) fn validate(bytes: &mut Vec<u8>) -> Result<(), String> {
+pub(super) fn validate(bytes: &mut Vec<u8>) -> Result<bool, String> {
     if bytes.starts_with(b"\xef\xbb\xbf") {
         bytes.drain(..3);
     }
@@ -17,7 +17,7 @@ pub(super) fn validate(bytes: &mut Vec<u8>) -> Result<(), String> {
     {
         return Err(super::unsupported());
     }
-    Ok(())
+    Ok(super::screen::sensitive_text(body))
 }
 
 pub(super) fn large(text: &str) -> bool {

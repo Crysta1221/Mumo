@@ -4591,6 +4591,7 @@ dependencies = [
  "jiff 1.1.1",
  "mumo-core",
  "open",
+ "regex",
  "resvg",
  "rfd",
  "rust-embed",

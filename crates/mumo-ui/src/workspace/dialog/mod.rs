@@ -30,11 +30,21 @@ use crate::{
 
 use super::Workspace;
 
-#[derive(Clone)]
+pub(crate) struct PendingAttachment {
+    pub file: Option<super::attachment::Attachment>,
+    pub text: String,
+    pub preserve_draft: bool,
+    pub model: crate::turn_config::Model,
+    pub mode: mumo_core::storage::Mode,
+    pub session: u64,
+    pub request: u64,
+}
+
 pub(crate) enum Page {
     Mode,
     Search,
     ConfirmDelete(String),
+    ConfirmAttachment(Box<PendingAttachment>),
 }
 
 pub(crate) struct Dialog {
@@ -86,7 +96,7 @@ impl Dialog {
         let focus = cx.focus_handle();
         if let Some(entry) = &entry {
             entry.update(cx, |entry, cx| entry.focus(window, cx));
-        } else if matches!(page, Page::Mode) {
+        } else if matches!(page, Page::Mode | Page::ConfirmAttachment(_)) {
             focus.focus(window, cx);
         }
 
@@ -100,8 +110,11 @@ impl Dialog {
         }
     }
 
-    pub(super) fn is_delete_confirmation(&self) -> bool {
-        matches!(self.page, Page::ConfirmDelete(_))
+    pub(super) fn is_confirmation(&self) -> bool {
+        matches!(
+            self.page,
+            Page::ConfirmDelete(_) | Page::ConfirmAttachment(_)
+        )
     }
 
     pub fn render(
@@ -113,6 +126,35 @@ impl Dialog {
     ) -> AnyElement {
         let palette = &workspace.palette;
         let scheme = workspace.scheme;
+
+        if let Page::ConfirmAttachment(pending) = &self.page {
+            let model = &pending.model;
+            let local = model.target.provider_id == mumo_core::byok::MANAGED_LOCAL_PROVIDER_ID;
+            let description = if local {
+                ui_text!("workspace.attachment.confirm.local")
+            } else {
+                ui_text!("workspace.attachment.confirm.send")
+            };
+            let request = pending.request;
+            return confirm_delete_dialog(
+                "workspace-confirm-attachment",
+                open,
+                ui_text!("workspace.attachment.confirm.title"),
+                description,
+                if local {
+                    ui_text!("workspace.attachment.confirm.continue")
+                } else {
+                    ui_text!("workspace.attachment.confirm.submit")
+                },
+                false,
+                palette,
+                scheme,
+                cx.listener(|this, _, window, cx| this.cancel_dialog(window, cx)),
+                cx.listener(move |this, _, window, cx| {
+                    this.confirm_attachment(request, window, cx)
+                }),
+            );
+        }
 
         if let Page::ConfirmDelete(id) = &self.page {
             let del_id = id.clone();
@@ -184,7 +226,7 @@ impl Dialog {
                         .into_any_element(),
                 ),
             ),
-            Page::Search | Page::ConfirmDelete(_) => unreachable!(),
+            Page::Search | Page::ConfirmDelete(_) | Page::ConfirmAttachment(_) => unreachable!(),
         };
 
         let header = div()
@@ -253,6 +295,32 @@ impl Dialog {
 }
 
 impl Workspace {
+    fn confirm_attachment(&mut self, request: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Page::ConfirmAttachment(pending)) =
+            self.dialog.as_mut().map(|dialog| &mut dialog.page)
+        else {
+            return;
+        };
+        if pending.request != request {
+            return;
+        }
+        let Some(file) = pending.file.take() else {
+            return;
+        };
+        let text = std::mem::take(&mut pending.text);
+        let preserve = pending.preserve_draft;
+        let valid = pending.session == self.session_request
+            && request == self.attachment_request
+            && pending.mode == self.mode;
+        let model = pending.model.clone();
+        self.close_dialog(window, cx);
+        if !valid || self.active_model(self.mode) != Some(&model) {
+            return;
+        }
+        self.attachment = Some(file);
+        self.dispatch_approved_turn(text, None, preserve, window, cx);
+    }
+
     pub(super) fn cancel_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_dialog(window, cx);
     }

@@ -4,6 +4,7 @@ use super::*;
 fn image_requests_reuse_the_saved_payload_and_validate_retries() {
     let file = Attachment {
         pdf: None,
+        sensitive: false,
         name: "test.png".into(),
         mime: "image/png",
         bytes: b"\x89PNG\r\n\x1a\n".to_vec(),
@@ -20,6 +21,7 @@ fn image_requests_reuse_the_saved_payload_and_validate_retries() {
 fn pdf_metadata_uses_the_session_storage_reference() {
     let attachment = Attachment {
         pdf: None,
+        sensitive: false,
         name: "source.pdf".into(),
         mime: "application/pdf",
         bytes: b"%PDF-1.4".to_vec(),
@@ -65,6 +67,57 @@ fn text_document_boundaries_and_splitting_are_lossless() {
                 .all(|part| !part.is_empty() && part.chars().count() <= 3000)
         );
         assert_eq!(chunks.concat(), input);
+    }
+}
+
+#[test]
+fn sensitive_names_require_confirmation() {
+    for name in [
+        ".env",
+        ".env.local",
+        "ID_RSA",
+        "private.key",
+        "credentials.json",
+        "key.PFX",
+        "id_ed25519",
+    ] {
+        assert!(
+            prepare(name.into(), "text/plain", b"test".to_vec())
+                .unwrap()
+                .sensitive,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn sensitive_content_requires_confirmation_without_losing_text() {
+    for line in [
+        "-----BEGIN OPENSSH PRIVATE KEY-----",
+        "API_KEY=example-test-value",
+        "AWS_SECRET_ACCESS_KEY=example-test-value",
+        r#"{"client_secret":"example-test-value"}"#,
+        "Authorization: Bearer example-example-example",
+        "postgres://user:example@localhost/db",
+        "社外秘\nテスト",
+    ] {
+        let file = clipboard_text(line.into()).unwrap();
+        assert!(file.sensitive);
+        assert_eq!(file.text(), Some(line));
+        assert!(
+            prepare("note.md".into(), "text/plain", line.as_bytes().to_vec())
+                .unwrap()
+                .sensitive
+        );
+    }
+    for body in [
+        "Read the API key from the environment.",
+        "# How to reset a password",
+        "日本語\n```rust\nmod tests;\n```",
+    ] {
+        let file = clipboard_text(body.to_string()).unwrap();
+        assert!(!file.sensitive);
+        assert_eq!(file.text(), Some(body));
     }
 }
 

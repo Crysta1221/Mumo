@@ -15,7 +15,7 @@ impl Workspace {
             && self
                 .dialog
                 .as_ref()
-                .is_some_and(|dialog| dialog.is_delete_confirmation())
+                .is_some_and(|dialog| dialog.is_confirmation())
         {
             self.close_dialog(window, cx);
             return true;
@@ -28,6 +28,7 @@ impl Workspace {
                 .is_some_and(|view| view.read(cx).is_open())
             || self.dialog.is_some()
             || self.open_document.is_some()
+            || self.open_text.is_some()
         {
             return false;
         }

@@ -32,6 +32,11 @@
   "blocked.unsupported_image": "Choose a model that supports images.",
   "blocked.unsupported_pdf": "PDF and text files can be attached in Translate mode once a model is selected.",
   "blocked.learn_mode": "File attachments are not supported in Learn mode.",
+  "confirm.title": "This file may contain sensitive information",
+  "confirm.send": "The attachment may contain passwords, API keys, or other sensitive information. Its contents will be sent to an external service and saved in your history. Send anyway?",
+  "confirm.local": "The attachment may contain passwords, API keys, or other sensitive information. Its contents will be processed on this device and saved in your history. Continue?",
+  "confirm.submit": "Send anyway",
+  "confirm.continue": "Continue",
   "empty_clipboard": "There is nothing to paste.",
   "single_file": "Attach one file at a time.",
   "all_files": "All files"
