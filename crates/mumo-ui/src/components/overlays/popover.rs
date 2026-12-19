@@ -117,7 +117,7 @@ thread_local! {
     static PANEL: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
 }
 
-pub(super) fn popover_bounds(window: &Window) -> Bounds<Pixels> {
+pub(in crate::components) fn popover_bounds(window: &Window) -> Bounds<Pixels> {
     let viewport = overlay_bounds(window);
     PANEL
         .get()
@@ -196,14 +196,18 @@ struct Visual {
 impl RenderOnce for MumoPopover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let visual = window
-            .use_keyed_state(super::keyed_id("popover-visual", &self.id), cx, |_, _| {
-                Rc::new(RefCell::new(Visual {
-                    presence: PresenceState::new(false),
-                    trigger: None,
-                    bounds: None,
-                    sample: (0., false),
-                }))
-            })
+            .use_keyed_state(
+                crate::components::keyed_id("popover-visual", &self.id),
+                cx,
+                |_, _| {
+                    Rc::new(RefCell::new(Visual {
+                        presence: PresenceState::new(false),
+                        trigger: None,
+                        bounds: None,
+                        sample: (0., false),
+                    }))
+                },
+            )
             .read(cx)
             .clone();
         let builder = Rc::new(RefCell::new(self.content));
@@ -215,7 +219,7 @@ impl RenderOnce for MumoPopover {
             .preferred_height
             .zip(visual.borrow().trigger)
             .map(|(height, trigger)| {
-                super::list_popover::fit_list(self.anchor, height, trigger, boundary)
+                crate::components::list_popover::fit_list(self.anchor, height, trigger, boundary)
             });
         let anchor = fitted.map_or(self.anchor, |(anchor, _)| anchor);
         let id = self.id.clone();
@@ -324,10 +328,11 @@ impl RenderOnce for PopoverExit {
         if moving {
             window.request_animation_frame();
         }
-        let preview =
-            window.use_keyed_state(super::keyed_id("popover-exit", &self.id), cx, |_, cx| {
-                PopoverState::new(false, cx)
-            });
+        let preview = window.use_keyed_state(
+            crate::components::keyed_id("popover-exit", &self.id),
+            cx,
+            |_, cx| PopoverState::new(false, cx),
+        );
         let content = preview.update(cx, |state, cx| (self.build)(state, window, cx));
         let boundary = self.boundary;
         Positioner::corner(Anchor::TopLeft, self.bounds.origin)

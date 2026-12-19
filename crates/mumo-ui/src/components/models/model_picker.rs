@@ -1,5 +1,5 @@
-use super::button::ButtonLabelExt as _;
-use super::{
+use crate::components::button::ButtonLabelExt as _;
+use crate::components::{
     ButtonSize, ButtonVariant, ListPopoverList, ListPopoverSelected, PopoverItem, list_popover,
     mumo_button, with_tooltip,
 };

@@ -229,9 +229,10 @@ pub(crate) fn row_button(
     cx: &mut App,
 ) -> Button {
     let id = id.into();
-    let state = window.use_keyed_state(super::keyed_id("row-hover", &id), cx, |_, _| {
-        Transition::new([0.])
-    });
+    let state =
+        window.use_keyed_state(crate::components::keyed_id("row-hover", &id), cx, |_, _| {
+            Transition::new([0.])
+        });
     let duration = if cx.reduce_motion() {
         Duration::ZERO
     } else {

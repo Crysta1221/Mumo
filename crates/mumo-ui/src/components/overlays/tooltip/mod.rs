@@ -298,22 +298,23 @@ impl<E: StatefulInteractiveElement + ParentElement + IntoElement + 'static> Rend
     for TooltipTrigger<E>
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let view =
-            window.use_keyed_state(super::keyed_id("tooltip-trigger", &self.id), cx, |_, _| {
-                MumoTooltipView {
-                    id: self.id.clone(),
-                    label: self.label.clone(),
-                    keys: self.keys,
-                    fallback_palette: self.fallback_palette,
-                    placement: self.placement,
-                    trigger: Rc::new(Cell::new(None)),
-                    popup: Rc::new(Cell::new(None)),
-                    presence: PresenceState::new(false),
-                    open: false,
-                    pressed: false,
-                    keyboard_focus: false,
-                }
-            });
+        let view = window.use_keyed_state(
+            crate::components::keyed_id("tooltip-trigger", &self.id),
+            cx,
+            |_, _| MumoTooltipView {
+                id: self.id.clone(),
+                label: self.label.clone(),
+                keys: self.keys,
+                fallback_palette: self.fallback_palette,
+                placement: self.placement,
+                trigger: Rc::new(Cell::new(None)),
+                popup: Rc::new(Cell::new(None)),
+                presence: PresenceState::new(false),
+                open: false,
+                pressed: false,
+                keyboard_focus: false,
+            },
+        );
         view.update(cx, |tooltip, cx| {
             if tooltip.label != self.label
                 || tooltip.keys != self.keys

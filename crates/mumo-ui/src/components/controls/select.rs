@@ -1,6 +1,6 @@
-use super::button::ButtonLabelExt as _;
 use crate::components::MumoPopover;
 use crate::components::SmoothScrollExt;
+use crate::components::button::ButtonLabelExt as _;
 use crate::typography::{TextRole, TextRoleExt};
 
 use std::rc::Rc;
@@ -253,7 +253,7 @@ impl RenderOnce for MumoSelect {
         let on_change = self.on_change;
         let ring_color = rgba_alpha(palette.foreground, if dark { 0.10 } else { 0.05 });
         let item_hover = hover_bg(&palette);
-        let available = super::popover::popover_bounds(window).size;
+        let available = crate::components::overlays::popover::popover_bounds(window).size;
         let menu_height = px(288.).min(available.height);
         let min_menu_w = px(width.or(min_w).unwrap_or(144.0)).min(available.width);
         let popup_id = crate::components::keyed_id("mumo-select-popover", &self.id);

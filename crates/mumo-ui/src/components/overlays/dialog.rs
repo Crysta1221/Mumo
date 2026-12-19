@@ -11,7 +11,7 @@ use mumo_core::theme::{ColorScheme, ThemePalette};
 
 use crate::motion::{EASE_OUT, EASE_SETTLE, PresenceState, PresenceTiming, mix, rgba_alpha};
 
-use super::{ButtonSize, ButtonVariant, mumo_button};
+use crate::components::{ButtonSize, ButtonVariant, mumo_button};
 
 /// Keep the backdrop painted while excluding its entire subtree from assistive navigation.
 pub(crate) fn hide_modal_background<T: StatefulInteractiveElement>(element: T) -> T {

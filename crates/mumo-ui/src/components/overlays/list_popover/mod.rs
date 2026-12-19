@@ -4,7 +4,8 @@ use crate::components::SmoothScrollExt;
 use crate::components::input::InputLabelExt as _;
 use std::{cell::Cell, rc::Rc};
 
-use super::{MumoPopover, popover::popover_bounds};
+use super::popover::popover_bounds;
+use crate::components::MumoPopover;
 
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, AvailableSpace, Bounds, ElementId, Entity,
@@ -551,7 +552,7 @@ impl RenderOnce for ListPopover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let measured = window
             .use_keyed_state(
-                super::keyed_id("list-popover-trigger", &self.id),
+                crate::components::keyed_id("list-popover-trigger", &self.id),
                 cx,
                 |_, _| Rc::new(Cell::new(None)),
             )
@@ -568,7 +569,7 @@ impl RenderOnce for ListPopover {
         });
         let focus = window
             .use_keyed_state(
-                super::keyed_id("list-popover-focus", &self.id),
+                crate::components::keyed_id("list-popover-focus", &self.id),
                 cx,
                 |_, cx| cx.focus_handle(),
             )

@@ -1,28 +1,20 @@
 pub mod assistant_avatar;
-pub mod button;
-pub mod dialog;
-pub mod gradient_text;
-pub(crate) mod grouped_card;
-pub mod highlight;
-pub(crate) mod input;
-pub(crate) mod validation;
-pub(crate) use input::SecretInput;
-pub mod list_popover;
-pub(crate) mod local_models;
-pub(crate) mod model_picker;
-mod popover;
+mod controls;
+mod layout;
+mod models;
+mod overlays;
 pub mod progress;
-pub(crate) mod provider_options;
-pub mod result_card;
 pub mod reveal;
-pub mod rotating_text;
-mod scroll_area;
-pub mod segmented;
-pub mod select;
-pub(crate) mod snapshot_download;
-pub mod switch;
-pub mod toast;
-pub mod tooltip;
+mod text;
+
+pub use controls::{button, segmented, select, switch};
+pub(crate) use controls::{input, validation};
+pub(crate) use input::SecretInput;
+pub(crate) use layout::grouped_card;
+pub use layout::result_card;
+pub(crate) use models::{local_models, model_picker, provider_options, snapshot_download};
+pub use overlays::{dialog, list_popover, toast, tooltip};
+pub use text::{gradient_text, highlight, rotating_text};
 
 pub(crate) fn keyed_id(prefix: &'static str, id: &gpui_kit::ElementId) -> gpui_kit::ElementId {
     gpui_kit::SharedString::from(format!("{prefix}:{id:?}")).into()
@@ -39,16 +31,16 @@ pub use gradient_text::{GradientText, gradient_text};
 pub use highlight::{
     HighlightText, first_match_byte_range, highlight_band_text, match_byte_ranges,
 };
+pub(crate) use layout::scroll_area::{SmoothScrollExt, WheelScroll, scroll_to_smooth_item};
 pub use list_popover::{
     ListPopoverList, ListPopoverSelected, PhosphorIconLead, PopoverItem, PopoverLeading,
     list_popover, render_leading,
 };
-pub use popover::MumoPopover;
+pub use overlays::popover::MumoPopover;
 pub use progress::{MumoProgress, mumo_progress};
 pub use result_card::{ResultCard, result_card};
 pub use reveal::{Reveal, reveal};
 pub use rotating_text::{EmptyHeadline, Headline, empty_headline};
-pub(crate) use scroll_area::{SmoothScrollExt, WheelScroll, scroll_to_smooth_item};
 pub use segmented::{SegmentedControl, SegmentedSize, mumo_segmented};
 pub use select::{MumoSelect, SelectOption, SelectSize, mumo_select};
 pub use switch::{MumoSwitch, mumo_switch};
