@@ -244,11 +244,24 @@ impl SettingsView {
                     .justify_end()
                     .gap(px(8.))
                     .child(
-                        action("glossary-cancel", ui_text!("common.cancel"), p)
-                            .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
+                        mumo_button(
+                            "glossary-cancel",
+                            ButtonVariant::Ghost,
+                            ButtonSize::Default,
+                            &p,
+                        )
+                        .text_label(ui_text!("common.cancel"))
+                        .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
                     )
                     .child(
-                        primary("glossary-save", ui_text!("common.save"), p).on_click(
+                        mumo_button(
+                            "glossary-save",
+                            ButtonVariant::Default,
+                            ButtonSize::Default,
+                            &p,
+                        )
+                        .text_label(ui_text!("common.save"))
+                        .on_click(
                             cx.listener(|this, _, window, cx| this.save_glossary(window, cx)),
                         ),
                     ),

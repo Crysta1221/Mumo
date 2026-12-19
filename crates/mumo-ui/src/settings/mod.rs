@@ -496,20 +496,11 @@ impl SettingsView {
             .as_ref()
             .and_then(|form| form.fields.get(position))
         {
-            shell = shell.child(
-                self.validation.decorate(
-                    div()
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(rgb(p.input.rgb()))
-                        .bg(rgb(p.content.rgb()))
-                        .px(px(10.))
-                        .py(px(7.))
-                        .child(Input::new(input)),
-                    input,
-                    &p,
-                ),
-            );
+            shell = shell.child(self.validation.decorate(
+                parts::input_shell(&p, Input::new(input)),
+                input,
+                &p,
+            ));
         }
         shell
     }
@@ -606,10 +597,6 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 
 fn action(id: impl Into<ElementId>, label: impl Into<SharedString>, p: ThemePalette) -> Button {
     mumo_button(id, ButtonVariant::Ghost, ButtonSize::Sm, &p).text_label(label)
-}
-
-fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, p: ThemePalette) -> Button {
-    mumo_button(id, ButtonVariant::Default, ButtonSize::Sm, &p).text_label(label)
 }
 
 fn setting_row(
