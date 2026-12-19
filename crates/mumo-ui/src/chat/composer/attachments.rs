@@ -14,6 +14,23 @@ use gpui_kit::{
 };
 use mumo_core::storage::Mode;
 
+impl ComposerEvent {
+    pub(crate) fn clipboard_file(item: gpui_kit::ClipboardItem) -> Option<Self> {
+        let mut image = None;
+        for entry in item.into_entries() {
+            match entry {
+                // Prefer the original file over an image preview or path string.
+                gpui_kit::ClipboardEntry::ExternalPaths(paths) if !paths.paths().is_empty() => {
+                    return Some(Self::PasteClipboardPaths(paths));
+                }
+                gpui_kit::ClipboardEntry::Image(img) if image.is_none() => image = Some(img),
+                _ => {}
+            }
+        }
+        image.map(Self::PasteClipboardImage)
+    }
+}
+
 impl Composer {
     pub(super) fn attach_control(&self, cx: &Context<Self>) -> AnyElement {
         let palette = &self.display.palette;
@@ -74,12 +91,8 @@ impl Composer {
         }
 
         let palette_copy = *palette;
-        let can_pdf = self.display.can_attach_pdf;
-        let can_image = self.display.can_attach_image;
         let weak = cx.weak_entity();
-        let upload_label = if is_translate && can_pdf && !can_image {
-            ui_text!("composer.attachments.upload")
-        } else if is_translate {
+        let upload_label = if is_translate {
             ui_text!("composer.attachments.translate_file")
         } else {
             ui_text!("composer.attachments.file_upload")
@@ -165,39 +178,37 @@ impl Composer {
                                 });
                             }),
                     )
-                    .when(can_image, |menu| {
-                        menu.child(
-                            div()
-                                .id("attach-paste-item")
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .h(px(36.))
-                                .px(px(12.))
-                                .rounded(px(14.))
-                                .cursor_pointer()
-                                .text_role(TextRole::InteractiveItem)
-                                .hover(move |s| s.bg(hover).text_color(fg))
-                                .child(div().text_color(muted_fg).child(icon(I::Clipboard, 16.)))
-                                .child(div().flex_1().child(paste_label))
-                                .child(
-                                    div()
-                                        .text_role(TextRole::Helper)
-                                        .text_color(muted_fg)
-                                        .child("Ctrl+V"),
-                                )
-                                .on_click(move |_, window, cx| {
-                                    if let Some(pop) = pop_paste.upgrade() {
-                                        let _: () = pop.update(cx, |p: &mut PopoverState, cx| {
-                                            p.dismiss(window, cx);
-                                        });
-                                    }
-                                    let _ = weak_paste.update(cx, |_, cx| {
-                                        cx.emit(ComposerEvent::PasteImage);
+                    .child(
+                        div()
+                            .id("attach-paste-item")
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .h(px(36.))
+                            .px(px(12.))
+                            .rounded(px(14.))
+                            .cursor_pointer()
+                            .text_role(TextRole::InteractiveItem)
+                            .hover(move |s| s.bg(hover).text_color(fg))
+                            .child(div().text_color(muted_fg).child(icon(I::Clipboard, 16.)))
+                            .child(div().flex_1().child(paste_label))
+                            .child(
+                                div()
+                                    .text_role(TextRole::Helper)
+                                    .text_color(muted_fg)
+                                    .child("Ctrl+V"),
+                            )
+                            .on_click(move |_, window, cx| {
+                                if let Some(pop) = pop_paste.upgrade() {
+                                    let _: () = pop.update(cx, |p: &mut PopoverState, cx| {
+                                        p.dismiss(window, cx);
                                     });
-                                }),
-                        )
-                    })
+                                }
+                                let _ = weak_paste.update(cx, |_, cx| {
+                                    cx.emit(ComposerEvent::PasteAttachment);
+                                });
+                            }),
+                    )
             })
             .into_any_element()
     }

@@ -93,7 +93,7 @@ impl Workspace {
                 let setup = self.setup_state(turn_mode);
                 attachment::decide_attachment_dispatch(
                     turn_mode,
-                    file.is_pdf(),
+                    file.is_document(),
                     &setup,
                     self.attachment_support_for(turn_mode, &setup),
                 )
@@ -107,6 +107,13 @@ impl Workspace {
             self.handle_send_blocked(&state, window, cx);
             return;
         };
+        let text = self
+            .attachment
+            .as_ref()
+            .and_then(|f| f.text())
+            .filter(|_| next_quiz.is_none())
+            .map(str::to_owned)
+            .unwrap_or(text);
         let reference = active_model_snap.reference.clone();
         let mut input = turn_config::run_input(
             turn_mode,
@@ -166,7 +173,14 @@ impl Workspace {
         if self.session.is_none() {
             self.session = Some(SessionFile {
                 id: Uuid::new_v4().to_string(),
-                title: session_title(&text, file.as_ref().map(|file| file.name.as_str())),
+                title: session_title(
+                    if file.as_ref().is_some_and(|f| f.text().is_some()) {
+                        ""
+                    } else {
+                        &text
+                    },
+                    file.as_ref().map(|file| file.name.as_str()),
+                ),
                 created_at,
                 updated_at: Some(created_at),
                 messages: Vec::new(),
@@ -342,8 +356,10 @@ impl Workspace {
             retrying,
             preserve_draft,
         } = turn;
-        let keep_draft =
-            preserve_draft || file.as_ref().is_some_and(attachment::Attachment::is_pdf);
+        let keep_draft = preserve_draft
+            || file
+                .as_ref()
+                .is_some_and(attachment::Attachment::is_document);
         let turn_mode = user.mode();
         let message_id = user.id().to_owned();
         let learn_kind_label = match &user {
@@ -357,9 +373,10 @@ impl Workspace {
             ChatMessage::User {
                 attachment: Some(file),
                 ..
-            } if file["mimeType"] == "application/pdf" => {
-                Some(file["name"].as_str().unwrap_or("PDF").to_owned())
-            }
+            } if file["mimeType"] == "application/pdf" || file["large"] == true => Some((
+                file["name"].as_str().unwrap_or("PDF").to_owned(),
+                file["mimeType"] == "text/plain",
+            )),
             _ => None,
         };
         let selection_index = self
@@ -403,6 +420,12 @@ impl Workspace {
             let result = async {
                 let mut input = input;
                 let file = match pending_user.as_ref() {
+                    ChatMessage::User {
+                        attachment: Some(metadata),
+                        ..
+                    } if metadata["mimeType"] == "text/plain" => {
+                        return attachment::run_text(&paths, input, tx).await;
+                    }
                     ChatMessage::User {
                         attachment: Some(metadata),
                         ..

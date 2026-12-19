@@ -192,7 +192,7 @@ pub enum ComposerEvent {
     Choose(PickerKind, String),
     Swap,
     Attach,
-    PasteImage,
+    PasteAttachment,
     /// Clipboard paste intercepted on the composer textarea containing an image or file path.
     PasteClipboardImage(gpui_kit::Image),
     PasteClipboardPaths(gpui_kit::ExternalPaths),

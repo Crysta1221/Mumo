@@ -199,6 +199,7 @@ impl Workspace {
                         }
                         if this.dialog.is_none()
                             && this.open_document.is_none()
+                            && this.open_text.is_none()
                             && !this
                                 .settings_view
                                 .as_ref()

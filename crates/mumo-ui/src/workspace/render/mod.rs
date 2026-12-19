@@ -3,8 +3,7 @@ mod sidebar;
 
 use super::{
     CHAT_PAGE_SIZE, PALETTE_DURATION, SIDEBAR_BREAKPOINT, SIDEBAR_DURATION, SIDEBAR_OPEN_WIDTH,
-    SIDEBAR_RAIL_WIDTH, SIDEBAR_SHEET_MOTION, Workspace,
-    attachment::{file_drop_overlay, is_supported_attachment_path},
+    SIDEBAR_RAIL_WIDTH, SIDEBAR_SHEET_MOTION, Workspace, attachment::file_drop_overlay,
     reply::MessageRenderContext,
 };
 use crate::components::SmoothScrollExt;
@@ -540,25 +539,39 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn render_document_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_document_modal(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let palette = self.palette;
-        self.open_document.as_ref().map(|(_, doc_view, _)| {
-            let doc_panel = div().size_full().flex().flex_col().child(doc_view.clone());
-            mumo_dialog(
-                "document-modal",
-                true,
-                DialogSize::FullscreenBelowTitlebar,
-                &palette,
-                self.scheme,
-                doc_panel,
-            )
-            .on_dismiss(cx.listener(|this, _, window, cx| {
-                this.close_open_document(window, cx);
-                this.composer.update(cx, |c, cx| c.focus(window, cx));
-                cx.notify();
-            }))
-            .into_any_element()
-        })
+        self.open_document
+            .as_ref()
+            .map(|(_, doc_view, _)| {
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(doc_view.clone())
+                    .into_any_element()
+            })
+            .or_else(|| self.text_panel(window, cx))
+            .map(|doc_panel| {
+                mumo_dialog(
+                    "document-modal",
+                    true,
+                    DialogSize::FullscreenBelowTitlebar,
+                    &palette,
+                    self.scheme,
+                    doc_panel,
+                )
+                .on_dismiss(cx.listener(|this, _, window, cx| {
+                    this.close_open_document(window, cx);
+                    this.composer.update(cx, |c, cx| c.focus(window, cx));
+                    cx.notify();
+                }))
+                .into_any_element()
+            })
     }
 
     fn render_body(
@@ -582,7 +595,10 @@ impl Workspace {
             .settings_view
             .as_ref()
             .is_some_and(|settings| settings.read(cx).is_open());
-        let modal_open = settings_open || self.dialog.is_some() || self.open_document.is_some();
+        let modal_open = settings_open
+            || self.dialog.is_some()
+            || self.open_document.is_some()
+            || self.open_text.is_some();
         let drop_blocked = self.quiz_chat.is_some()
             || self.loading.is_some()
             || self.reading_attachment
@@ -607,7 +623,7 @@ impl Workspace {
             window,
             cx,
         );
-        let doc_modal = self.render_document_modal(cx);
+        let doc_modal = self.render_document_modal(window, cx);
 
         div()
             .relative()
@@ -618,12 +634,9 @@ impl Workspace {
             .overflow_hidden()
             .can_drop(move |value, _, _| {
                 !drop_blocked
-                    && value.downcast_ref::<ExternalPaths>().is_some_and(|files| {
-                        files
-                            .paths()
-                            .iter()
-                            .any(|path| is_supported_attachment_path(path))
-                    })
+                    && value
+                        .downcast_ref::<ExternalPaths>()
+                        .is_some_and(|files| !files.paths().is_empty())
             })
             .on_drop::<ExternalPaths>(cx.listener(|this, paths, window, cx| {
                 this.attach_from_paths(paths, window, cx);

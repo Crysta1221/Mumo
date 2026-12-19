@@ -1,4 +1,5 @@
 {
+  "text_detail": "{format} · {target} · {lines}行",
   "page_count": "PDF · {pages}ページ",
   "target_page_count": "PDF · {target} · {pages}ページ",
   "untranslated_passages": "訳文を取得できなかった{count}箇所は原文のままです。",

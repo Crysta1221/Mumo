@@ -89,7 +89,7 @@ impl Workspace {
             ComposerEvent::Choose(kind, selected) => self.choose(*kind, selected, window, cx),
             ComposerEvent::Swap => self.swap(window, cx),
             ComposerEvent::Attach => self.attach(window, cx),
-            ComposerEvent::PasteImage => self.paste_image(window, cx),
+            ComposerEvent::PasteAttachment => self.paste_attachment(true, window, cx),
             ComposerEvent::PasteClipboardImage(image) => {
                 self.attach_clipboard_image(image.clone(), window, cx)
             }

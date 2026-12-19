@@ -318,30 +318,13 @@ impl Render for Composer {
                     && (key.keystroke.modifiers.control || key.keystroke.modifiers.platform)
                     && !key.keystroke.modifiers.alt
                     && !key.keystroke.modifiers.shift
-                    && let Some(item) = cx.read_from_clipboard()
+                    && let Some(event) = cx
+                        .read_from_clipboard()
+                        .and_then(ComposerEvent::clipboard_file)
                 {
-                    let mut image = None;
-                    let mut paths = None;
-                    for entry in item.into_entries() {
-                        match entry {
-                            gpui_kit::ClipboardEntry::Image(img) if image.is_none() => {
-                                image = Some(img);
-                            }
-                            gpui_kit::ClipboardEntry::ExternalPaths(ext) if paths.is_none() => {
-                                paths = Some(ext);
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Some(img) = image {
-                        cx.emit(ComposerEvent::PasteClipboardImage(img));
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    } else if let Some(ext) = paths {
-                        cx.emit(ComposerEvent::PasteClipboardPaths(ext));
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
+                    cx.emit(event);
+                    window.prevent_default();
+                    cx.stop_propagation();
                 }
             }))
             .on_key_down(cx.listener(move |this, key: &KeyDownEvent, window, cx| {

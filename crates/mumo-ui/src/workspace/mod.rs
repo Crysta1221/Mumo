@@ -43,6 +43,7 @@ mod history;
 mod navigation;
 mod render;
 mod reply;
+mod text_view;
 mod turn;
 
 use conversation::{ComposerModels, make_display};
@@ -181,6 +182,7 @@ pub struct Workspace {
     update_notice: Option<String>,
     dialog: Option<dialog::Dialog>,
     closing_dialog: Option<(dialog::Dialog, Instant)>,
+    open_text: Option<text_view::TextView>,
     open_document: Option<(ReplyLocation, Entity<DocumentView>, Subscription)>,
     document_saves: HashMap<ReplyLocation, reply::DocumentSave>,
     needs_composer_refresh: bool,
@@ -438,6 +440,7 @@ impl Workspace {
             dialog: None,
             closing_dialog: None,
             open_document: None,
+            open_text: None,
             document_saves: HashMap::new(),
             needs_composer_refresh: false,
             quiz_ui: HashMap::new(),
@@ -537,6 +540,9 @@ impl Workspace {
     }
 
     pub(super) fn close_open_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_text.take().is_some() {
+            gpui_kit::base::TextSelection::activate_scope(Default::default(), window, cx);
+        }
         if let Some((_, doc, _)) = self.open_document.take() {
             doc.update(cx, |doc, cx| doc.clear_images(window, cx));
         }

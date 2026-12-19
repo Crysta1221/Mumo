@@ -121,11 +121,7 @@ impl Workspace {
                 ui_text!("workspace.composer.starters.clipboard"),
             )
             .on_click(cx.listener(|this, _, window, cx| {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    this.composer.update(cx, |composer, cx| {
-                        composer.insert_at_cursor(text, window, cx)
-                    });
-                }
+                this.paste_attachment(false, window, cx);
             }))
             .into_any_element();
             if has_draft || self.setup_state(self.mode) != ComposerSetupState::Ready {

@@ -127,7 +127,7 @@ pub struct StreamView {
     mode: Mode,
     learn_kind: Option<String>,
     text: String,
-    document: Option<String>,
+    document: Option<(String, bool)>,
     document_progress: Option<(usize, usize)>,
     selection_order: u64,
 }
@@ -137,7 +137,7 @@ impl StreamView {
         scheme: ColorScheme,
         mode: Mode,
         learn_kind: Option<String>,
-        document: Option<String>,
+        document: Option<(String, bool)>,
         selection_order: u64,
     ) -> Self {
         Self {
@@ -191,42 +191,52 @@ impl Render for StreamView {
                 true,
                 &palette,
             ));
-        if let Some(name) = &self.document {
+        if let Some((name, is_text)) = &self.document {
             root = root.child(
-                document_surface(&palette).child(pdf_badge(&palette)).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(7.))
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .gap(px(8.))
-                                .text_role(TextRole::Label)
-                                .text_color(rgb(palette.muted_foreground.rgb()))
-                                .child(ui_text!("messages.processing"))
-                                .children(self.document_progress.map(|(completed, total)| {
-                                    div().child(ui_fmt!(
-                                        "messages.document.translation_progress",
-                                        completed = completed,
-                                        total = total
-                                    ))
-                                })),
-                        )
-                        .child(
-                            mumo_progress("document-translation-progress", None, &palette)
-                                .height(4.0),
-                        ),
-                ),
+                document_surface(&palette)
+                    .child(if *is_text {
+                        div().child(icon(I::FileText, 24.))
+                    } else {
+                        pdf_badge(&palette)
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(7.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_between()
+                                    .gap(px(8.))
+                                    .text_role(TextRole::Label)
+                                    .text_color(rgb(palette.muted_foreground.rgb()))
+                                    .child(ui_text!("messages.processing"))
+                                    .children(self.document_progress.map(|(completed, total)| {
+                                        if *is_text {
+                                            div().child(format!("{completed} / {total}"))
+                                        } else {
+                                            div().child(ui_fmt!(
+                                                "messages.document.translation_progress",
+                                                completed = completed,
+                                                total = total
+                                            ))
+                                        }
+                                    })),
+                            )
+                            .child(
+                                mumo_progress("document-translation-progress", None, &palette)
+                                    .height(4.0),
+                            ),
+                    ),
             );
         } else if !self.text.is_empty() {
             root = root.child(markdown::markdown_at(
@@ -299,9 +309,12 @@ pub fn user_message(
     };
     let id: SharedString = id.clone().into();
     let learn_kind = extra.get("learnKind").and_then(Value::as_str);
+    let large_text = attachment
+        .as_ref()
+        .is_some_and(|f| f["mimeType"] == "text/plain" && f["large"] == true);
     let pdf = attachment
         .as_ref()
-        .filter(|file| file["mimeType"] == "application/pdf");
+        .filter(|file| large_text || file["mimeType"] == "application/pdf");
     let quote = extra.get("quote");
     let quote_text = quote.and_then(|quote| quote["text"].as_str());
     let translation = next_reply.and_then(Reply::translation);
@@ -310,11 +323,12 @@ pub fn user_message(
         .and_then(|reply| reply.preferred_source())
         .filter(|name| *name != AUTO_SOURCE)
         .unwrap_or(ui_text!("messages.user_message.language_undetected"));
-    let show_body = pdf.is_none()
-        || !text.is_empty()
-        || quote_text.is_some()
-        || target.is_some()
-        || *mode == Mode::Learn;
+    let show_body = !large_text
+        && (pdf.is_none()
+            || !text.is_empty()
+            || quote_text.is_some()
+            || target.is_some()
+            || *mode == Mode::Learn);
     let image = attachment
         .as_ref()
         .filter(|_| pdf.is_none())
@@ -341,12 +355,16 @@ pub fn user_message(
             .max_w(gpui_kit::relative(0.78))
             .min_w_0()
             .when_some(pdf, |col, file| {
-                let detail = match file["size"].as_u64() {
-                    Some(bytes) if bytes >= 1_000_000 => {
-                        format!("PDF · {:.1} MB", bytes as f64 / 1_000_000.)
+                let detail = if large_text {
+                    ui_fmt!("workspace.attachment.lines", count = text.lines().count())
+                } else {
+                    match file["size"].as_u64() {
+                        Some(bytes) if bytes >= 1_000_000 => {
+                            format!("PDF · {:.1} MB", bytes as f64 / 1_000_000.)
+                        }
+                        Some(bytes) => format!("PDF · {:.1} KB", bytes as f64 / 1000.),
+                        None => "PDF".into(),
                     }
-                    Some(bytes) => format!("PDF · {:.1} KB", bytes as f64 / 1000.),
-                    None => "PDF".into(),
                 };
                 col.child(
                     div()
@@ -372,7 +390,10 @@ pub fn user_message(
                                 .rounded(px(8.))
                                 .bg(rgba_alpha(palette.primary, 0.12))
                                 .text_color(rgb(palette.primary.rgb()))
-                                .child(icon(I::FilePdf, 20.)),
+                                .child(icon(
+                                    if large_text { I::FileText } else { I::FilePdf },
+                                    20.,
+                                )),
                         )
                         .child(pdf_card_labels(
                             file["name"].as_str().unwrap_or("PDF").to_owned(),
@@ -562,6 +583,9 @@ pub fn reply_message(
                 window,
                 cx,
             );
+        }
+        ReplyBody::Translation(reply) if state.document_name.is_some() => {
+            document::text_document_card(&id, reply, palette, state)
         }
         ReplyBody::Translation(reply) => translation_card(&id, reply, palette, state, window, cx),
         ReplyBody::Correction(reply) => correction_view(reply, palette, state, window, cx),

@@ -1,18 +1,18 @@
 mod runtime;
 
-pub(super) use runtime::{Attachment, PDF_OPEN_ERROR_PREFIX, TurnResult, image_input};
+pub(super) use runtime::{Attachment, PDF_OPEN_ERROR_PREFIX, TurnResult, image_input, run_text};
 use runtime::{from_clipboard_image, load_path, path_mime};
 
 use gpui_kit::{
-    ClipboardEntry, Context, Div, ExternalPaths, FontWeight, InteractiveElement, ParentElement,
-    Styled, Window, div, px, rgb,
+    Context, Div, ExternalPaths, FontWeight, InteractiveElement, ParentElement, Styled, Window,
+    div, px, rgb,
 };
 use mumo_core::{storage::Mode, theme::ThemePalette};
 use std::path::Path;
 
 use crate::{
     assets::{PhosphorIcon as I, PhosphorWeight, icon_weighted},
-    composer::{AttachmentSupport, ComposerSetupState},
+    composer::{AttachmentSupport, ComposerEvent, ComposerSetupState},
     motion::rgba_alpha,
     settings::SettingsSection,
     typography::{TextRole, TextRoleExt},
@@ -105,6 +105,7 @@ impl Workspace {
             || self.loading.is_some()
             || self.dialog.is_some()
             || self.open_document.is_some()
+            || self.open_text.is_some()
             || self
                 .settings_view
                 .as_ref()
@@ -117,7 +118,7 @@ impl Workspace {
             .as_ref()
             .is_some_and(|file| self.jobs.contains_key(&file.id))
         {
-            self.show_chat_error(ui_text!("workspace.attachment.blocked.busy"), cx);
+            self.show_error(ui_text!("workspace.attachment.blocked.busy"), cx);
             return None;
         }
         self.attachment_request = self.attachment_request.wrapping_add(1);
@@ -150,7 +151,7 @@ impl Workspace {
                 }
             }
             AttachmentBlockReason::LearnModeUnsupported => {
-                self.show_chat_error(ui_text!("workspace.attachment.blocked.learn_mode"), cx);
+                self.show_error(ui_text!("workspace.attachment.blocked.learn_mode"), cx);
             }
             AttachmentBlockReason::UnsupportedImage => {
                 self.show_error(
@@ -159,7 +160,7 @@ impl Workspace {
                 );
             }
             AttachmentBlockReason::UnsupportedPdf => {
-                self.show_chat_error(ui_text!("workspace.attachment.blocked.unsupported_pdf"), cx);
+                self.show_error(ui_text!("workspace.attachment.blocked.unsupported_pdf"), cx);
             }
         }
     }
@@ -221,35 +222,26 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(first) = paths
-            .paths()
-            .iter()
-            .find(|path| path_mime(path).is_some())
-            .cloned()
-        else {
-            self.show_chat_error(
-                ui_text!("workspace.attachment.file_read.file_attachment_error"),
-                cx,
-            );
+        let [first] = paths.paths() else {
+            self.show_error(ui_text!("workspace.attachment.single_file"), cx);
             return;
         };
+        let first = first.clone();
         let mode = self.mode;
-        let is_pdf = path_mime(&first) == Some("application/pdf");
-        let setup_state = self.setup_state(mode);
-        let support = self.attachment_support_for(mode, &setup_state);
-        if let AttachmentDispatch::Blocked(reason) =
-            decide_attachment_dispatch(mode, is_pdf, &setup_state, support)
-        {
-            self.handle_blocked_attachment(reason, window, cx);
-            return;
-        }
+        self.load_attachment(window, cx, move || load_path(&first, mode));
+    }
+
+    fn load_attachment(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        load: impl FnOnce() -> Result<Attachment, String> + Send + 'static,
+    ) {
+        let mode = self.mode;
         let Some(request) = self.begin_attachment(window, cx) else {
             return;
         };
-        let task = self
-            .services
-            .runtime
-            .spawn_blocking(move || load_path(&first, mode));
+        let task = self.services.runtime.spawn_blocking(load);
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.to_string())).map(Some);
             let _ = this.update_in(cx, |this, window, cx| {
@@ -259,21 +251,42 @@ impl Workspace {
         .detach();
     }
 
-    pub(super) fn paste_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let image = cx.read_from_clipboard().and_then(|item| {
-            item.into_entries().find_map(|entry| match entry {
-                ClipboardEntry::Image(image) => Some(image),
-                _ => None,
-            })
-        });
-        let Some(image) = image else {
-            self.show_chat_error(
-                ui_text!("workspace.attachment.paste_image.clipboard_image"),
-                cx,
-            );
+    pub(super) fn paste_attachment(
+        &mut self,
+        translate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = cx.read_from_clipboard() else {
+            self.show_error(ui_text!("workspace.attachment.empty_clipboard"), cx);
             return;
         };
-        self.attach_clipboard_image(image, window, cx);
+        let text = item.text();
+        match ComposerEvent::clipboard_file(item) {
+            Some(ComposerEvent::PasteClipboardPaths(paths)) => {
+                self.attach_from_paths(&paths, window, cx)
+            }
+            Some(ComposerEvent::PasteClipboardImage(image)) => {
+                self.attach_clipboard_image(image, window, cx)
+            }
+            _ if self.mode == Mode::Translate => {
+                let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
+                    self.show_error(ui_text!("workspace.attachment.empty_clipboard"), cx);
+                    return;
+                };
+                if !translate {
+                    self.composer.update(cx, |composer, cx| {
+                        composer.insert_at_cursor(text, window, cx)
+                    });
+                } else if self.quote.is_none() && self.attachment.is_none() {
+                    self.load_attachment(window, cx, move || runtime::clipboard_text(text));
+                }
+            }
+            _ => self.show_error(
+                ui_text!("workspace.attachment.paste_image.clipboard_image"),
+                cx,
+            ),
+        }
     }
 
     pub(super) fn attach_clipboard_image(
@@ -291,11 +304,7 @@ impl Workspace {
             self.handle_blocked_attachment(reason, window, cx);
             return;
         }
-        let Some(request) = self.begin_attachment(window, cx) else {
-            return;
-        };
-        let result = from_clipboard_image(image).map(Some);
-        self.finish_attachment(request, mode, result, window, cx);
+        self.load_attachment(window, cx, move || from_clipboard_image(image));
     }
 
     fn finish_attachment(
@@ -316,7 +325,7 @@ impl Workspace {
         self.reading_attachment = false;
         match result {
             Ok(Some(file)) if self.mode == mode => {
-                let is_pdf = file.is_pdf();
+                let is_pdf = file.is_document();
                 let setup_state = self.setup_state(mode);
                 let support = self.attachment_support_for(mode, &setup_state);
                 match decide_attachment_dispatch(mode, is_pdf, &setup_state, support) {
@@ -339,12 +348,14 @@ impl Workspace {
                         return;
                     }
                 }
-                self.composer
-                    .update(cx, |composer, cx| composer.focus(window, cx));
+                if self.dialog.is_none() {
+                    self.composer
+                        .update(cx, |composer, cx| composer.focus(window, cx));
+                }
                 return;
             }
             Err(error) if self.mode == mode => {
-                self.show_chat_error(error, cx);
+                self.show_error(error, cx);
             }
             _ => {}
         }
@@ -352,13 +363,9 @@ impl Workspace {
     }
 }
 
-pub(super) fn is_supported_attachment_path(path: &Path) -> bool {
-    path_mime(path).is_some()
-}
-
 pub(super) fn accepts_drop(path: &Path, support: AttachmentSupport) -> bool {
     match path_mime(path) {
-        Some("application/pdf") => support.pdf,
+        Some("application/pdf" | "text/plain") => support.pdf,
         Some(_) => support.image,
         None => false,
     }
@@ -389,7 +396,7 @@ pub(super) fn file_drop_overlay(
                 pdf: true,
             },
             I::FilePdf,
-            "PDF",
+            ui_text!("workspace.attachment.documents"),
         ),
         (
             AttachmentSupport {
@@ -478,11 +485,18 @@ fn file_dialog(window: &Window, support: AttachmentSupport) -> rfd::AsyncFileDia
     let dialog = rfd::AsyncFileDialog::new()
         .set_parent(window)
         .set_title(ui_text!("workspace.attachment.attach_file"));
-    let dialog = if support.image && support.pdf {
-        dialog.add_filter(
-            ui_text!("workspace.attachment.file_dialog.pdf_image"),
-            &["pdf", "png", "jpg", "jpeg", "webp", "gif"],
-        )
+    let dialog = if support.pdf {
+        let mut extensions = vec!["pdf"];
+        extensions.extend_from_slice(runtime::TEXT_EXTENSIONS);
+        if support.image {
+            extensions.extend(["png", "jpg", "jpeg", "webp", "gif"]);
+        }
+        dialog
+            .add_filter(ui_text!("workspace.attachment.files"), &extensions)
+            .add_filter(
+                ui_text!("workspace.attachment.text"),
+                runtime::TEXT_EXTENSIONS,
+            )
     } else {
         dialog
     };
@@ -491,14 +505,15 @@ fn file_dialog(window: &Window, support: AttachmentSupport) -> rfd::AsyncFileDia
     } else {
         dialog
     };
-    if support.image {
+    let dialog = if support.image {
         dialog.add_filter(
             ui_text!("workspace.attachment.images"),
             &["png", "jpg", "jpeg", "webp", "gif"],
         )
     } else {
         dialog
-    }
+    };
+    dialog.add_filter(ui_text!("workspace.attachment.all_files"), &["*"])
 }
 
 async fn pick(

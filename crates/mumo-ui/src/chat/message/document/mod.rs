@@ -15,7 +15,7 @@ use gpui_kit::{
 use mumo_core::{
     document::PdfDocument,
     storage::{
-        reply::{ErrorReply, StoredDocument},
+        reply::{ErrorReply, StoredDocument, TranslationReply},
         session_pdfs::{PdfLocation, SessionPdfs},
     },
     theme::ThemePalette,
@@ -226,8 +226,6 @@ pub(super) fn document_card(
     cx: &mut App,
 ) -> AnyElement {
     let pages = reply.pages().len();
-    let actions = state.actions.clone();
-    let msg_id = id.to_owned();
     let target = reply.target().unwrap_or_default();
     let detail = if target.is_empty() {
         ui_fmt!("messages.document.page_count", pages = pages)
@@ -238,16 +236,104 @@ pub(super) fn document_card(
             pages = pages
         )
     };
+    let artwork = state.document_preview.as_ref().map_or_else(
+        || pdf_badge(palette).into_any_element(),
+        |source| thumbnail(id, reply, source, palette, window, cx),
+    );
+    let open = document_button(id, detail, artwork, palette, state);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(open)
+        .when_some(
+            reply.untranslated_passages().filter(|n| *n > 0),
+            |body, count| {
+                body.child(
+                    div()
+                        .text_role(TextRole::Label)
+                        .text_color(rgb(palette.muted_foreground.rgb()))
+                        .child(ui_fmt!(
+                            "messages.document.untranslated_passages",
+                            count = count
+                        )),
+                )
+            },
+        )
+        .into_any_element()
+}
+
+pub(super) fn text_document_card(
+    id: &str,
+    reply: TranslationReply<'_>,
+    palette: &ThemePalette,
+    state: &MessageState,
+) -> AnyElement {
+    let name = state.document_name.unwrap_or_default();
+    let format = std::path::Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("TXT")
+        .to_ascii_uppercase();
+    let body = reply.text().unwrap_or_default();
+    let detail = ui_fmt!(
+        "messages.document.text_detail",
+        format = format,
+        target = reply.target().unwrap_or_default(),
+        lines = body.lines().count()
+    );
+    // A miniature of the translated lines, preserving indentation and blank lines.
+    let preview = div()
+        .w(px(64.))
+        .h(px(88.))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .rounded(px(2.))
+        .bg(rgb(palette.primary_foreground.rgb()))
+        .border_1()
+        .border_color(rgb(palette.border.rgb()))
+        .p(px(6.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .children(body.lines().take(19).map(|line| {
+            let indent = line
+                .chars()
+                .take_while(|c| c.is_whitespace())
+                .take(12)
+                .count() as f32;
+            let width = line.trim().chars().take(40).count() as f32;
+            let heading = line.trim_start().starts_with('#');
+            div()
+                .flex_shrink_0()
+                .h(px(2.))
+                .ml(px(indent))
+                .w(px((width * 1.8).min(50. - indent)))
+                .rounded_full()
+                .bg(if heading {
+                    rgba_alpha(palette.primary, 0.95)
+                } else {
+                    rgba_alpha(palette.primary, 0.48)
+                })
+        }));
+    document_button(id, detail, preview.into_any_element(), palette, state).into_any_element()
+}
+
+fn document_button(
+    id: &str,
+    detail: String,
+    artwork: AnyElement,
+    palette: &ThemePalette,
+    state: &MessageState,
+) -> Button {
+    let actions = state.actions.clone();
+    let msg_id = id.to_owned();
     let name = state
         .document_name
         .unwrap_or(ui_text!("messages.document.translated_document"))
         .to_owned();
     let hover = rgba_alpha(palette.primary, 0.10);
-    let artwork = state.document_preview.as_ref().map_or_else(
-        || pdf_badge(palette).into_any_element(),
-        |source| thumbnail(id, reply, source, palette, window, cx),
-    );
-    let open = Button::new(SharedString::from(format!("open-doc-{id}")))
+    Button::new(SharedString::from(format!("open-doc-{id}")))
         .accessibility_label(name.clone())
         .flex()
         .items_center()
@@ -286,27 +372,7 @@ pub(super) fn document_card(
                 window,
                 cx,
             )
-        });
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(open)
-        .when_some(
-            reply.untranslated_passages().filter(|n| *n > 0),
-            |body, count| {
-                body.child(
-                    div()
-                        .text_role(TextRole::Label)
-                        .text_color(rgb(palette.muted_foreground.rgb()))
-                        .child(ui_fmt!(
-                            "messages.document.untranslated_passages",
-                            count = count
-                        )),
-                )
-            },
-        )
-        .into_any_element()
+        })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

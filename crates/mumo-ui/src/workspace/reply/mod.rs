@@ -188,15 +188,21 @@ impl Workspace {
                     && model_ref
                         .as_deref()
                         .is_some_and(|r| self.models.iter().any(|model| model.reference == r));
-                let previous_pdf = match previous {
+                let previous_document = match previous {
                     Some(ChatMessage::User {
                         id,
-                        attachment: Some(pdf),
+                        attachment: Some(file),
                         ..
-                    }) if pdf["mimeType"] == "application/pdf" => Some((id, pdf)),
+                    }) if file["mimeType"] == "application/pdf"
+                        || (kind == ReplyKind::Translation
+                            && file["mimeType"] == "text/plain"
+                            && file["large"] == true) =>
+                    {
+                        Some((id, file))
+                    }
                     _ => None,
                 };
-                let document_preview = previous_pdf
+                let document_preview = previous_document
                     .filter(|_| kind == ReplyKind::Document)
                     .zip(self.session.as_ref())
                     .map(
@@ -207,7 +213,7 @@ impl Workspace {
                         },
                     );
                 let state = MessageState {
-                    document_name: previous_pdf.map(|(_, file)| {
+                    document_name: previous_document.map(|(_, file)| {
                         file["name"]
                             .as_str()
                             .unwrap_or(ui_text!("workspace.reply.translated_document"))
@@ -355,6 +361,21 @@ impl Workspace {
         else {
             return;
         };
+        if let Some(body) = reply.translation().and_then(|t| t.text())
+            && let Some(ChatMessage::User {
+                attachment: Some(file),
+                text,
+                ..
+            }) = session.messages[..pos].last()
+            && file["mimeType"] == "text/plain"
+            && file["large"] == true
+        {
+            let name = file["name"]
+                .as_str()
+                .unwrap_or(ui_text!("workspace.reply.translated_document"));
+            self.open_text_view(name.to_owned(), text.clone(), body.to_owned(), window, cx);
+            return;
+        }
         let location = ReplyLocation {
             session_id: session.id.clone(),
             message_id: message_id.to_owned(),
@@ -417,7 +438,10 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let outcome = task.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.session_request != request || this.open_document.is_some() {
+                if this.session_request != request
+                    || this.open_document.is_some()
+                    || this.open_text.is_some()
+                {
                     return;
                 }
                 match outcome {

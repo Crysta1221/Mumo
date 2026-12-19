@@ -1,4 +1,5 @@
 {
+  "text_detail": "{format} · {target} · {lines} lines",
   "page_count": "PDF · {pages} pages",
   "target_page_count": "PDF · {target} · {pages} pages",
   "untranslated_passages": "{count} passage(s) could not be translated and were kept as source text.",
